@@ -37,6 +37,10 @@ by pointing at a different `base_url`.
   with Stop/Edit, survives compaction verbatim, and frontends render it from a
   `TodoUpdated` event. It is never injected into the system prompt, so updates
   do not invalidate the cached prompt prefix.
+- **Multi-file editing** — `apply_patch` accepts one `*** Begin Patch` block
+  with `Add File`, `Update File`, `Move to` and `Delete File` operations.
+  LingCore checks every hunk and path before it installs the edits. Use
+  `patch_file` for a single file in unified-diff format.
 - **Safe bounded workspace search** — recursive content and filename lookup
   supports path scoping, globs, literal/regex and case-insensitive matching,
   context lines, directory pruning, and hard time/file/hit budgets. Candidate
@@ -57,11 +61,21 @@ by pointing at a different `base_url`.
   deterministic (`read_file` is paginated + line-numbered; `search` has stable
   ordering and coverage; heavy `search` / `run_shell` / `fetch_url` output is
   offloaded to a workspace file and read back on demand);
-  the conversation window evicts in stable chunks instead of sliding every turn;
-  and when it nears full, the oldest history is **compacted** (summarized) rather
-  than dropped. An opt-in `llm.send_prompt_cache_key` pins a session's requests
-  to the same cache node, and the persistent `memory.md` can likewise
-  auto-compact at a size limit instead of refusing writes.
+  profiles with conversation compaction enabled check the system prompt, active
+  tool schemas and history before every model request. They keep the current
+  task, live todos and the newest tool batch when it fits. Older records are
+  summarized in bounded batches. `memory.compaction.max_summary_calls` defaults
+  to three model calls per pass, including shortening an oversized note.
+  If summarization fails while the request fits, the agent continues and retries
+  at a hard limit. At that limit it reports an error and retains the transcript.
+  Persistent sessions with `history_read` enabled include sequence references
+  in summaries. The tool reads paginated text and tool results from that branch.
+  The separate `llm.max_request_bytes` setting defaults to 32 MiB. When the
+  serialized body exceeds that limit, or a provider returns HTTP 413, LingCore
+  can omit older tool images from the outgoing request. User attachments, the
+  newest tool-image batch, and the stored transcript keep their original data.
+  An opt-in `llm.send_prompt_cache_key` pins a session's requests to the same
+  cache node. The persistent `memory.md` has its own optional size-based compaction.
   Token counting reuses an encoding already loaded in the process, or uses a
   deterministic UTF-8 byte estimate. Rendering never downloads tokenizer data;
   a disk cache alone does not enable exact token counting.
@@ -509,6 +523,10 @@ is not required for this native replay. API-side continuation through
 `previous_response_id` or `conversation` is not used. Registered tools retain
 their optional arguments (`strict: false` unless explicitly specified).
 
+The stream assembles text in output-item and content-part order. A gateway that
+finishes with an empty output list can supply the completed items through
+`response.output_item.done`. LingCore verifies the sequence before running tools.
+
 Streaming supports text/refusals, function tools, images/PDFs, and reported
 input/output/cache/reasoning usage. Output limits discard the entire tool
 batch and preserve the incomplete-response diagnostic. Hosted OpenAI tools
@@ -704,10 +722,14 @@ want (each Agent gets its own ephemeral browser, closed with the Agent):
 
 ```yaml
 plugins: [browser]
-tools: [browser_navigate, browser_snapshot, browser_click, browser_type,
+tools: [browser_navigate, browser_snapshot, browser_flow, browser_click, browser_type,
         browser_select, browser_press, browser_back, browser_screenshot,
         browser_resize, browser_close]
 ```
+
+Use `browser_flow` to batch actions and assertions, such as filling a form,
+submitting it and checking the saved value. It returns one snapshot and
+reports how many steps completed if an action or assertion fails.
 
 It shares `fetch_url`'s public-web policy and its `tool_options.fetch_url`
 settings, and `tool_options.browser.cdp_url` attaches it to an already running

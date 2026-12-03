@@ -73,6 +73,10 @@ class ToolContext:
     delegation: Any = field(default=None, repr=False)
     supports_async_confirm: bool = False
 
+    read_history: Callable[[int, int], str] | None = field(default=None, repr=False)
+
+    compaction_count: int = 0
+
     def progress(self, payload: dict[str, Any]) -> None:
         """Publish transient progress for this invocation; no-op outside a batch."""
         from lingcore.tools._progress import report

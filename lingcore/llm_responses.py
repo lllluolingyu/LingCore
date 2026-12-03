@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator
 from copy import deepcopy
 from typing import Any
 
+from lingcore._responses_output import StreamOutput
 from lingcore._responses_sampling import responses_sampling
 from lingcore.errors import LLMStreamError
 from lingcore.llm import (
@@ -23,6 +24,11 @@ from lingcore.llm import (
     _describe,
     _open_error_category,
     _ToolCallAccumulator,
+)
+from lingcore.llm_payload import (
+    RequestTooLarge,
+    check_request_bytes,
+    open_media_request,
 )
 from lingcore.message import Message, ToolCall
 from lingcore.usage import usage_from_responses
@@ -72,18 +78,24 @@ class ResponsesLLMClient(LLMClient):
             kwargs["tools"] = converted
         if self._prompt_cache_key is not None:
             kwargs["prompt_cache_key"] = self._prompt_cache_key
+        check_request_bytes(kwargs, self.max_request_bytes)
         return await self._client.responses.create(**kwargs)
 
     async def stream(
         self, messages: list[Message], tools: list[dict[str, Any]] | None = None
     ) -> AsyncIterator[LLMChunk]:
-        try:
+        async def open_request(view: list[Message]) -> Any:
             wire = [
                 item
-                for message in messages
+                for message in view
                 for item in message.to_responses(attachment_modalities=self._modalities)
             ]
-            stream = await self._open_stream(wire, tools)
+            return await self._open_stream(wire, tools)
+
+        try:
+            stream = await open_media_request(messages, self._modalities, open_request)
+        except RequestTooLarge:
+            raise
         except Exception as exc:
             raise LLMStreamError(
                 f"request failed: {_describe(exc)}",
@@ -95,7 +107,7 @@ class ResponsesLLMClient(LLMClient):
 
         response: Any = None
         terminal: str | None = None
-        text_parts: list[str] = []
+        items = StreamOutput()
         try:
             async for event in stream:
                 kind = event.type
@@ -104,8 +116,20 @@ class ResponsesLLMClient(LLMClient):
                         "events after terminal response", retryable=True
                     )
                 if kind in {"response.output_text.delta", "response.refusal.delta"}:
-                    text_parts.append(event.delta)
-                    yield LLMChunk(text_delta=event.delta)
+                    if delta := items.delta(event):
+                        yield LLMChunk(text_delta=delta)
+                elif kind in {
+                    "response.output_item.added",
+                    "response.output_item.done",
+                }:
+                    items.snapshot(event)
+                elif kind in {
+                    "response.function_call_arguments.delta",
+                    "response.function_call_arguments.done",
+                }:
+                    items.argument_items.add(
+                        (event.output_index, getattr(event, "item_id", None))
+                    )
                 elif kind in {
                     "response.completed",
                     "response.incomplete",
@@ -115,9 +139,6 @@ class ResponsesLLMClient(LLMClient):
                     terminal = kind
                 elif kind == "error":
                     raise _failure(getattr(event, "code", None))
-                # Tool argument fragments and output_item.added can be partial.
-                # The terminal response contains the complete ordered output,
-                # including final encrypted reasoning and complete call JSON.
         except LLMStreamError:
             raise
         except Exception as exc:
@@ -154,25 +175,10 @@ class ResponsesLLMClient(LLMClient):
             )
         if terminal == "response.failed":
             raise _failure(getattr(getattr(response, "error", None), "code", None))
-        output = [item.model_dump(exclude_none=True) for item in response.output]
-        # Also support a compliant endpoint that sends completed text without
-        # deltas. Never silently replay content that disagrees with live output.
-        text = "".join(
-            part.get("text", "")
-            if part.get("type") == "output_text"
-            else part.get("refusal", "")
-            for item in output
-            if item["type"] == "message"
-            for part in item["content"]
-        )
-        emitted = "".join(text_parts)
-        if text.startswith(emitted):
-            if text[len(emitted) :]:
-                yield LLMChunk(text_delta=text[len(emitted) :])
-        elif terminal != "response.incomplete":
-            raise LLMStreamError(
-                "completed text disagrees with streamed text", retryable=True
-            )
+        completed = terminal == "response.completed"
+        output = items.output(response, completed=completed)
+        if suffix := items.remaining_text(output, completed=completed):
+            yield LLMChunk(text_delta=suffix)
         # An incomplete snapshot can omit unfinished text already delivered
         # in deltas. Its declared limit/filter remains authoritative.
         if terminal == "response.incomplete":
@@ -191,12 +197,16 @@ class ResponsesLLMClient(LLMClient):
         calls: list[ToolCall] = []
         call_ids: set[str] = set()
         for item in output:
-            if item.get("status") in {"in_progress", "incomplete"}:
+            if item.get("status") not in {None, "completed"}:
                 raise LLMStreamError(
                     "completed response contains an unfinished item", retryable=True
                 )
             if item["type"] == "function_call":
-                if not item.get("call_id") or not item.get("name"):
+                if (
+                    not item.get("call_id")
+                    or not item.get("name")
+                    or not isinstance(item.get("arguments"), str)
+                ):
                     raise LLMStreamError(
                         "function call is missing its identity", retryable=True
                     )

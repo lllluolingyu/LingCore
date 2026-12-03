@@ -234,3 +234,67 @@ async def test_patch_anchors_parent_against_swap(ctx, tmp_path, monkeypatch):
         assert (moved / "f.py").read_text() == "a\n"
     finally:
         shutil.rmtree(moved, ignore_errors=True)
+
+
+async def test_multi_file_patch_preserves_endings_modes_and_moves(ctx):
+    from lingcore.tools.builtin.multi_patch import MultiPatchArgs, apply_patch
+
+    (ctx.workspace / "old").write_bytes(b"before\r\nlast")
+    (ctx.workspace / "old").chmod(0o750)
+    (ctx.workspace / "unused").write_text("gone")
+    patch = """*** Begin Patch
+*** Add File: sub/new
++new content
+*** Update File: old
+*** Move to: sub/moved
+@@
+-before
++after
+*** Delete File: unused
+*** End Patch"""
+    await apply_patch(MultiPatchArgs(patch=patch), ctx)
+    assert (ctx.workspace / "sub/new").read_text() == "new content\n"
+    assert (ctx.workspace / "sub/moved").read_bytes() == b"after\r\nlast"
+    assert (ctx.workspace / "sub/moved").stat().st_mode & 0o777 == 0o750
+    assert not (ctx.workspace / "old").exists()
+    assert not (ctx.workspace / "unused").exists()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "*** Update File: f\n@@\n-duplicate\n+changed",
+        "*** Add File: ../outside\n+escaped",
+        "*** Delete File: missing",
+        "*** Add File: f\n+overwritten",
+        "*** Add File: link/escape\n+outside",
+    ],
+)
+async def test_multi_patch_validates_entire_set_before_writing(ctx, bad):
+    from lingcore.tools.builtin.multi_patch import MultiPatchArgs, apply_patch
+
+    (ctx.workspace / "f").write_text("duplicate\nduplicate\n")
+    (ctx.workspace / "link").symlink_to(ctx.workspace.parent, target_is_directory=True)
+    patch = f"*** Begin Patch\n*** Add File: first\n+first\n{bad}\n*** End Patch"
+    with pytest.raises(ToolError):
+        await apply_patch(MultiPatchArgs(patch=patch), ctx)
+    assert not (ctx.workspace / "first").exists()
+    assert (ctx.workspace / "f").read_text() == "duplicate\nduplicate\n"
+
+
+async def test_multi_patch_rolls_back_install_failure(ctx, monkeypatch):
+    from lingcore.paths import ConfinedDirectory
+    from lingcore.tools.builtin.multi_patch import MultiPatchArgs, apply_patch
+
+    path = ctx.workspace / "original"
+    path.write_text("before\n")
+
+    def fail(self, source, destination):
+        raise OSError("simulated publish failure")
+
+    monkeypatch.setattr(ConfinedDirectory, "link_new", fail)
+    patch = "*** Begin Patch\n*** Update File: original\n@@\n-before\n+after\n*** Add File: new\n+new\n*** End Patch"
+    with pytest.raises(ToolError, match="publish failure"):
+        await apply_patch(MultiPatchArgs(patch=patch), ctx)
+    assert path.read_text() == "before\n"
+    assert set(ctx.workspace.iterdir()) == {path, ctx.workspace / "f.py"}

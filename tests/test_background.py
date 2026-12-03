@@ -276,7 +276,7 @@ async def test_cli_sends_a_message_accepted_just_before_a_monitor_wakeup(
 
 
 def test_summaries_never_attribute_monitor_output_to_the_user():
-    from lingcore.memory import _render_transcript
+    from lingcore.compaction import _render_transcript
     from lingcore.message import Message
 
     transcript = _render_transcript(

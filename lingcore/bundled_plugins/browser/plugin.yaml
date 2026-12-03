@@ -7,6 +7,7 @@ module: browser_tools.py
 provides:
 - browser_navigate
 - browser_snapshot
+- browser_flow
 - browser_click
 - browser_type
 - browser_select

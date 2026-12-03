@@ -60,6 +60,8 @@ tools:
   - write_file
   - edit_file
   - patch_file
+  - apply_patch
+  - history_read
   - list_dir
   - search
   - git
@@ -69,6 +71,7 @@ tools:
   - activate_skill
   - browser_navigate
   - browser_snapshot
+  - browser_flow
   - browser_click
   - browser_type
   - browser_select

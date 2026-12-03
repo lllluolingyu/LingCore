@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 from collections.abc import Awaitable
@@ -100,6 +101,7 @@ class BrowserSession:
         self._pages: list[Page] = []
         # Tabs this session opened in an attached browser; closing closes these.
         self._opened: list[Page] = []
+        self.flow_snapshot: tuple[Page, str, int, str, str] | None = None
         self._acting = False
         self._cdp: CDPSession | None = None
         self._page_targets: dict[Page, str] = {}
@@ -546,6 +548,8 @@ class BrowserSession:
         ref: str | None = None,
         depth: int | None = None,
         page: Page | None = None,
+        flow: bool = False,
+        since_snapshot: str | None = None,
     ) -> str:
         """The active page as a titled AI snapshot plus any pending notes.
 
@@ -571,14 +575,46 @@ class BrowserSession:
                 f"({len(self._pages)} tabs are open; this snapshot shows {page.url}.)"
             )
         lines.extend((notes or []) + self.drain_notes())
+        previous, self.flow_snapshot = self.flow_snapshot, None
+        if flow and len(snapshot) <= (
+            self.options.offload_over_chars or self.options.max_chars
+        ):
+            snapshot_id = uuid4().hex[:12]
+            self.flow_snapshot = (
+                page,
+                page.url,
+                ctx.compaction_count,
+                snapshot_id,
+                snapshot,
+            )
+            lines.append(f"Snapshot ID {snapshot_id}")
+            if previous and previous[:4] == (
+                page,
+                page.url,
+                ctx.compaction_count,
+                since_snapshot,
+            ):
+                delta = "\n".join(
+                    difflib.unified_diff(
+                        previous[4].splitlines(), snapshot.splitlines(), lineterm=""
+                    )
+                )
+                change = f"Changes since {since_snapshot}:\n" + (
+                    delta or "(no changes)"
+                )
+                if len(change) < len(snapshot):
+                    snapshot = change
         text = "\n".join(lines) + "\n\n" + snapshot
-        return offload_text(
+        shown = offload_text(
             ctx,
             source="browser",
             text=text,
             threshold=self.options.offload_over_chars,
             fallback_max_chars=self.options.max_chars,
         )
+        if shown != text:
+            self.flow_snapshot = None
+        return shown
 
 
 async def _quietly(cleanup: Awaitable[object]) -> None:

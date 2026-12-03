@@ -16,6 +16,7 @@ from tests.support.browser_plugin import (
     call,
     profile_for,
     results,
+    run_tools,
 )
 from tests.support.browser_plugin import fake_playwright as fake_playwright
 from tests.support.browser_plugin import live as live
@@ -267,3 +268,75 @@ async def test_live_settling_timeout_is_reported(tmp_path, owner_browser):
             browser.browser_snapshot.run(browser.SnapshotArgs(), agent.tool_ctx), 5
         )
         assert "DOM settling timed out" in result
+
+
+async def test_live_browser_flow_reports_partial_steps_and_snapshot_diffs(
+    tmp_path, owner_browser
+):
+    import re
+
+    from lingcore.errors import ToolError
+
+    owner, cdp_url = owner_browser
+    page = owner.pages[0]
+    await page.set_content(
+        "<label>Query<input /></label>" + "<p>Some extra snapshot text here</p>" * 20
+    )
+    async with Agent.from_profile(
+        profile_for(tmp_path, cdp_url=cdp_url), llm=FakeLLMClient([])
+    ) as agent:
+
+        async def flow(steps, **kwargs):
+            args = browser.FlowArgs(steps=steps, timeout_ms=200, **kwargs)
+            return await browser.browser_flow.run(args, agent.tool_ctx)
+
+        field = {"label": "Query"}
+        first = await flow(
+            [
+                {"action": "fill", "target": field, "value": "hello"},
+                {"action": "assert_value", "target": field, "value": "hello"},
+            ]
+        )
+        assert "Completed 2 steps" in first
+        snapshot = re.search(r"Snapshot ID (\w+)", first)[1]
+        next_view = await flow(
+            [{"action": "assert_visible", "target": field}], since_snapshot=snapshot
+        )
+        assert "(no changes)" in next_view
+        agent.tool_ctx.compaction_count += 1
+        previous = re.search(r"Snapshot ID (\w+)", next_view)[1]
+        refreshed = await flow(
+            [{"action": "assert_visible", "target": field}], since_snapshot=previous
+        )
+        assert (
+            "Some extra snapshot text" in refreshed and "(no changes)" not in refreshed
+        )
+        with pytest.raises(ToolError, match=r"Step 2 .*Completed steps \(1\): fill"):
+            await flow(
+                [
+                    {"action": "fill", "target": field, "value": "committed"},
+                    {"action": "assert_value", "target": field, "value": "missing"},
+                    {"action": "fill", "target": field, "value": "never"},
+                ]
+            )
+        assert await page.locator("input").input_value() == "committed"
+
+
+async def test_flow_navigation_checks_private_host_before_launch(
+    tmp_path, resolve, fake_playwright
+):
+    async def deny(_):
+        return False
+
+    (result,) = await run_tools(
+        profile_for(tmp_path),
+        [
+            call(
+                "browser_flow",
+                steps=[{"action": "navigate", "value": "http://intranet.test"}],
+            )
+        ],
+        confirm=deny,
+    )
+    assert not result.ok and "Step 1" in result.content
+    assert not fake_playwright

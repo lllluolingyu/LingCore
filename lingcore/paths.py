@@ -353,6 +353,17 @@ class ConfinedDirectory:
             if not missing_ok:
                 raise
 
+    def link_new(self, source: str, destination: str) -> None:
+        """Publish a staged file atomically, refusing an occupied destination."""
+        self.ensure_anchored()
+        os.link(
+            _leaf_name(source),
+            _leaf_name(destination),
+            src_dir_fd=self._fd,
+            dst_dir_fd=self._fd,
+            follow_symlinks=False,
+        )
+
     def replace(self, source: str, destination: str) -> None:
         """Atomically replace one entry with another in this same directory."""
         self.ensure_anchored()

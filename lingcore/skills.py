@@ -65,7 +65,7 @@ def registered_module_tools() -> frozenset[str]:
 # ``Agent.from_profile`` folds those declarations into ``SkillState`` — the
 # permission model never has to learn a skill's tool names.
 DEFAULT_HIGH_RISK_TOOLS = frozenset(
-    {"run_shell", "write_file", "patch_file", "edit_file"}
+    {"run_shell", "write_file", "patch_file", "apply_patch", "edit_file"}
 )
 
 _FRONTMATTER = re.compile(r"^---\n(.*?)\n---\n?(.*)$", re.S)

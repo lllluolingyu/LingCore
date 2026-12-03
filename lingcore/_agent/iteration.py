@@ -11,6 +11,7 @@ from lingcore.background import BackgroundInput, ScheduledInput
 from lingcore.composer import ComposeContext
 from lingcore.errors import (
     INCOMPLETE_FINISH_REASONS,
+    CompactionError,
     LLMStreamError,
     incomplete_response_message,
 )
@@ -27,6 +28,7 @@ from lingcore.events import (
 )
 from lingcore.execution import ExecutionOutcome
 from lingcore.ingest import ingest_attachments
+from lingcore.memory import compact_for_request
 from lingcore.message import Message, ToolCall, UserInput
 from lingcore.output_rewrite import replace_reply_text
 from lingcore.plugins import (
@@ -134,7 +136,6 @@ async def _run_turn(
                 "session-backed memory did not report the committed user sequence"
             )
 
-    compacted_this_turn = False
     for _ in range(self.max_iters):
         active = tuple(self.skill_state.active) if self.skill_state else ()
         # Re-compose every iteration so skill activation and memory writes
@@ -161,29 +162,39 @@ async def _run_turn(
         if callable(set_pinned) and self.todo_state is not None:
             set_pinned(self.todo_state.pinned_note())
 
-        # Turn-boundary compaction: once per turn, before the first request,
-        # so that request already sees the compacted context. Done here (not
-        # mid tool-loop) so within-turn iterations stay append-only and
-        # cache-stable. The system prompt is passed so the trigger measures
-        # the same footprint the window does. Plain window memory is a
-        # no-op; session snapshot failures are contained by run().
-        if not compacted_this_turn:
-            compacted_this_turn = True
-            set_turn_index = getattr(self.memory, "set_compaction_turn_index", None)
-            if callable(set_turn_index):
-                set_turn_index(self._turn_index)
+        schemas = self._effective_tool_schemas()
+        set_turn_index = getattr(self.memory, "set_compaction_turn_index", None)
+        if callable(set_turn_index):
+            set_turn_index(self._turn_index)
+        try:
             with self.recorder.span("memory.compact") as compaction:
                 compaction.attributes["input_messages"] = len(self.memory.messages)
-                compacted = await self.memory.maybe_compact(system_prompt)
+                compacted = await compact_for_request(
+                    self.memory, system_prompt, schemas
+                )
                 compaction.attributes["output_messages"] = len(self.memory.messages)
-            if compacted is not None:
-                yield compacted
+        except CompactionError as exc:
+            # Keep completed tool calls and their results on this branch.
+            error = str(exc)
+            self.execution_outcome = ExecutionOutcome(status="failed", cause="agent")
+            await self._turn_end(
+                TurnEndEvent("", error=error, turn_index=self._turn_index),
+                lease,
+                Error(error),
+            )
+            for notice in self._hooks.drain_notices():
+                yield notice
+            self._clear_turn_state(lease)
+            yield Error(error)
+            return
+        if compacted is not None:
+            self.tool_ctx.compaction_count += 1
+            yield compacted
 
         self._turn_index += 1
         self._turn_iterations += 1
 
         messages = self.memory.render(system_prompt)
-        schemas = self._effective_tool_schemas()
         self._capture_committed("prompt", {"system": system_prompt, "tools": schemas})
 
         # --- Stream one assistant turn, recovering from mid-stream loss ---

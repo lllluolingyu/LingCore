@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 from pathlib import Path
 
@@ -489,7 +490,7 @@ async def test_agent_compaction_snapshot_survives_rebuild(tmp_path: Path):
         tmp_path,
         PROFILE_YAML + "memory:\n"
         "  max_messages: 50\n"
-        "  max_tokens: 120\n"
+        "  max_tokens: 1200\n"
         "  compaction:\n"
         "    enabled: true\n"
         "    compact_at_ratio: 0.1\n"
@@ -509,7 +510,7 @@ async def test_agent_compaction_snapshot_survives_rebuild(tmp_path: Path):
         first = Agent.from_profile(
             profile, llm=fake, base_dir=tmp_path, session_store=store
         )
-        async for _ in first.run("old " + ("padding " * 40)):
+        async for _ in first.run("old " + ("padding " * 120)):
             pass
         async for _ in first.run("current question"):
             pass
@@ -537,3 +538,150 @@ async def test_agent_compaction_snapshot_survives_rebuild(tmp_path: Path):
         assert any(
             "padding padding" in message.content for message in store.messages(sid)
         )
+
+
+async def test_legacy_snapshot_migrates_after_resume_and_invalid_refs_fall_back(store):
+    from lingcore.memory import SummarizingMemory
+
+    sid = new_session_id()
+    initial = [
+        Message.user("original"),
+        Message.assistant("worked"),
+        Message.user("continue"),
+    ]
+    for m in initial:
+        store.append(sid, m)
+    legacy_note = Message(role="user", name="summary", content="earlier facts")
+    legacy = store.append_event(
+        sid,
+        message_seq=2,
+        kind="compaction",
+        payload={
+            "messages": [m.model_dump(mode="json") for m in (legacy_note, initial[-1])],
+            "summarized_messages": 2,
+            "before_tokens": 30,
+            "after_tokens": 12,
+            "turn_index": 1,
+        },
+    )
+    win = WindowMemory(max_tokens=4000, max_messages=8)
+    sm = SummarizingMemory(
+        win, FakeLLMClient([ScriptedTurn(text="older reports checked")])
+    )
+    mem, _, _ = attach_session(sm, store, sid)
+    assert mem.messages == [legacy_note, initial[-1]]
+    for i in range(4):
+        mem.add(
+            Message.assistant(
+                tool_calls=[ToolCall(id=str(i), name="report", arguments={})]
+            )
+        )
+        mem.add(
+            Message(
+                role="tool", name="report", tool_call_id=str(i), content="report " * 30
+            )
+        )
+    assert await mem.maybe_compact()
+    updated = store.latest_compaction(sid)
+    assert updated is not None and updated.retained_seqs[0] == 2
+    assert updated.messages == mem.messages
+    newest = store.events(sid)[-1]
+    assert len(newest.payload["messages"]) == 1
+    assert newest.payload["through_seq"] == newest.message_seq
+    mem.close()
+    for bad in ([2, 4, 10], [2, 10, 9], [2, 9, True], [2, 9, 200]):
+        with store._lock, store._conn:
+            store._conn.execute(
+                "UPDATE session_events SET payload=json_set(payload,'$.retained_seqs',json(?)) WHERE event_seq=?",
+                (json.dumps(bad), newest.event_seq),
+            )
+        assert store.latest_compaction(sid).event_seq == legacy.event_seq
+    branch = store.fork_session(sid)
+    assert store.latest_compaction(branch.id).messages == [legacy_note, initial[-1]]
+
+
+async def test_failed_snapshot_write_restores_history_for_retry(store, monkeypatch):
+    from lingcore.memory import SummarizingMemory
+
+    inner = SummarizingMemory(
+        WindowMemory(max_tokens=4000, max_messages=10),
+        FakeLLMClient([ScriptedTurn(text="summary")] * 2),
+    )
+    mem, sid, _ = attach_session(inner, store, None)
+    try:
+        for i in range(12):
+            mem.add(Message.user(f"request {i}: " + "padding " * 20))
+        before = mem.messages
+
+        def fail(*args, **kwargs):
+            raise sqlite3.OperationalError("busy")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "save_compaction", fail)
+            with pytest.raises(sqlite3.OperationalError, match="busy"):
+                await mem.maybe_compact()
+        assert mem.messages == before
+        assert store.latest_compaction(sid) is None
+        assert await mem.maybe_compact()
+        assert store.latest_compaction(sid).messages == mem.messages
+    finally:
+        mem.close()
+
+
+async def test_exact_history_recall_survives_compaction_and_fork(tmp_path):
+    from lingcore.memory import SummarizingMemory, WindowMemory
+    from lingcore.message import Message
+    from lingcore.sessions import SessionStore, attach_session
+    from lingcore.tools import ToolContext
+    from lingcore.tools.builtin.history import HistoryArgs, history_read
+    from tests.fakes import FakeLLMClient, ScriptedTurn
+
+    summarizer = FakeLLMClient(
+        [ScriptedTurn(text="Earlier failure (seq 0).") for _ in range(6)]
+    )
+
+    def window():
+        return SummarizingMemory(
+            WindowMemory(max_tokens=1200, max_messages=10),
+            summarizer,
+            compact_at_ratio=0.6,
+        )
+
+    with SessionStore(tmp_path / "history.db") as store:
+        memory, sid, _ = attach_session(window(), store, None)
+        memory.add(Message.user("Exact error E194"))
+        memory.add(
+            Message.assistant(
+                "public response",
+                reasoning_content="hidden-thought",
+                responses_content=[
+                    {"type": "reasoning", "encrypted_content": "opaque-state"}
+                ],
+            )
+        )
+        for i in range(6):
+            memory.add(Message.user(f"record {i} " * 8))
+        compacted = await memory.compact_for_request(
+            "SYS", [history_read.json_schema()]
+        )
+        assert compacted and "history_read" in memory.messages[0].content
+        assert any("seq 0" in m.content for call in summarizer.calls for m in call)
+        memory.close()
+        fork = store.fork_session(sid, through_seq=7)
+        parent, _, _ = attach_session(window(), store, sid)
+        parent.add(Message.user("parent-only"))
+        parent.close()
+
+        resumed, _, _ = attach_session(window(), store, fork.id)
+        ctx = ToolContext(tmp_path, read_history=resumed.read_history)
+        recalled = await history_read(HistoryArgs(), ctx)
+        assert "Exact error E194" in recalled and "public response" in recalled
+        assert "hidden-thought" not in recalled and "opaque-state" not in recalled
+        assert "End of transcript" in await history_read(HistoryArgs(start_seq=8), ctx)
+        resumed.add(Message.user("X" * 9000 + "page end"))
+        page = await history_read(HistoryArgs(start_seq=8), ctx)
+        assert "offset=6000" in page and "page end" not in page
+        assert "page end" in await history_read(
+            HistoryArgs(start_seq=8, offset=6000), ctx
+        )
+        resumed.close()

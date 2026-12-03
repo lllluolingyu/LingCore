@@ -36,6 +36,10 @@ class BudgetExceeded(BaseException):
         self.limit = limit
 
 
+class CompactionError(LingCoreError):
+    """Conversation history could not be condensed within the request limits."""
+
+
 class ToolError(LingCoreError):
     """An expected, in-domain tool failure.
 

@@ -44,7 +44,8 @@ import json as json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from weakref import WeakValueDictionary
 
 from lingcore._sessions.events import SessionEvents
 from lingcore._sessions.forks import fork_session
@@ -56,12 +57,14 @@ from lingcore._sessions.models import (
     SessionForkMeta,
     SessionMeta,
     StoredMessage,
+    _trim_dangling_records,
     is_session_id,
     new_session_id,
     trim_dangling,
 )
 from lingcore.errors import ConfigError
 from lingcore.events import Compacted
+from lingcore.memory import compact_for_request
 from lingcore.message import Message
 from lingcore.session_leases import SessionLease
 
@@ -133,11 +136,15 @@ class SessionMemory:
         self.lease = lease if lease is not None else store.acquire_session(session_id)
         self._compaction_turn_index: int | None = None
         self._last_sequence: int | None = None
+        # A turn checkpoint can restore objects removed by mid-turn compaction.
+        # Weak values keep their sequence identity without retaining old media.
+        self._canonical: WeakValueDictionary[int, Message] = WeakValueDictionary()
 
     def add(self, message: Message) -> None:
         self._last_sequence = self._store.append(
             self._session_id, message, lease=self.lease
         )
+        self._canonical[self._last_sequence] = message
         self._inner.add(message)
 
     def close(self) -> None:
@@ -152,6 +159,37 @@ class SessionMemory:
     def render(self, system_prompt: str) -> list[Message]:
         return self._inner.render(system_prompt)
 
+    def read_history(self, start_seq: int, offset: int) -> str:
+        """Page visible text on this branch, without returning native replay or media bytes."""
+        from lingcore.compaction import _render_transcript
+
+        remaining = 6000
+        parts = ["Earlier conversation records (quoted history):"]
+        for seq in range(start_seq, min(start_seq + 8, 2**63 - 1)):
+            record = self._store.visible_record(self._session_id, seq)
+            if record is None:
+                parts.append("End of transcript.")
+                break
+            msg, attachment_names = record
+            body = _render_transcript([msg])
+            if attachment_names:
+                body += "\nAttachments: " + attachment_names
+            part = body[offset : offset + remaining]
+            parts.append(f"[seq {seq}] {part}")
+            if offset + len(part) < len(body):
+                parts.append(
+                    f"Continue with start_seq={seq}, offset={offset + len(part)}."
+                )
+                break
+            offset = 0
+            remaining -= len(part)
+            if remaining == 0:
+                parts.append(f"Continue with start_seq={seq + 1}.")
+                break
+        else:
+            parts.append(f"Continue with start_seq={start_seq + 8}.")
+        return "\n".join(parts)
+
     def set_compaction_turn_index(self, turn_index: int) -> None:
         """Supply the agent's validated iteration count for the next snapshot."""
         self._compaction_turn_index = turn_index
@@ -163,22 +201,56 @@ class SessionMemory:
             setter(note)
 
     async def maybe_compact(self, system_prompt: str = "") -> Compacted | None:
+        return await self.compact_for_request(system_prompt, [])
+
+    async def compact_for_request(
+        self, system_prompt: str, tools: list[dict[str, Any]]
+    ) -> Compacted | None:
         # The transcript remains lossless, while the derived working-set
         # snapshot is anchored separately so resume can start from it and replay
         # only messages appended after the compaction watermark.
         turn_index = self._compaction_turn_index
         self._compaction_turn_index = None
-        event = await self._inner.maybe_compact(system_prompt)
-        if event is not None:
+        original = self._inner.messages
+        from lingcore.memory import SummarizingMemory
+
+        if isinstance(self._inner, SummarizingMemory) and any(
+            tool.get("function", {}).get("name") == "history_read" for tool in tools
+        ):
+            sequences = {id(msg): seq for seq, msg in self._canonical.items()}
+            event = await self._inner.compact_for_request(
+                system_prompt, tools, sequences=sequences
+            )
+        else:
+            event = await compact_for_request(self._inner, system_prompt, tools)
+        if event is None:
+            return None
+        try:
+            messages = self._inner.messages
+            # Scan backwards so even repeated appends of the same Message object
+            # resolve to distinct, monotonically ordered transcript rows.
+            wanted = iter(reversed(messages[1:]))
+            target = next(wanted, None)
+            refs = []
+            for seq, message in reversed(sorted(self._canonical.items())):
+                if message is target:
+                    refs.append(seq)
+                    target = next(wanted, None)
+                    if target is None:
+                        break
             self._store.save_compaction(
                 self._session_id,
-                messages=self._inner.messages,
+                messages=messages,
+                retained_seqs=list(reversed(refs)) if target is None else None,
                 summarized_messages=event.summarized_messages,
                 before_tokens=event.before_tokens,
                 after_tokens=event.after_tokens,
                 turn_index=turn_index,
                 lease=self.lease,
             )
+        except BaseException:
+            self._inner.replace(original)
+            raise
         return event
 
     @property
@@ -219,28 +291,24 @@ def _hydrate_session(
     inner: "ShortTermMemory", store: SessionStore, sid: str, lease: SessionLease
 ) -> tuple[SessionMemory, str, int]:
     snapshot = store.latest_compaction(sid)
-    if snapshot is None:
-        replayed = trim_dangling(store.messages(sid))
-        turn_index = sum(1 for m in replayed if m.role == "assistant")
-    else:
-        # The snapshot contains the exact compacted working set through its
-        # anchor. Only hydrate and validate the later raw tail; old full-history
-        # rows remain available for transcript display and future branch edits.
-        replayed = list(snapshot.messages)
-        tail = trim_dangling(
-            [
-                record.message
-                for record in store.message_records(sid, after_seq=snapshot.message_seq)
-            ]
+    after = snapshot.message_seq if snapshot is not None else -1
+    tail = _trim_dangling_records(store.message_records(sid, after_seq=after))
+    memory = SessionMemory(inner, store, sid, lease=lease)
+    replayed: list[Message] = []
+    turn_index = 0
+    if snapshot is not None:
+        replayed.extend(snapshot.messages)
+        memory._canonical.update(
+            zip(snapshot.retained_seqs, snapshot.messages[1:], strict=True)
         )
-        replayed.extend(tail)
-        turn_index = snapshot.turn_index + sum(
-            1 for message in tail if message.role == "assistant"
-        )
-    inner.replace(replayed)  # never re-append replayed state to the durable store
-    # Long hydration must not hand a caller a working set whose lease expired.
+        turn_index = snapshot.turn_index
+    for record in tail:
+        replayed.append(record.message)
+        memory._canonical[record.seq] = record.message
+        turn_index += record.message.role == "assistant"
+    inner.replace(replayed)
     store.heartbeat_session(lease)
-    return SessionMemory(inner, store, sid, lease=lease), sid, turn_index
+    return memory, sid, turn_index
 
 
 def open_store(

@@ -5,6 +5,7 @@ description: Browse the web in a headless Chromium — open pages that need Java
 requested_tools:
 - browser_navigate
 - browser_snapshot
+- browser_flow
 - browser_click
 - browser_type
 - browser_select
@@ -29,6 +30,7 @@ How the tools fit together:
   a fresh snapshot. Refs are valid only for the latest snapshot, so always use
   refs from the most recent result. `browser_type` replaces the field's value;
   set `submit: true` to press Enter afterwards.
+- `browser_flow` runs actions and assertions in order and returns one final snapshot. Use role/name, label or text for targets. Pass a prior flow snapshot ID in `since_snapshot` for a diff. On failure, inspect the page before repeating a step that may have changed it.
 - `browser_press` sends a key (`Enter`, `Escape`, `PageDown`, `Control+A`) to
   the focused element. `browser_back` goes back one page.
 - `browser_scroll` scrolls the page independently of keyboard focus and returns

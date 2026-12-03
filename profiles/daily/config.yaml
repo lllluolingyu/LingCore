@@ -63,6 +63,7 @@ plugins:
   - clock
 
 tools:
+  - history_read
   - read_file
   - pdf2md
   - write_file

@@ -251,7 +251,7 @@ class _Summarizer:
 
 
 async def test_compaction_pins_the_todo_list():
-    window = WindowMemory(max_messages=100, max_tokens=200)
+    window = WindowMemory(max_messages=100, max_tokens=450)
     memory = SummarizingMemory(
         window, _Summarizer(), compact_at_ratio=0.5, keep_recent_ratio=0.2
     )

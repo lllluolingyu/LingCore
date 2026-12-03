@@ -35,6 +35,7 @@ skills:
   - canvas
 
 tools:
+  - history_read
   # File access to work with synced course materials.
   - read_file
   - pdf2md

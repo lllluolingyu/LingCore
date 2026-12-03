@@ -83,6 +83,7 @@ def from_profile(
             "base_url": cfg.base_url,
             "sampling": cfg.sampling.as_kwargs(),
             "max_retries": cfg.max_retries,
+            "max_request_bytes": cfg.max_request_bytes,
             "timeout": cfg.timeout,
             "modalities": cfg.modalities,
             "stream_usage": cfg.stream_usage,
@@ -349,8 +350,7 @@ def from_profile(
             evict_to_ratio=profile.memory.evict_to_ratio,
         )
         memory: ShortTermMemory = mem
-        # Compaction wraps the window when enabled: it summarizes old history
-        # (via the main client, duck-typed) before the window's eviction fires.
+        # Summaries use the same instrumented client and execution budget as generation.
         if profile.memory.compaction.enabled:
             from lingcore.memory import SummarizingMemory
 
@@ -361,6 +361,7 @@ def from_profile(
                 compact_at_ratio=cc.compact_at_ratio,
                 keep_recent_ratio=cc.keep_recent_ratio,
                 max_summary_chars=cc.max_summary_chars,
+                max_summary_calls=cc.max_summary_calls,
             )
         sid = session_id
         restored_turn_index = 0

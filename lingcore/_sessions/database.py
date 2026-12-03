@@ -263,6 +263,29 @@ class SessionDatabase:
             raise SessionError(f"session id prefix {prefix!r} is ambiguous:\n{listing}")
         return _row_to_meta(rows[0])
 
+    def visible_record(self, session_id: str, seq: int) -> tuple[Message, str] | None:
+        """Project one recall record without materializing attachment or reasoning payloads."""
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT json_object(
+                    'role', role,
+                    'name', json_extract(payload, '$.name'),
+                    'content', coalesce(json_extract(payload, '$.content'), ''),
+                    'tool_calls', json(coalesce(json_extract(payload, '$.tool_calls'), '[]'))
+                ), (
+                    SELECT group_concat(coalesce(json_extract(value, '$.name'),
+                                                 json_extract(value, '$.media_type')), ', ')
+                    FROM json_each(messages.payload, '$.attachments')
+                )
+                FROM messages WHERE session_id = ? AND seq = ?
+            """,
+                (session_id, seq),
+            ).fetchone()
+        if row is None:
+            return None
+        return _stored_message(session_id, seq, row[0]), row[1] or ""
+
     def message_records(
         self,
         session_id: str,
@@ -301,17 +324,9 @@ class SessionDatabase:
             out.append(StoredMessage(seq=seq, message=message))
         return out
 
-    def _canonical_message_suffix(
+    def _canonical_record_suffix_locked(
         self, session_id: str, *, through_seq: int, count: int
-    ) -> builtins.list[Message]:
-        with self._lock:
-            return self._canonical_message_suffix_locked(
-                session_id, through_seq=through_seq, count=count
-            )
-
-    def _canonical_message_suffix_locked(
-        self, session_id: str, *, through_seq: int, count: int
-    ) -> builtins.list[Message]:
+    ) -> builtins.list[StoredMessage]:
         """Read only enough canonical rows to validate a working-set suffix.
 
         Rows are fetched newest-first in bounded batches. Once the validated
@@ -349,7 +364,7 @@ class SessionDatabase:
             records = list(reversed(parsed_desc)) + records
             validated = _trim_dangling_records(records)
             if len(validated) >= count:
-                return [record.message for record in validated[-count:]]
+                return validated[-count:]
             upper_seq = int(rows[-1][0]) - 1
 
     def messages(self, session_id: str) -> builtins.list[Message]:

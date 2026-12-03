@@ -35,6 +35,7 @@ from pydantic import (
 from lingcore.delegation.config import DelegationConfig, WorkflowConfig
 from lingcore.errors import ConfigError
 from lingcore.home.config import HomeConfig
+from lingcore.llm_payload import DEFAULT_REQUEST_BYTES
 from lingcore.media_types import FALLBACK_TEXT_MAX_CHARS, NativeModality
 from lingcore.modality import DEFAULT_PDF_MAX_CHARS
 from lingcore.superagent.config import SuperagentConfig
@@ -144,6 +145,7 @@ class LLMCfg(BaseModel):
     # x-should-retry hint. 0 disables retrying. Raise it for an unstable
     # endpoint; lower it for a local server you'd rather fail fast against.
     max_retries: int = Field(default=10, ge=0)
+    max_request_bytes: int = Field(default=DEFAULT_REQUEST_BYTES, gt=0)
     # Re-request budget for a response that fails *mid-stream*: a connection
     # drop, a stall past `timeout`, or a stream that ends without a finish
     # reason (truncation). max_retries never covers these — the SDK only
@@ -329,14 +331,7 @@ class MediaFallbackCfg(BaseModel):
 
 
 class CompactionCfg(BaseModel):
-    """Summarize-then-evict policy for a nearly-full window.
-
-    When the working set reaches ``compact_at_ratio`` of ``max_tokens``, the
-    oldest history is summarized by the model into one compact note while the
-    most recent ``keep_recent_ratio`` of context is kept verbatim. If the result
-    still exceeds the hard cap, ``WindowMemory``'s eviction floor takes over.
-    Off by default — compaction costs one summarizer call; enable it per profile.
-    """
+    """Per-request history compaction with bounded summary generation."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -344,6 +339,7 @@ class CompactionCfg(BaseModel):
     compact_at_ratio: float = Field(default=0.85, gt=0, le=1.0)
     keep_recent_ratio: float = Field(default=0.35, gt=0, lt=1.0)
     max_summary_chars: int = Field(default=4_000, ge=200)
+    max_summary_calls: int = Field(default=3, ge=1, le=32)
 
     @model_validator(mode="after")
     def _recent_below_trigger(self) -> "CompactionCfg":

@@ -26,6 +26,7 @@ from tests.fakes import FakeLLMClient, ScriptedTurn
 TOOLS = [
     "browser_navigate",
     "browser_snapshot",
+    "browser_flow",
     "browser_click",
     "browser_type",
     "browser_select",

@@ -238,6 +238,7 @@ class Agent:
             raise ValueError(
                 "session_store requires a session id and leased, sequence-reporting memory"
             )
+        self.tool_ctx.read_history = getattr(self.memory, "read_history", None)
         self._turn_index: int = 0
         # Explicit frontend cancellation is a two-step contract: cancel the
         # task driving ``run()``, then call ``finalize_cancelled_turn()`` after

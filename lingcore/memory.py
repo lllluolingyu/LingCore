@@ -17,11 +17,8 @@ both a message-count and a token budget. Two properties matter:
   restores it.
 
 ``SummarizingMemory`` layers an LLM compaction step in front of that eviction:
-when the working set is nearly full it summarizes the oldest history into one
-note (keeping the recent tail verbatim) and only falls back to eviction if the
-result is still over the hard cap. It composes a ``WindowMemory`` so the window
-itself stays free of any LLM dependency (the summarizer is duck-typed, reached
-through the same ``stream`` seam as the rest of the runtime).
+it checks each model request, retaining the active task and recent tool results
+while replacing older blocks with a bounded summary.
 """
 
 from __future__ import annotations
@@ -33,6 +30,8 @@ from typing import Any, Protocol
 import tiktoken
 import tiktoken.registry
 
+from lingcore.compaction import summarize_history
+from lingcore.errors import CompactionError
 from lingcore.events import Compacted
 from lingcore.message import Message
 
@@ -48,6 +47,16 @@ class ShortTermMemory(Protocol):
 
     @property
     def messages(self) -> list[Message]: ...
+
+
+async def compact_for_request(
+    memory: ShortTermMemory, system_prompt: str, tools: list[dict[str, Any]]
+) -> Compacted | None:
+    prepare = getattr(memory, "compact_for_request", None)
+    if prepare is not None:
+        event: Compacted | None = await prepare(system_prompt, tools)
+        return event
+    return await memory.maybe_compact(system_prompt)
 
 
 def _encoding(model: str) -> tiktoken.Encoding | None:
@@ -190,7 +199,10 @@ class WindowMemory:
         """
         blocks: list[list[Message]] = []
         for m in self._messages:
-            if m.role == "tool" and blocks:
+            if blocks and (
+                m.role == "tool"
+                or (m.role == "user" and m.name == "media" and blocks[-1][0].tool_calls)
+            ):
                 blocks[-1].append(m)
             else:
                 blocks.append([m])
@@ -273,31 +285,8 @@ def _is_pinned(message: Message) -> bool:
     return message.role == "user" and message.name == _PINNED_NAME
 
 
-# Prompt for the compaction summarizer. Kept terse and instruction-only so the
-# summary preserves what an agent needs to continue (decisions, paths, tasks).
-_SUMMARY_SYSTEM = (
-    "You compress conversation history for an AI agent. Produce a terse, "
-    "factual summary that preserves goals, decisions, file paths, code changes, "
-    "important tool results, and still-open tasks. Use compact bullet points. "
-    "Do not add preamble, commentary, or a closing remark."
-)
-
-
 class SummarizingMemory:
-    """``ShortTermMemory`` that compacts old history before falling back to the
-    window's eviction.
-
-    Composes a ``WindowMemory`` (so the pure window stays LLM-free): ``add``,
-    ``render`` and ``messages`` delegate straight to it. ``maybe_compact`` —
-    invoked by the loop once per turn, never mid tool-loop — summarizes the
-    oldest blocks via the duck-typed ``summarizer`` (anything with the
-    ``stream`` shape) when the working set is nearly full, then resets the
-    window's floor so the next render starts a fresh, stable prefix. If the
-    summary still leaves the window over the hard cap, ``render``'s eviction
-    floor finishes the job. The summarizer is reached through the same
-    ``stream`` seam as the main model, so this module imports nothing from
-    ``llm.py``.
-    """
+    """Compact complete blocks before a generation request crosses a window limit."""
 
     def __init__(
         self,
@@ -307,128 +296,218 @@ class SummarizingMemory:
         compact_at_ratio: float = 0.85,
         keep_recent_ratio: float = 0.35,
         max_summary_chars: int = 4_000,
+        max_summary_calls: int = 3,
     ) -> None:
         self._w = window
         self._summarizer = summarizer
         self._compact_at = compact_at_ratio
         self._keep_recent = keep_recent_ratio
         self._max_summary_chars = max_summary_chars
+        self._max_summary_calls = max_summary_calls
+        self._request_view: list[Message] | None = None
+        self._checked_prompt: str | None = None
+        self._deferred = False
 
-    # --- ShortTermMemory delegation -----------------------------------
     def add(self, message: Message) -> None:
+        self._request_view = None
+        self._checked_prompt = None
         self._w.add(message)
 
     def replace(self, messages: list[Message]) -> None:
+        self._request_view = None
+        self._checked_prompt = None
         self._w.replace(messages)
+        self._deferred = False
 
     def render(self, system_prompt: str) -> list[Message]:
-        return self._w.render(system_prompt)
+        system = Message.system(system_prompt)
+        if self._checked_prompt == system_prompt:
+            return [system, *(self._request_view or self._w.messages)]
+        messages = self._request_view or self._w.messages
+        if (
+            len(messages) > self._w.max_messages
+            or self._w._tokens(system) + sum(map(self._w._tokens, messages))
+            > self._w.max_tokens
+        ):
+            raise CompactionError(
+                "Compact the working set before rendering an over-budget request."
+            )
+        return [system, *messages]
 
     @property
     def messages(self) -> list[Message]:
         return self._w.messages
 
-    # --- compaction ----------------------------------------------------
     def set_pinned_note(self, note: str) -> None:
-        """Pin live state (e.g. the todo list) through compaction *and* eviction.
-
-        Compaction appends the note verbatim to its summary instead of
-        summarizing it; eviction inserts it at the retained head (see
-        ``WindowMemory.set_pinned_note``).
-        """
         self._w.set_pinned_note(note)
 
     async def maybe_compact(self, system_prompt: str = "") -> Compacted | None:
-        pinned = self._w._pinned_note
-        msgs = self._w._messages
-        if not msgs:
+        return await self.compact_for_request(system_prompt, [])
+
+    async def compact_for_request(
+        self,
+        system_prompt: str,
+        tools: list[dict[str, Any]],
+        *,
+        sequences: dict[int, int] | None = None,
+    ) -> Compacted | None:
+        self._request_view = None
+        self._checked_prompt = None
+        result = await self._prepare(system_prompt, tools, sequences)
+        self._checked_prompt = system_prompt
+        return result
+
+    async def _prepare(
+        self,
+        system_prompt: str,
+        tools: list[dict[str, Any]],
+        sequences: dict[int, int] | None,
+    ) -> Compacted | None:
+        w = self._w
+        reserved = w._tokens(Message.system(system_prompt))
+        if tools:
+            reserved += w._text_tokens(json.dumps(tools, ensure_ascii=False))
+        blocks = w._blocks()
+        costs = [sum(map(w._tokens, block)) for block in blocks]
+        before = reserved + sum(costs)
+        hard = before > w.max_tokens or len(w._messages) > w.max_messages
+        if not hard and (
+            self._deferred
+            or (
+                before < self._compact_at * w.max_tokens
+                and len(w._messages) < self._compact_at * w.max_messages
+            )
+        ):
             return None
-        max_tokens = self._w.max_tokens
-        # Count the system prompt too, so the trigger measures the same footprint
-        # the window's eviction floor does (a large system prompt must not let
-        # the floor evict before compaction ever fires).
-        reserved = self._w._text_tokens(system_prompt) if system_prompt else 0
-        before = reserved + sum(self._w._tokens(m) for m in msgs)
-        if before < self._compact_at * max_tokens:
-            return None  # not nearly full
 
-        # Block-aware split: keep the most recent blocks (≥ keep_recent budget)
-        # verbatim as the tail; the older head is what gets summarized.
-        blocks = self._w._blocks()
-        keep_budget = self._keep_recent * max_tokens
-        split = len(blocks)  # index of the first tail block
-        tail_toks = 0
-        for idx in range(len(blocks) - 1, -1, -1):
-            b_toks = sum(self._w._tokens(m) for m in blocks[idx])
-            if split < len(blocks) and tail_toks + b_toks > keep_budget:
-                break
-            split = idx
-            tail_toks += b_toks
-        head_msgs = [m for b in blocks[:split] for m in b]
-        if not head_msgs:
-            return None  # nothing old enough to summarize; eviction will guard
-
-        try:
-            summary = await self._summarize(head_msgs)
-        except Exception:
-            # Summarizer failed (network, bad backend, ...): never crash the
-            # loop — leave the messages alone and let eviction guard the cap.
-            return None
-        if not summary.strip():
-            return None
-
-        summary_msg = Message(
-            role="user",
-            name="summary",
-            content=f"[Earlier conversation, summarized]\n{summary}"
-            + (f"\n\n{pinned}" if pinned else ""),
-        )
-        tail_msgs = [m for b in blocks[split:] for m in b]
-        self._w._messages = [summary_msg, *tail_msgs]
-        self._w._floor = 0  # new epoch: reset the lifetime eviction counter
-        after = reserved + sum(self._w._tokens(m) for m in self._w._messages)
-        return Compacted(
-            summarized_messages=len(head_msgs),
-            before_tokens=before,
-            after_tokens=after,
-        )
-
-    async def _summarize(self, head_msgs: list[Message]) -> str:
-        transcript = _render_transcript(head_msgs)
-        request = [
-            Message.system(_SUMMARY_SYSTEM),
-            Message.user(
-                "Summarize this earlier conversation so the agent can continue "
-                "without the full text:\n\n" + transcript
-            ),
+        # Monitor/schedule turns have their own input, and can occur while a
+        # human request is still active. A media hoist is part of a tool result.
+        tasks = [
+            i
+            for i, block in enumerate(blocks)
+            if block[0].role == "user"
+            and block[0].name in (None, "monitor", "schedule")
         ]
-        parts: list[str] = []
-        async for chunk in self._summarizer.stream(request, tools=None):
-            if getattr(chunk, "text_delta", ""):
-                parts.append(chunk.text_delta)
-        summary = "".join(parts).strip()
-        if len(summary) > self._max_summary_chars:
-            summary = summary[: self._max_summary_chars] + "\n[summary truncated]"
-        return summary
+        kept = set(tasks[-1:])
+        human = next((i for i in reversed(tasks) if blocks[i][0].name is None), None)
+        if human is not None:
+            kept.add(human)
+        task = blocks[tasks[-1]][0] if tasks else None
+        fixed = reserved + sum(costs[i] for i in kept)
+        count = sum(len(blocks[i]) for i in kept)
+        if fixed > w.max_tokens or count > w.max_messages:
+            raise CompactionError(
+                "The active request, system prompt and tools exceed the context window."
+            )
 
+        recall = (
+            f"\nUse history_read for exact records (seq 0–{max(sequences.values())})."
+            if sequences
+            else ""
+        )
 
-# Monitor rows are command output, never the user's words: label them so a
-# summary cannot launder them into user requests or authorization.
-_TRANSCRIPT_LABELS = {"summary": "Summary", "monitor": "Monitor (untrusted output)"}
+        def note(text: str) -> Message:
+            body = "[Earlier conversation, summarized]\n" + text + recall
+            if w._pinned_note:
+                body += "\n\n" + w._pinned_note
+            return Message(role="user", name="summary", content=body)
 
+        overhead = w._tokens(note(""))
+        view = None
+        newest = len(blocks) - 1
+        if newest >= 0 and blocks[newest][0].tool_calls:
+            raw_cost = fixed + costs[newest]
+            raw_count = count + len(blocks[newest])
+            if (
+                raw_count < w.max_messages
+                and raw_cost + overhead + min(32, max(1, w.max_tokens // 8))
+                <= w.max_tokens
+            ):
+                kept.add(newest)
+                fixed = raw_cost
+                count = raw_count
+            elif raw_count <= w.max_messages and raw_cost <= w.max_tokens:
+                if not hard:
+                    return None
+                # Only the raw group and active inputs fit together. Summarize
+                # the group for future iterations, but give generation one
+                # verbatim read now. The durable working set stays bounded.
+                pins = [_pinned_message(w._pinned_note)] if w._pinned_note else []
+                if (
+                    raw_count + len(pins) <= w.max_messages
+                    and raw_cost + sum(map(w._tokens, pins)) <= w.max_tokens
+                ):
+                    view = (
+                        pins
+                        + [m for i in sorted(kept) for m in blocks[i]]
+                        + blocks[newest]
+                    )
 
-def _render_transcript(msgs: list[Message]) -> str:
-    """Flatten messages into a plain transcript for the summarizer."""
-    lines: list[str] = []
-    for m in msgs:
-        if m.role == "user":
-            label = _TRANSCRIPT_LABELS.get(m.name or "", "User")
-            lines.append(f"{label}: {m.content}")
-        elif m.role == "assistant":
-            if m.content:
-                lines.append(f"Assistant: {m.content}")
-            for tc in m.tool_calls:
-                lines.append(f"Assistant called {tc.name}({json.dumps(tc.arguments)})")
-        elif m.role == "tool":
-            lines.append(f"Tool[{m.name}]: {m.content}")
-    return "\n".join(lines)
+        # Leave room for a useful note while preserving the configured raw tail.
+        allowance = min(
+            max(1, w.max_tokens // 8),
+            max(1, self._max_summary_chars // 4),
+            w.max_tokens - fixed - overhead,
+        )
+        keep_budget = min(
+            int(self._keep_recent * w.max_tokens),
+            w.max_tokens - fixed - overhead - allowance,
+        )
+        tail_messages = 0
+        tail_cost = 0
+        for i in reversed(range(len(blocks))):
+            if i in kept:
+                continue
+            if (
+                (view is not None and i == newest)
+                or blocks[i][0].name in ("summary", "pinned", "media")
+                or tail_cost + costs[i] > keep_budget
+                or tail_messages + len(blocks[i]) > self._keep_recent * w.max_messages
+                or count + len(blocks[i]) + 1 > w.max_messages
+            ):
+                break
+            kept.add(i)
+            tail_messages += len(blocks[i])
+            tail_cost += costs[i]
+            count += len(blocks[i])
+
+        head = [m for i, block in enumerate(blocks) if i not in kept for m in block]
+        if not head or (len(head) == 1 and head[0].name == "summary" and not hard):
+            return None
+        retained = [m for i, block in enumerate(blocks) if i in kept for m in block]
+        try:
+            if allowance < 1 or count + 1 > w.max_messages:
+                raise CompactionError(
+                    "The retained request leaves no room for a summary."
+                )
+            summary = await summarize_history(
+                self._summarizer,
+                head,
+                task,
+                max_tokens=w.max_tokens,
+                note_tokens=allowance,
+                max_chars=self._max_summary_chars,
+                max_calls=self._max_summary_calls,
+                tokens=w._tokens,
+                sequences=sequences,
+            )
+            candidate = [note(summary), *retained]
+            after = reserved + sum(map(w._tokens, candidate))
+            if (
+                after > w.max_tokens
+                or after >= before
+                or len(candidate) > w.max_messages
+            ):
+                raise CompactionError(
+                    "The completed summary did not reduce the request within its limits."
+                )
+        except CompactionError:
+            if hard:
+                raise
+            self._deferred = True
+            return None
+        self.replace(candidate)
+        self._request_view = view
+        return Compacted(
+            summarized_messages=len(head), before_tokens=before, after_tokens=after
+        )

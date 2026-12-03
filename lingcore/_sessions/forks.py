@@ -8,10 +8,8 @@ from lingcore._sessions.events import SessionEvents
 from lingcore._sessions.models import (
     _SESSION_EVENT_KINDS,
     CompactionEventPayload,
-    CompactionSnapshot,
     SessionEvent,
     SessionMeta,
-    _compaction_matches_canonical,
     _normalized_skill_event_payload,
     _session_meta,
     _stored_message,
@@ -227,20 +225,12 @@ def fork_session(
                         copied_created_at = event.created_at.isoformat()
                         if event.kind == "compaction":
                             if "messages" in event.payload:
-                                snapshot = CompactionSnapshot.model_validate(
-                                    {
-                                        **event.payload,
-                                        "event_seq": event.event_seq,
-                                        "message_seq": event.message_seq,
-                                    }
+                                self._load_compaction_locked(
+                                    session_id,
+                                    event.event_seq,
+                                    event.message_seq,
+                                    event.payload,
                                 )
-                                if snapshot.snapshot_superseded:
-                                    continue
-                                canonical_prefix = messages[: event.message_seq + 1]
-                                if not _compaction_matches_canonical(
-                                    snapshot.messages, canonical_prefix
-                                ):
-                                    continue
                             else:
                                 metadata = CompactionEventPayload.model_validate(
                                     event.payload

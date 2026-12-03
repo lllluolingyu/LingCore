@@ -125,6 +125,9 @@ def _diff_lines(call: ToolCall) -> list[str] | None:
             difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=2)
         )
         return [line for line in lines if not line.startswith(("---", "+++"))]
+    if call.name == "apply_patch":
+        patch = args.get("patch")
+        return patch.splitlines() if isinstance(patch, str) else None
     if call.name == "patch_file":
         diff = args.get("diff")
         if not isinstance(diff, str):
@@ -184,8 +187,8 @@ def _call_text(call: ToolCall) -> Text:
         value = _short(args[head], 300)
         text.append(" ")
         text.append(f"$ {value}" if command_tool else value)
-    if call.name in {"edit_file", "patch_file"}:
-        shown.update({"old", "new", "diff"})  # shown as the diff preview
+    if call.name in {"edit_file", "patch_file", "apply_patch"}:
+        shown.update({"old", "new", "diff", "patch"})  # shown as the diff preview
     if call.name == "write_file" and isinstance(args.get("content"), str):
         shown.add("content")
         lines = len(args["content"].splitlines())

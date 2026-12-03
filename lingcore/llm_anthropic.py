@@ -43,6 +43,12 @@ from lingcore.errors import (
     ProviderErrorCategory,
 )
 from lingcore.llm import LLMChunk, _close_quietly, _describe, _ToolCallAccumulator
+from lingcore.llm_payload import (
+    DEFAULT_REQUEST_BYTES,
+    RequestTooLarge,
+    check_request_bytes,
+    open_media_request,
+)
 from lingcore.message import NATIVE_MODALITIES, Message
 from lingcore.usage import UsageSink
 
@@ -149,7 +155,9 @@ class AnthropicLLMClient:
         usage_sink: UsageSink | None = None,
         preserve_reasoning: bool = False,
         prompt_caching: bool = True,
+        max_request_bytes: int = DEFAULT_REQUEST_BYTES,
     ) -> None:
+        self.max_request_bytes = max_request_bytes
         self.model = model
         self._preserve_reasoning = preserve_reasoning
         self._stream_usage = stream_usage
@@ -207,6 +215,7 @@ class AnthropicLLMClient:
 
         if self._prompt_caching:
             _cache_request_prefixes(kwargs)
+        check_request_bytes(kwargs, self.max_request_bytes)
         return await self._client.messages.create(**kwargs)
 
     async def stream(
@@ -219,34 +228,43 @@ class AnthropicLLMClient:
         Yields text deltas as they arrive, then exactly one terminal chunk
         carrying any assembled tool calls plus the finish reason.
         """
-        # Anthropic separates system prompt from messages
-        system_prompts = []
-        wire_messages = []
-        for m in messages:
-            anthropic_msg = m.to_anthropic(attachment_modalities=self._modalities)
-            if anthropic_msg.get("role") == "system":
-                if anthropic_msg["content"]:
-                    system_prompts.append(anthropic_msg["content"])
-            elif anthropic_msg["role"] == "assistant" and not anthropic_msg["content"]:
-                # Empty end_turn replies are valid responses but invalid
-                # history. Filter the wire representation, keeping stored
-                # messages and nonempty tool/thinking blocks unchanged.
-                continue
-            else:
-                wire_messages.append(anthropic_msg)
 
-        # A compacted session may begin with an assistant message.
-        if wire_messages and wire_messages[0].get("role") == "assistant":
-            wire_messages.insert(0, {"role": "user", "content": "[session start]"})
+        async def open_request(view: list[Message]) -> Any:
+            # Anthropic separates system prompt from messages
+            system_prompts = []
+            wire_messages = []
+            for m in view:
+                anthropic_msg = m.to_anthropic(attachment_modalities=self._modalities)
+                if anthropic_msg.get("role") == "system":
+                    if anthropic_msg["content"]:
+                        system_prompts.append(anthropic_msg["content"])
+                elif (
+                    anthropic_msg["role"] == "assistant"
+                    and not anthropic_msg["content"]
+                ):
+                    # Empty end_turn replies are valid responses but invalid
+                    # history. Filter the wire representation, keeping stored
+                    # messages and nonempty tool/thinking blocks unchanged.
+                    continue
+                else:
+                    wire_messages.append(anthropic_msg)
 
-        wire_tools = None
-        if tools:
-            wire_tools = [self._convert_tool_to_anthropic(t) for t in tools]
+            # A compacted session may begin with an assistant message.
+            if wire_messages and wire_messages[0].get("role") == "assistant":
+                wire_messages.insert(0, {"role": "user", "content": "[session start]"})
 
-        try:
-            stream = await self._open_stream(
+            wire_tools = None
+            if tools:
+                wire_tools = [self._convert_tool_to_anthropic(t) for t in tools]
+
+            return await self._open_stream(
                 "\n\n".join(system_prompts), wire_messages, wire_tools
             )
+
+        try:
+            stream = await open_media_request(messages, self._modalities, open_request)
+        except RequestTooLarge:
+            raise
         except Exception as e:
             raise LLMStreamError(
                 f"request failed: {_describe(e)}",

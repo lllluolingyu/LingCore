@@ -55,6 +55,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 from pydantic import BaseModel, Field
 
+from lingcore.bundled_plugins.browser.flow import FlowArgs, run_step
 from lingcore.bundled_plugins.browser.options import _MAX_HEIGHT as _MAX_HEIGHT
 from lingcore.bundled_plugins.browser.options import _MAX_WIDTH as _MAX_WIDTH
 from lingcore.bundled_plugins.browser.options import _MIN_HEIGHT as _MIN_HEIGHT
@@ -578,3 +579,50 @@ async def browser_resize(args: ResizeArgs, ctx: ToolContext) -> str:
 async def browser_close(args: NoArgs, ctx: ToolContext) -> str:
     await _hooks(ctx).reset()
     return "browser closed"
+
+
+@tool(
+    high_risk=True,
+    description="Run up to 50 browser actions and assertions in order, then return one snapshot. Locate targets by role/name, label, or text. Stops at the first failed step.",
+)
+async def browser_flow(args: FlowArgs, ctx: ToolContext) -> str:
+    _playwright_errors()
+    async with _hooks(ctx).use(ctx) as session:
+        completed: list[str] = []
+        notes: list[str] = []
+        try:
+            async with asyncio.timeout(120):
+                for step in args.steps:
+                    if step.action == "navigate":
+                        await session.authorize_navigation(ctx, step.value)
+                    page = await session.page()
+                    session._action_target = session._page_targets.get(page)
+                    session._acting = True
+                    await run_step(step, page, args.timeout_ms)
+                    completed.append(step.action)
+                    page, notes = await _settled_page(session, page)
+                return await session.render(
+                    ctx,
+                    [
+                        f"Completed {len(completed)} steps: " + ", ".join(completed),
+                        *notes,
+                    ],
+                    page=page,
+                    flow=True,
+                    since_snapshot=args.since_snapshot,
+                )
+        except Exception as exc:
+            session.flow_snapshot = None
+            stage = (
+                f"Step {len(completed) + 1} ({args.steps[len(completed)].action})"
+                if len(completed) < len(args.steps)
+                else "Final snapshot"
+            )
+            raise ToolError(
+                f"{stage} failed: {_error_text(exc)[:1000]}. Completed steps ({len(completed)}): "
+                + (", ".join(completed) or "none")
+                + ". Inspect the page before retrying."
+            ) from None
+        finally:
+            session._acting = False
+            session._action_target = None

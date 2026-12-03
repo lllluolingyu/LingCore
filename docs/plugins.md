@@ -222,7 +222,7 @@ a missing Chromium build surfaces as the first tool call's error.
 
 ```yaml
 plugins: [browser]
-tools: [browser_navigate, browser_snapshot, browser_click, browser_type,
+tools: [browser_navigate, browser_snapshot, browser_flow, browser_click, browser_type,
         browser_select, browser_press, browser_scroll, browser_back, browser_screenshot,
         browser_resize, browser_close]
 tool_options:
@@ -287,8 +287,8 @@ which resolves each host itself, refuses a local host or any non-public
 answer, and pins the connection to the vetted address. Because every
 connection passes the proxy, the check covers subresources, WebSockets and
 each redirect hop, which Playwright's routing never reports. Only
-`browser_navigate` can ask the user about such a host, and approval covers that
-hostname for the rest of the browser session (`browser_close` forgets it).
+explicit navigation via `browser_navigate` or `browser_flow` can ask the user
+about such a host, and approval covers that hostname for the rest of the browser session (`browser_close` forgets it).
 Blocked requests are listed in the next result. Non-http(s) schemes, downloads
 and service workers are refused, and JavaScript dialogs are dismissed and
 reported.
@@ -345,10 +345,16 @@ Attach only to a browser you trust, and set `allow_private_hosts` or
 `allowed_networks` under
 `tool_options.fetch_url` when the target app runs locally.
 
+`browser_flow` takes up to 50 ordered steps. Each step can navigate, interact with
+a control, or assert page state. Supply a target by exact role/name, label, or
+text. A successful call returns one final snapshot with an ID. Pass that ID as
+`since_snapshot` on the next flow for a diff when it is shorter. A failed call
+reports the completed steps so the model can inspect the page before retrying.
+
 Browser actions can submit forms on the public web. Gate the interaction tools
 behind the `browser` skill with `skill_gated_tools`. To make activation ask
 first, add them to `tool_options.activate_skill.high_risk_tools`; that list
-replaces the builtin baseline, so keep `run_shell`, `write_file`, `patch_file`
+replaces the builtin baseline, so keep `run_shell`, `write_file`, `apply_patch`, `patch_file`
 and `edit_file` in it.
 
 ## Bundled search plugin

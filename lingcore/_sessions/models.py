@@ -7,7 +7,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
@@ -174,6 +174,9 @@ class CompactionSnapshot(CompactionEventPayload):
     event_seq: int = Field(ge=1, strict=True)
     message_seq: int = Field(ge=0, strict=True)
     messages: list[Message] = Field(min_length=2)
+    retained_seqs: list[Annotated[int, Field(strict=True, ge=0)]] = Field(
+        default_factory=list
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,19 +268,6 @@ def _compaction_tail(messages: list[Message]) -> list[Message] | None:
     ):
         return None
     return messages[1:]
-
-
-def _compaction_matches_canonical(
-    snapshot_messages: list[Message], canonical_messages: list[Message]
-) -> bool:
-    """Require the non-summary portion to be an exact canonical suffix."""
-    tail = _compaction_tail(snapshot_messages)
-    canonical = trim_dangling(canonical_messages)
-    return (
-        tail is not None
-        and len(canonical) >= len(tail)
-        and canonical[-len(tail) :] == tail
-    )
 
 
 def _row_to_meta(row: tuple) -> SessionMeta:

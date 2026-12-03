@@ -587,3 +587,108 @@ async def test_profile_selects_responses_for_main_and_vision(tmp_path):
     assert isinstance(agent.llm, ResponsesLLMClient)
     assert isinstance(agent.media_adapter.vision, ResponsesLLMClient)
     await agent.aclose()
+
+
+async def test_interleaved_parts_are_delivered_in_completed_order(make_client):
+    second = {**message("CD"), "id": "msg_2"}
+
+    def other(text):
+        return {**delta(text), "item_id": "msg_2", "output_index": 1}
+
+    client, requests, _ = make_client(
+        turns=[
+            [
+                delta("A"),
+                other("C"),
+                delta("B"),
+                other("D"),
+                terminal([message("AB"), second]),
+            ]
+        ]
+    )
+    chunks = [chunk async for chunk in client.stream([])]
+    assert len(requests) == 1
+    assert "".join(chunk.text_delta for chunk in chunks) == "ABCD"
+    assert chunks[-1].responses_content == [message("AB"), second]
+
+
+def item_event(kind, index, item):
+    return {
+        "type": f"response.output_item.{kind}",
+        "output_index": index,
+        "sequence_number": index,
+        "item": item,
+    }
+
+
+async def test_completed_item_fallback_executes_call_once(make_client, tmp_path):
+    (tmp_path / "a.txt").write_text("hello")
+    client, requests, _ = make_client(
+        turns=[
+            [
+                item_event("added", 0, call()),
+                item_event("done", 0, call()),
+                terminal([]),
+            ],
+            [item_event("done", 0, message("finished")), terminal([])],
+        ]
+    )
+    profile = AgentProfile(
+        llm={"model": "test"}, tools=["read_file"], workspace=str(tmp_path)
+    )
+    async with Agent.from_profile(profile, llm=client) as agent:
+        events = [e async for e in agent.run("read it")]
+    assert [e.call.name for e in events if isinstance(e, ToolCallStarted)] == [
+        "read_file"
+    ]
+    assert events[-1] == Final("finished")
+    assert len(requests) == 2
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        [item_event("added", 0, call())],
+        [item_event("done", 1, call())],
+        [item_event("done", 0, call()), item_event("done", 0, call())],
+        [item_event("added", 0, message()), item_event("done", 0, call())],
+        [delta("wrong"), item_event("done", 0, message("expected"))],
+    ],
+)
+async def test_empty_completion_rejects_inconsistent_items(make_client, events):
+    client, _, _ = make_client(turns=[[*events, terminal([])]])
+    with pytest.raises(LLMStreamError) as error:
+        [chunk async for chunk in client.stream([])]
+    assert error.value.retryable
+
+
+@pytest.mark.parametrize("remote", [True, False])
+async def test_request_size_releases_only_older_tool_images(make_client, remote):
+    def photo(name, content):
+        return Attachment(
+            kind="image",
+            name=name,
+            media_type="image/png",
+            data=base64.b64encode(b"\x89PNG\r\n\x1a\n" + content * 1500).decode(),
+        )
+
+    active = photo("uploaded.png", b"U")
+    old = photo("older.png", b"O")
+    latest = photo("current.png", b"N")
+    messages = [
+        Message.user("task", [active]),
+        Message(role="user", name="media", content="Previous view", attachments=[old]),
+        Message(role="user", name="media", content="Newest view", attachments=[latest]),
+    ]
+    client, requests, _ = make_client(
+        turns=([[], [terminal([message()])]] if remote else [[terminal([message()])]]),
+        statuses=([413, 200] if remote else [200]),
+        max_request_bytes=10000 if remote else 5300,
+    )
+    chunks = [chunk async for chunk in client.stream(messages)]
+    assert chunks[-1].finish_reason == "stop"
+    assert len(requests) == (2 if remote else 1)
+    body = requests[-1].content.decode()
+    assert active.data in body and latest.data in body
+    assert old.data not in body and "older.png" in body
+    assert messages[1].attachments == [old]

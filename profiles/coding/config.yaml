@@ -50,6 +50,8 @@ tools:
   - write_file
   - edit_file
   - patch_file
+  - apply_patch
+  - history_read
   - list_dir
   - search
   - git
@@ -175,10 +177,9 @@ memory:
   # without immediately compacting away what the agent just read.
   max_messages: 400
   max_tokens: 120000
-  # Evict in one chunk down to 50% of the budget (hysteresis) so the rendered
-  # prefix stays stable across many turns — the key to prompt-cache hits.
+  # Low-water mark for window eviction when compaction is disabled.
   evict_to_ratio: 0.5
-  # Near-full? Summarize the oldest history first; eviction is the fallback.
+  # Check before each request, including tool follow-ups.
   compaction:
     enabled: true
     compact_at_ratio: 0.85

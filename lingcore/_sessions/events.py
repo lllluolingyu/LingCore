@@ -16,6 +16,7 @@ from lingcore._sessions.models import (
     SessionEvent,
     _compaction_tail,
     _skill_state_payload,
+    _stored_message,
     _trim_dangling_records,
     is_session_id,
 )
@@ -148,6 +149,7 @@ class SessionEvents(SessionDatabase):
                 if not isinstance(payload, dict):
                     raise ValueError("payload is not an object")
                 payload.pop("messages", None)
+                payload.pop("retained_seqs", None)
                 payload["snapshot_superseded"] = True
             except Exception:
                 # Derived state is replaceable. A corrupt obsolete body should
@@ -166,6 +168,33 @@ class SessionEvents(SessionDatabase):
                 ),
             )
 
+    def _referenced_messages_locked(
+        self, session_id: str, anchor: int, seqs: list[int]
+    ) -> list[Message]:
+        if (
+            not seqs
+            or any(type(seq) is not int or seq < 0 or seq > anchor for seq in seqs)
+            or any(a >= b for a, b in zip(seqs, seqs[1:]))
+        ):
+            raise SessionError("invalid compaction message references")
+        rows = self._conn.execute(
+            "SELECT seq,payload FROM messages WHERE session_id=? "
+            "AND seq IN (SELECT value FROM json_each(?)) ORDER BY seq",
+            (session_id, json.dumps(seqs)),
+        ).fetchall()
+        if len(rows) != len(seqs):
+            raise SessionError("missing compaction message reference")
+        messages = [_stored_message(session_id, seq, payload) for seq, payload in rows]
+        for i, message in enumerate(messages):
+            if message.role == "tool" or (
+                message.role == "user" and message.name == "media"
+            ):
+                if i == 0 or seqs[i - 1] + 1 != seqs[i]:
+                    raise SessionError(
+                        "noncontiguous tool group in compaction references"
+                    )
+        return messages
+
     def save_compaction(
         self,
         session_id: str,
@@ -175,6 +204,7 @@ class SessionEvents(SessionDatabase):
         before_tokens: int,
         after_tokens: int,
         turn_index: int | None = None,
+        retained_seqs: list[int] | None = None,
         lease: SessionLease | None = None,
     ) -> SessionEvent:
         """Persist a compacted working set at the current transcript watermark."""
@@ -188,14 +218,19 @@ class SessionEvents(SessionDatabase):
                     "compaction snapshot must contain one synthetic summary followed "
                     "by a complete canonical message tail"
                 )
-            canonical_suffix = self._canonical_message_suffix_locked(
-                session_id,
-                through_seq=message_seq,
-                count=len(tail),
-            )
-            if canonical_suffix != tail:
+            if retained_seqs is None:
+                records = self._canonical_record_suffix_locked(
+                    session_id, through_seq=message_seq, count=len(tail)
+                )
+                retained_seqs = [r.seq for r in records]
+                canonical = [r.message for r in records]
+            else:
+                canonical = self._referenced_messages_locked(
+                    session_id, message_seq, retained_seqs
+                )
+            if canonical != tail:
                 raise SessionError(
-                    "compaction snapshot tail does not match the canonical transcript"
+                    "compaction references do not match the canonical transcript"
                 )
             if turn_index is None:
                 # Public/manual callers do not have Agent._turn_index. Derive it from
@@ -230,9 +265,9 @@ class SessionEvents(SessionDatabase):
                 message_seq=message_seq,
                 kind="compaction",
                 payload={
-                    "messages": [
-                        message.model_dump(mode="json") for message in messages
-                    ],
+                    "messages": [messages[0].model_dump(mode="json")],
+                    "retained_seqs": retained_seqs,
+                    "through_seq": message_seq,
                     "turn_index": turn_index,
                     "summarized_messages": summarized_messages,
                     "before_tokens": before_tokens,
@@ -442,6 +477,42 @@ class SessionEvents(SessionDatabase):
             ).fetchone()
         return int(row[0])
 
+    def _load_compaction_locked(
+        self, session_id: str, event_seq: int, anchor: int, payload: dict[str, Any]
+    ) -> CompactionSnapshot:
+        data = dict(payload)
+        if "retained_seqs" in data:
+            if (
+                type(data.get("through_seq")) is not int
+                or data["through_seq"] != anchor
+            ):
+                raise SessionError("compaction watermark does not match its event")
+            if len(data["messages"]) != 1:
+                raise SessionError("expected one synthetic summary")
+            if not self._conn.execute(
+                "SELECT 1 FROM messages WHERE session_id=? AND seq=?",
+                (session_id, anchor),
+            ).fetchone():
+                raise SessionError("missing compaction anchor")
+            raw = self._referenced_messages_locked(
+                session_id, anchor, data["retained_seqs"]
+            )
+            data["messages"] = [data["messages"][0], *raw]
+        else:
+            # Older snapshots embedded an exact canonical suffix. Recover its
+            # sequence numbers so a resumed session can write the new format.
+            records = self._canonical_record_suffix_locked(
+                session_id, through_seq=anchor, count=len(data["messages"]) - 1
+            )
+            data["retained_seqs"] = [r.seq for r in records]
+            raw = [r.message for r in records]
+        snapshot = CompactionSnapshot.model_validate(
+            {**data, "event_seq": event_seq, "message_seq": anchor}
+        )
+        if snapshot.snapshot_superseded or _compaction_tail(snapshot.messages) != raw:
+            raise SessionError("invalid compaction snapshot")
+        return snapshot
+
     def latest_compaction(self, session_id: str) -> CompactionSnapshot | None:
         """Newest valid compaction snapshot, falling back past corrupt snapshots."""
         before_event_seq: int | None = None
@@ -467,25 +538,10 @@ class SessionEvents(SessionDatabase):
                 payload = json.loads(payload_json)
                 if not isinstance(payload, dict):
                     continue
-                snapshot = CompactionSnapshot.model_validate(
-                    {
-                        **payload,
-                        "event_seq": event_seq,
-                        "message_seq": message_seq,
-                    }
-                )
-                if snapshot.snapshot_superseded:
-                    continue
-                tail = _compaction_tail(snapshot.messages)
-                if tail is None:
-                    continue
-                canonical_suffix = self._canonical_message_suffix(
-                    session_id,
-                    through_seq=snapshot.message_seq,
-                    count=len(tail),
-                )
-                if canonical_suffix == tail:
-                    return snapshot
+                with self._lock:
+                    return self._load_compaction_locked(
+                        session_id, event_seq, message_seq, payload
+                    )
             except Exception:
                 continue
 

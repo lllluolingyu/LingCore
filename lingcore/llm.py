@@ -62,6 +62,12 @@ from lingcore.errors import (
     LLMStreamError,
     ProviderErrorCategory,
 )
+from lingcore.llm_payload import (
+    DEFAULT_REQUEST_BYTES,
+    RequestTooLarge,
+    check_request_bytes,
+    open_media_request,
+)
 from lingcore.message import NATIVE_MODALITIES, Message, ToolCall
 from lingcore.usage import UsageSink, usage_from_openai
 
@@ -176,7 +182,9 @@ class LLMClient:
         stream_usage: bool = True,
         usage_sink: UsageSink | None = None,
         preserve_reasoning: bool = False,
+        max_request_bytes: int = DEFAULT_REQUEST_BYTES,
     ) -> None:
+        self.max_request_bytes = max_request_bytes
         self.model = model
         # Capture streamed ``reasoning_content`` and echo it back on assistant
         # messages (DeepSeek thinking mode). Off ⇒ the field is neither read
@@ -238,6 +246,7 @@ class LLMClient:
         # 429/5xx/connection failure before the stream opens is retried (with
         # backoff that honors Retry-After), and once the stream is yielding
         # tokens it is not — so emitted text is never duplicated.
+        check_request_bytes(kwargs, self.max_request_bytes)
         return await self._client.chat.completions.create(**kwargs)
 
     async def stream(
@@ -258,15 +267,21 @@ class LLMClient:
         no SDK retry ever covers it and only the caller can decide to discard
         the partial turn and re-request.
         """
-        wire = [
-            m.to_openai(
-                attachment_modalities=self._modalities,
-                include_reasoning=self._preserve_reasoning,
-            )
-            for m in messages
-        ]
+
+        async def open_request(view: list[Message]) -> Any:
+            wire = [
+                m.to_openai(
+                    attachment_modalities=self._modalities,
+                    include_reasoning=self._preserve_reasoning,
+                )
+                for m in view
+            ]
+            return await self._open_stream(wire, tools)
+
         try:
-            stream = await self._open_stream(wire, tools)
+            stream = await open_media_request(messages, self._modalities, open_request)
+        except RequestTooLarge:
+            raise
         except Exception as e:
             raise LLMStreamError(
                 f"request failed: {_describe(e)}",
