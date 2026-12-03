@@ -28,6 +28,9 @@ from lingcore.integrations.telegram.protocol import (
     TelegramMessage,
     TelegramSender,
 )
+from lingcore.integrations.telegram.protocol import (
+    select_photo as select_photo,
+)
 from lingcore.integrations.telegram.rendering import TelegramTurnRenderer
 from lingcore.integrations.telegram.state import TelegramStateStore
 from lingcore.media import FILE_MAX_BYTES, IMAGE_MAX_BYTES, attachment_from_bytes
@@ -60,28 +63,6 @@ class TelegramUserRuntime:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     renderer: TelegramTurnRenderer | None = None
     final_delivery: bool = False
-
-
-def select_photo(
-    photos: tuple[TelegramFile, ...],
-    *,
-    max_bytes: int = IMAGE_MAX_BYTES,
-) -> TelegramFile | None:
-    """Choose the largest representation that is not known to exceed the cap."""
-    eligible = [
-        photo
-        for photo in photos
-        if photo.file_size is None or photo.file_size <= max_bytes
-    ]
-    if not eligible:
-        return None
-    return max(
-        eligible,
-        key=lambda photo: (
-            photo.width * photo.height,
-            photo.file_size if photo.file_size is not None else -1,
-        ),
-    )
 
 
 class TelegramBridge:

@@ -89,6 +89,53 @@ async def test_compaction_trigger_counts_system_prompt():
     assert await sm.maybe_compact("pad " * 600) is not None  # + big system → fires
 
 
+async def test_small_memory_window_compacts_with_large_fixed_schema():
+    window = WindowMemory(max_tokens=120)
+    llm = FakeLLMClient([ScriptedTurn(text="Found the bug.")])
+    memory = SummarizingMemory(window, llm, keep_recent_ratio=0.05)
+    memory.add(Message.user("first " + "padding " * 40))
+    memory.add(Message.assistant("first answer"))
+    task = Message.user("second question")
+    memory.add(task)
+    assert await memory.compact_for_request("system", [{"description": "x" * 1200}])
+    assert len(llm.calls) == 1
+    assert "first answer" in llm.calls[0][-1].content
+    assert (
+        sum(map(window._tokens, llm.calls[0])) + window._text_tokens("Found the bug.")
+        <= 120
+    )
+    assert sum(map(window._tokens, memory.messages)) <= 120
+    assert memory.render("system")[-1] == task
+
+
+async def test_small_memory_window_rolls_over_with_recall():
+    window = WindowMemory(max_tokens=120)
+    llm = FakeLLMClient([ScriptedTurn(text="Done.") for _ in range(20)])
+    memory = SummarizingMemory(window, llm, keep_recent_ratio=0.1)
+    transcript = []
+    for i in range(6):
+        task = Message.user(f"request {i} " + "line " * 12)
+        transcript.append(task)
+        memory.add(task)
+        await memory.compact_for_request(
+            "system",
+            [{"description": "x" * 1200}],
+            sequences={id(msg): seq for seq, msg in enumerate(transcript)},
+        )
+        assert memory.render("system")[-1] == task
+        assert sum(map(window._tokens, memory.messages)) <= 120
+        answer = Message.assistant("short response")
+        transcript.append(answer)
+        memory.add(answer)
+    assert memory.messages[0].name == "summary"
+    assert "history_read" in memory.messages[0].content
+    assert any("seq 0:" in msg.content for req in llm.calls for msg in req)
+    assert all(
+        sum(map(window._tokens, req)) + window._text_tokens("Done.") <= 120
+        for req in llm.calls
+    )
+
+
 async def test_agent_run_emits_compacted_event(tmp_path):
     from lingcore.agent import Agent
     from lingcore.composer import StaticComposer

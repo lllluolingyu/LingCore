@@ -64,7 +64,10 @@ by pointing at a different `base_url`.
   profiles with conversation compaction enabled check the system prompt, active
   tool schemas and history before every model request. They keep the current
   task, live todos and the newest tool batch when it fits. Older records are
-  summarized in bounded batches. `memory.compaction.max_summary_calls` defaults
+  summarized in bounded batches. If the system prompt and tools leave too little
+  room for even a minimal summary, `memory.max_tokens` applies to the
+  retained conversation separately. Summary requests still use the configured
+  token budget. `memory.compaction.max_summary_calls` defaults
   to three model calls per pass, including shortening an oversized note.
   If summarization fails while the request fits, the agent continues and retries
   at a hard limit. At that limit it reports an error and retains the transcript.

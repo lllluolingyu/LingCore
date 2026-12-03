@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from lingcore.media_types import IMAGE_MAX_BYTES
+
 
 @dataclass(frozen=True, slots=True)
 class TelegramFile:
@@ -14,6 +16,28 @@ class TelegramFile:
     media_type: str | None = None
     width: int = 0
     height: int = 0
+
+
+def select_photo(
+    photos: tuple[TelegramFile, ...],
+    *,
+    max_bytes: int = IMAGE_MAX_BYTES,
+) -> TelegramFile | None:
+    """Choose the largest representation that is not known to exceed the cap."""
+    eligible = [
+        photo
+        for photo in photos
+        if photo.file_size is None or photo.file_size <= max_bytes
+    ]
+    if not eligible:
+        return None
+    return max(
+        eligible,
+        key=lambda photo: (
+            photo.width * photo.height,
+            photo.file_size if photo.file_size is not None else -1,
+        ),
+    )
 
 
 @dataclass(frozen=True, slots=True)

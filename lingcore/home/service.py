@@ -8,8 +8,13 @@ import hashlib
 import os
 import stat
 import sys
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import (
+    AbstractAsyncContextManager,
+    AsyncExitStack,
+    asynccontextmanager,
+    contextmanager,
+)
 from pathlib import Path
 
 from lingcore.config import AgentProfile
@@ -53,12 +58,44 @@ async def running_home(
     telegram: str | None = None,
 ) -> AsyncIterator[None]:
     """Own the profile socket, scheduler and channel lifetimes as one service."""
+    with reserve_home(profile, directory, lark=lark, telegram=telegram) as service:
+        async with service:
+            yield
+
+
+@contextmanager
+def reserve_home(
+    profile: AgentProfile,
+    directory: Path | None = None,
+    *,
+    lark: str | None = None,
+    telegram: str | None = None,
+) -> Iterator[AbstractAsyncContextManager[None]]:
+    """Claim the profile now and let its host run the service in its event loop."""
     if profile.home is None:
         raise ConfigError("profile has no home configuration")
     validate_scheduled_commands(profile)
     if directory is None:
         root = Path(getattr(profile, "_source_dir")).resolve()
         directory = initialize_state_directory(root / ".lingcore", root=root) / "home"
+    with confined_directory(
+        directory.parent, directory.name, create=True, permissions=0o700
+    ) as d:
+        if directory.stat().st_mode & 0o077 or directory.stat().st_uid != os.getuid():
+            raise ConfigError(
+                "home directory must be private to the service account (0700)"
+            )
+        with d.open_lock_file("service.lock") as lock:
+            if not lock.try_acquire():
+                raise ConfigError("a home process already owns this profile")
+            yield _run_reserved_home(profile, directory, lark, telegram)
+
+
+@asynccontextmanager
+async def _run_reserved_home(
+    profile: AgentProfile, directory: Path, lark: str | None, telegram: str | None
+) -> AsyncIterator[None]:
+    assert profile.home is not None
     clients: set[asyncio.Task[None]] = set()
 
     def accept(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -80,18 +117,6 @@ async def running_home(
         await routes[transport](identity, body, key)
 
     async with AsyncExitStack() as stack:
-        d = stack.enter_context(
-            confined_directory(
-                directory.parent, directory.name, create=True, permissions=0o700
-            )
-        )
-        if directory.stat().st_mode & 0o077 or directory.stat().st_uid != os.getuid():
-            raise ConfigError(
-                "home directory must be private to the service account (0700)"
-            )
-        lock = stack.enter_context(d.open_lock_file("service.lock"))
-        if not lock.try_acquire():
-            raise ConfigError("a home process already owns this profile")
         path = home_socket_path(directory, create=True)
         if os.path.lexists(path):
             if not stat.S_ISSOCK(path.lstat().st_mode):

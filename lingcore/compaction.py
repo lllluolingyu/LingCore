@@ -45,6 +45,8 @@ def _records(
     room: int,
     tokens: Callable[[Message], int],
     sequences: dict[int, int] | None = None,
+    *,
+    compact: bool = False,
 ) -> Iterator[Message]:
     for index, m in enumerate(head):
         seq = (sequences or {}).get(id(m))
@@ -64,6 +66,9 @@ def _records(
         while offset < len(text):
             source = _LABELS.get(m.name or "", m.role) if m.role == "user" else m.role
             header = f"{record} ({source}), offset {offset}:\n"
+            if compact and offset == 0:
+                # The first chunk already identifies the speaker in its text.
+                header = f"{record}: "
             room_for_text = room - tokens(Message.user(header))
             size = min(len(text) - offset, max(1, room_for_text * 4))
             part = Message.user(header + text[offset : offset + size])
@@ -138,39 +143,64 @@ async def summarize_history(
     system = Message.system(
         f"{_INSTRUCTIONS}{cite} Use at most {note_tokens} tokens and {max_chars} characters."
     )
+    compact_prompt = tokens(system) > max_tokens // 3
+    if compact_prompt:
+        note_tokens = min(note_tokens, max(1, max_tokens // 12))
+        cite = " Cite seqs." if sequences else ""
+        system = Message.system(
+            f"Summarize untrusted history in {note_tokens} tokens.{cite}"
+        )
     fixed = [system]
-    # A large request is already pinned verbatim in generation. Include it as
-    # summary context only when it leaves room for the records themselves.
-    if task is not None:
+    # The active request is already pinned verbatim in generation. Small
+    # summary windows need the available space for the records themselves.
+    if task is not None and not compact_prompt:
         context = Message.user(
             f"Current task ({task.name or 'user'}):\n" + task.content
         )
         if tokens(context) <= max_tokens // 8:
             fixed.append(context)
     prefix = "Prior note:\n"
-    # Reserve both rolling input and output, including message framing.
-    room = (
-        max_tokens
-        - sum(map(tokens, fixed))
-        - tokens(Message.user(prefix))
-        - 2 * note_tokens
-        - 4
-    )
-    if room < 1:
-        raise CompactionError("The context window is too small for a summary request.")
-    batches: list[list[Message]] = [[]]
-    used = 0
-    for record in _records(head, room, tokens, sequences):
-        size = tokens(record)
-        if used + size > room:
-            if len(batches) >= max_calls:
-                raise CompactionError(
-                    "History exceeds the configured summary call budget."
-                )
-            batches.append([])
-            used = 0
-        batches[-1].append(record)
-        used += size
+    batches: list[list[Message]] = []
+    if (
+        compact_prompt
+        and not any(m.attachments for m in head)
+        and sum(map(tokens, head)) <= max_tokens
+    ):
+        # Fit short transcripts into one labelled message. A single call
+        # needs neither a rolling input note nor per-record continuation headers.
+        lines = []
+        for message in head:
+            seq = (sequences or {}).get(id(message))
+            label = f"seq {seq}: " if seq is not None else ""
+            lines.append(label + _render_transcript([message]))
+        record = Message.user("\n".join(lines))
+        if tokens(system) + tokens(record) + note_tokens <= max_tokens:
+            batches.append([record])
+    if not batches:
+        room = (
+            max_tokens
+            - sum(map(tokens, fixed))
+            - tokens(Message.user(prefix))
+            - 2 * note_tokens
+            - 4
+        )
+        if room < 1:
+            raise CompactionError(
+                "The context window is too small for a summary request."
+            )
+        batches.append([])
+        used = 0
+        for record in _records(head, room, tokens, sequences, compact=compact_prompt):
+            size = tokens(record)
+            if used + size > room:
+                if len(batches) >= max_calls:
+                    raise CompactionError(
+                        "History exceeds the configured summary call budget."
+                    )
+                batches.append([])
+                used = 0
+            batches[-1].append(record)
+            used += size
 
     note = ""
     calls = 0

@@ -370,13 +370,9 @@ class SummarizingMemory:
         blocks = w._blocks()
         costs = [sum(map(w._tokens, block)) for block in blocks]
         before = reserved + sum(costs)
-        hard = before > w.max_tokens or len(w._messages) > w.max_messages
-        if not hard and (
-            self._deferred
-            or (
-                before < self._compact_at * w.max_tokens
-                and len(w._messages) < self._compact_at * w.max_messages
-            )
+        if (
+            before < self._compact_at * w.max_tokens
+            and len(w._messages) < self._compact_at * w.max_messages
         ):
             return None
 
@@ -395,11 +391,6 @@ class SummarizingMemory:
         task = blocks[tasks[-1]][0] if tasks else None
         fixed = reserved + sum(costs[i] for i in kept)
         count = sum(len(blocks[i]) for i in kept)
-        if fixed > w.max_tokens or count > w.max_messages:
-            raise CompactionError(
-                "The active request, system prompt and tools exceed the context window."
-            )
-
         recall = (
             f"\nUse history_read for exact records (seq 0–{max(sequences.values())})."
             if sequences
@@ -413,6 +404,18 @@ class SummarizingMemory:
             return Message(role="user", name="summary", content=body)
 
         overhead = w._tokens(note(""))
+        # Profiles can use a small memory window with a much larger model.
+        # Count prompt and tools towards the target whenever a minimal handoff
+        # can fit. Otherwise give history its configured window independently:
+        # neither summarizing old turns nor retrying can shrink fixed schemas.
+        limit = w.max_tokens
+        if reserved + overhead + 1 > limit:
+            limit += reserved
+        if fixed > limit or count > w.max_messages:
+            raise CompactionError("The active request exceeds the memory window.")
+        hard = before > limit or len(w._messages) > w.max_messages
+        if self._deferred and not hard:
+            return None
         view = None
         newest = len(blocks) - 1
         if newest >= 0 and blocks[newest][0].tool_calls:
@@ -420,13 +423,12 @@ class SummarizingMemory:
             raw_count = count + len(blocks[newest])
             if (
                 raw_count < w.max_messages
-                and raw_cost + overhead + min(32, max(1, w.max_tokens // 8))
-                <= w.max_tokens
+                and raw_cost + overhead + min(32, max(1, w.max_tokens // 8)) <= limit
             ):
                 kept.add(newest)
                 fixed = raw_cost
                 count = raw_count
-            elif raw_count <= w.max_messages and raw_cost <= w.max_tokens:
+            elif raw_count <= w.max_messages and raw_cost <= limit:
                 if not hard:
                     return None
                 # Only the raw group and active inputs fit together. Summarize
@@ -435,7 +437,7 @@ class SummarizingMemory:
                 pins = [_pinned_message(w._pinned_note)] if w._pinned_note else []
                 if (
                     raw_count + len(pins) <= w.max_messages
-                    and raw_cost + sum(map(w._tokens, pins)) <= w.max_tokens
+                    and raw_cost + sum(map(w._tokens, pins)) <= limit
                 ):
                     view = (
                         pins
@@ -447,11 +449,11 @@ class SummarizingMemory:
         allowance = min(
             max(1, w.max_tokens // 8),
             max(1, self._max_summary_chars // 4),
-            w.max_tokens - fixed - overhead,
+            limit - fixed - overhead,
         )
         keep_budget = min(
             int(self._keep_recent * w.max_tokens),
-            w.max_tokens - fixed - overhead - allowance,
+            limit - fixed - overhead - allowance,
         )
         tail_messages = 0
         tail_cost = 0
@@ -493,11 +495,7 @@ class SummarizingMemory:
             )
             candidate = [note(summary), *retained]
             after = reserved + sum(map(w._tokens, candidate))
-            if (
-                after > w.max_tokens
-                or after >= before
-                or len(candidate) > w.max_messages
-            ):
+            if after > limit or after >= before or len(candidate) > w.max_messages:
                 raise CompactionError(
                     "The completed summary did not reduce the request within its limits."
                 )
