@@ -136,6 +136,18 @@ class SessionDatabase:
             self._leases.start_heartbeat()
         return lease
 
+    def core_memory_snapshot(
+        self, session_id: str, lease: SessionLease, content: str
+    ) -> str:
+        """Pin the first composed core to the session that owns this lease."""
+        with self._write(session_id, lease):
+            row = self._conn.execute(
+                "UPDATE sessions SET meta=json_insert(meta,'$.core_memory',?) WHERE id=? "
+                "RETURNING json_extract(meta,'$.core_memory')",
+                (content, session_id),
+            ).fetchone()
+        return str(row[0]) if row else content
+
     def heartbeat_session(self, lease: SessionLease) -> None:
         """Validate ownership, including expiry, and renew its heartbeat."""
         with self._write(lease.session_id, lease):

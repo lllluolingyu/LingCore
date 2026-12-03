@@ -6,19 +6,19 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from lingcore.agent import Agent
 from lingcore.config import AgentProfile
-from lingcore.errors import ConfigError, SessionError, ToolError
+from lingcore.errors import ConfigError, SessionBusyError, SessionError, ToolError
 from lingcore.events import AgentEvent, Error, Final, TurnCancelled
 from lingcore.integrations._background import bind_background, close_background
-from lingcore.integrations._profiles import scoped_profile
+from lingcore.integrations._profiles import end_store, linked_profile, scoped_profile
 from lingcore.integrations.lark.config import LarkConfig
 from lingcore.integrations.lark.confirmations import Confirmations
 from lingcore.integrations.lark.protocol import LarkMessage, LarkSender
@@ -30,12 +30,23 @@ from lingcore.plugins.commands import discover_commands
 from lingcore.sessions import SessionStore, new_session_id
 
 _LOG = logging.getLogger(__name__)
-_RESERVED = {"start", "help", "new", "sessions", "resume", "stop", "approve", "deny"}
+_RESERVED = {
+    "start",
+    "help",
+    "new",
+    "sessions",
+    "resume",
+    "fork",
+    "stop",
+    "approve",
+    "deny",
+}
 _HELP = """LingCore Lark / Feishu
 Send text, a rich-text post, one image or one file.
 /new — start a new session
 /sessions — list recent sessions
 /resume <id-prefix> — resume a session
+/fork <id-prefix> — continue a copy on this end
 /stop — cancel the active turn
 /approve <token> or /deny <token> — answer a tool approval
 /help — show this help
@@ -53,6 +64,7 @@ class LarkRuntime:
     task: asyncio.Task[None] | None = None
     final_delivery: bool = False
     message: LarkMessage | None = None
+    pending: deque[LarkMessage] = field(default_factory=deque)
 
 
 class LarkBridge:
@@ -173,25 +185,43 @@ class LarkBridge:
                     "Could not start your LingCore runtime. Check the server configuration.",
                 )
                 return
-            if command in {"new", "sessions", "resume"}:
+            if command in {"new", "sessions", "resume", "fork"}:
                 await self._session_command(runtime, message, command, argument)
                 return
             if runtime.task is not None and not runtime.task.done():
-                await self.sender.send_text(
-                    message,
-                    "A turn is already running. Use /stop before sending another.",
-                )
+                if self.profile.home is not None and len(runtime.pending) < 16:
+                    runtime.pending.append(message)
+                    await self.sender.send_text(
+                        message, "Queued for this conversation."
+                    )
+                else:
+                    await self.sender.send_text(
+                        message,
+                        "A turn is already running. Use /stop before sending another.",
+                    )
                 return
-            runtime.message = message
-            if hasattr(runtime.agent, "background"):
-                runtime.agent.background.paused = False
-            task = asyncio.create_task(
-                self._run_turn(runtime, message),
-                name=f"lingcore-lark-{runtime.scope_id[:12]}",
-            )
-            runtime.task = task
-            self._tasks.add(task)
-            task.add_done_callback(self._task_done)
+            runtime.pending.append(message)
+            self._next(runtime)
+
+    def _next(self, runtime: LarkRuntime) -> None:
+        if (
+            self._closing
+            or not runtime.pending
+            or (runtime.task and not runtime.task.done())
+        ):
+            return
+        message = runtime.pending.popleft()
+        runtime.message = message
+        if hasattr(runtime.agent, "background"):
+            runtime.agent.background.paused = False
+        task = asyncio.create_task(
+            self._run_turn(runtime, message),
+            name=f"lingcore-lark-{runtime.scope_id[:12]}",
+        )
+        runtime.task = task
+        self._tasks.add(task)
+        task.add_done_callback(self._task_done)
+        task.add_done_callback(lambda _: self._next(runtime))
 
     async def runtime_for(self, message: LarkMessage) -> LarkRuntime:
         existing = self._runtimes.get(message.scope)
@@ -205,11 +235,21 @@ class LarkBridge:
                 "Lark conversation state escapes the configured state root"
             )
         user_dir.mkdir(parents=True, exist_ok=True)
-        store = SessionStore(user_dir / "sessions.db", profile_name=self.profile.name)
+        linked = self._linked(message)
+        if linked:
+            scope_id += ":" + str(linked.tool_options["_home_principal"])
+        store = end_store(self.profile, linked, user_dir)
         agent = None
         try:
-            session_id = self._state.get(scope_id) or new_session_id()
-            agent = self._build_agent(message, user_dir, store, session_id)
+            saved = self._state.get(scope_id)
+            session_id = saved or new_session_id()
+            try:
+                agent = self._build_agent(message, user_dir, store, session_id)
+            except SessionBusyError:
+                if linked is None or not saved:
+                    raise
+                session_id = new_session_id()
+                agent = self._build_agent(message, user_dir, store, session_id)
             self._state.set(scope_id, session_id)
         except BaseException:
             try:
@@ -223,10 +263,16 @@ class LarkBridge:
         bind_background(self, runtime, "lark")
         return runtime
 
+    def _linked(self, message: LarkMessage) -> AgentProfile | None:
+        identity = f"{self.config.domain}:{message.user_id}"
+        if message.chat_type != "p2p":
+            identity += f":{message.chat_id}"
+        return linked_profile(self.profile, identity)
+
     def _build_agent(
         self, message: LarkMessage, user_dir: Path, store: SessionStore, session_id: str
     ) -> Agent:
-        scoped = scoped_profile(
+        scoped = self._linked(message) or scoped_profile(
             self.profile, state_dir=self.config.state_dir, user_dir=user_dir
         )
 
@@ -263,13 +309,15 @@ class LarkBridge:
                 or "No stored sessions.",
             )
             return
-        if runtime.task is not None and not runtime.task.done():
+        if (runtime.task is not None and not runtime.task.done()) or runtime.pending:
             await self.sender.send_text(
-                message, "Cannot switch sessions while a turn is running."
+                message, "Cannot switch sessions while a turn is running or queued."
             )
             return
-        if command == "resume" and not argument:
-            await self.sender.send_text(message, "Usage: /resume <session-id-prefix>")
+        if command in {"resume", "fork"} and not argument:
+            await self.sender.send_text(
+                message, f"Usage: /{command} <session-id-prefix>"
+            )
             return
         replacement = None
         try:
@@ -278,6 +326,8 @@ class LarkBridge:
                 if command == "new"
                 else runtime.store.resolve_prefix(argument.lower()).id
             )
+            if command == "fork":
+                session_id = runtime.store.fork_session(session_id).id
             if session_id == runtime.agent.tool_ctx.session_id:
                 await self.sender.send_text(
                     message, f"Resumed session {session_id[:8]}."
@@ -379,6 +429,8 @@ class LarkBridge:
 
     async def _stop(self, message: LarkMessage) -> None:
         runtime = self._runtimes.get(message.scope)
+        if runtime is not None:
+            runtime.pending.clear()
         if runtime is not None and hasattr(runtime.agent, "background"):
             runtime.agent.background.paused = True
         self.confirmations.deny(message.scope)

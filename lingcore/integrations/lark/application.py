@@ -76,6 +76,33 @@ class SDKSender:
             )
             self._check(result)
 
+    async def approval_card(
+        self, message: LarkMessage, command: str, token: str
+    ) -> None:
+        actions = [
+            {
+                "tag": "button",
+                "text": {"tag": "plain_text", "content": label},
+                "value": {
+                    "kind": "lingcore_daily_approval",
+                    "token": token,
+                    "allow": allowed,
+                },
+            }
+            for label, allowed in [("Approve", True), ("Deny", False)]
+        ]
+        card = {
+            "elements": [
+                {"tag": "div", "text": {"tag": "plain_text", "content": command}},
+                {"tag": "action", "actions": actions},
+            ]
+        }
+        self._check(
+            await self.channel.send(
+                message.chat_id, {"card": card}, {"reply_to": message.message_id}
+            )
+        )
+
     async def send_file(
         self, message: LarkMessage, data: bytes, *, name: str, image: bool
     ) -> None:
@@ -176,6 +203,38 @@ async def serve_lark(
     async def on_error(error: Any) -> None:
         _LOG.warning("Lark SDK error: %s", type(error).__name__)
 
+    async def handle_action(raw: Any) -> None:
+        value = raw.action.value
+        if (
+            not isinstance(value, dict)
+            or value.get("kind") != "lingcore_daily_approval"
+            or type(value.get("allow")) is not bool
+            or not isinstance(value.get("token"), str)
+        ):
+            return
+        message = LarkMessage(raw.message_id, raw.operator.open_id, raw.chat_id, "")
+
+        async def resolve() -> None:
+            accepted = bridge.confirmations.resolve(
+                message, value["token"], approve=value["allow"]
+            )
+            if accepted:
+                await bridge.sender.send_text(
+                    message, "Approved." if value["allow"] else "Denied."
+                )
+
+        if asyncio.get_running_loop() is loop:
+            await resolve()
+        else:
+            await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(resolve(), loop))
+
+    async def on_action(raw: Any) -> None:
+        try:
+            await handle_action(raw)
+        except Exception as exc:
+            _LOG.warning("Lark card action failed: %s", type(exc).__name__)
+
+    channel.on("cardAction", on_action)
     channel.on("message", on_message)
     channel.on("error", on_error)
     try:

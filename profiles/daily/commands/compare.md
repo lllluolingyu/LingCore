@@ -4,9 +4,9 @@ argument_hint: "[options and what matters, e.g. 'Kindle vs Kobo for reading in b
 ---
 Compare: $ARGUMENTS
 
-Work out the options and the criteria that matter for my situation; check
-memory for preferences that apply. If the options or criteria are unclear, ask
-one short question first.
+Use the core preferences supplied with this session to identify the options
+and the criteria that matter to me. If either is unclear, ask one short
+question first.
 
 Look up current facts (prices, specifications, opening hours, reviews) with
 `search_web` and `fetch_url`, and note the date and source of each figure.

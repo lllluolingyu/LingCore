@@ -9,7 +9,7 @@ import uuid
 import weakref
 from dataclasses import dataclass
 
-from lingcore.errors import SessionError
+from lingcore.errors import SessionBusyError, SessionError
 
 LEASE_SECONDS = 60.0
 HEARTBEAT_SECONDS = 15.0
@@ -45,7 +45,7 @@ class SessionLeases:
             (session_id,),
         ).fetchone()
         if row is not None and row[0] is not None and row[2] > now - LEASE_SECONDS:
-            raise SessionError(
+            raise SessionBusyError(
                 f"session {session_id[:8]} is already attached to another agent; "
                 "close its frontend or use fork_session to continue in a new session"
             )
@@ -76,7 +76,7 @@ class SessionLeases:
         ).fetchone()
         if row is not None and row[0] is not None:
             if row[1] > now - LEASE_SECONDS:
-                raise SessionError(
+                raise SessionBusyError(
                     f"session {session_id[:8]} is owned by another agent; "
                     "close its frontend or use fork_session"
                 )

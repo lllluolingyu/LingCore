@@ -267,6 +267,8 @@ async def run_headless(
 
     if frontend is not None and turns:
         raise ValueError("pass either turns or frontend, not both")
+    # Scripted inputs and worker assignments do not produce interactive handoffs.
+    agent._headless = True
     target = (
         frontend
         if frontend is not None

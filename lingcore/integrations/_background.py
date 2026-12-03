@@ -66,6 +66,7 @@ def bind_background(bridge: Any, runtime: Any, channel: str) -> None:
                 )
                 if (
                     not bridge._closing
+                    and (channel == "telegram" or not runtime.pending)
                     and not inbox.paused
                     and (active is None or active.done())
                 ):
@@ -81,6 +82,7 @@ def bind_background(bridge: Any, runtime: Any, channel: str) -> None:
                         else:
                             runtime.task = task
                             task.add_done_callback(bridge._task_done)
+                            task.add_done_callback(lambda _: bridge._next(runtime))
             await asyncio.sleep(0.05)
 
     task = asyncio.create_task(pump())

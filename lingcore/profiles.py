@@ -18,20 +18,22 @@ _PACKAGED_TEMPLATE_ROOT = Path(__file__).resolve().parent / "profile_templates"
 _PROFILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
-def initialize_state_directory(path: Path) -> Path:
+def initialize_state_directory(path: Path, *, root: Path | None = None) -> Path:
     """Create empty private state without copying source memories or sessions."""
     absolute = path.expanduser().absolute()
     package = Path(__file__).resolve().parent
     if absolute.resolve().is_relative_to(package):
         raise ConfigError("state directory is inside the installed package")
+    base = root.absolute() if root is not None else Path(absolute.anchor)
+    if not absolute.is_relative_to(base):
+        raise ConfigError("state directory escapes its configured root")
     with confined_directory(
-        Path(absolute.anchor),
-        absolute.relative_to(absolute.anchor),
+        base,
+        absolute.relative_to(base),
         create=True,
         permissions=0o700,
-    ):
-        pass
-    return absolute.resolve()
+    ) as directory:
+        return directory.path
 
 
 # Keep this manifest explicit: profile workspaces, sessions, memories, secrets,
@@ -48,6 +50,7 @@ PROFILE_TEMPLATE_FILES: dict[str, tuple[str, ...]] = {
         "roles/observer.yaml",
     ),
     "coding": (
+        "roles/explorer.yaml",
         "roles/reviewer.yaml",
         "roles/skeptic.yaml",
         "roles/writer.yaml",

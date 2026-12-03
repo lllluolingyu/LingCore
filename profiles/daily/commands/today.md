@@ -6,8 +6,9 @@ Show me today's agenda. Optional focus: $ARGUMENTS
 
 Use the latest `[clock]` line for the local date, time, and timezone. Call
 `calendar_list` with both `start` and `end` set to that date; its default
-window is much longer than one day. Use saved memory for relevant preferences
-and commitments. Search local notes only when needed to resolve a reference.
+window is much longer than one day. Use core preferences and call `task_list`
+for saved commitments and due dates. Search local notes when you need to
+resolve a reference.
 
 Give a short agenda headed by the weekday, date, and timezone: all-day events,
 then timed appointments in order. If the calendar reports a different timezone,

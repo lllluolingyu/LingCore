@@ -79,6 +79,7 @@ class RunRecord(BaseModel):
     updated_at: str = Field(default_factory=now)
     started_at: float = 0
     background: bool = False
+    turn_scoped: bool = False
     name: str = ""
     spec: dict[str, Any] | None = None
     args: dict[str, Any] = Field(default_factory=dict)
@@ -95,6 +96,10 @@ class RunRecord(BaseModel):
     wall_seconds_spent: float = 0
     reason: str | None = None
     progress: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def active(self) -> bool:
+        return self.status in {"pending", "running"}
 
 
 class NodeRecord(BaseModel):

@@ -189,15 +189,23 @@ async def run_worker(
                     + ", ".join(handle.record.skipped[:100])
                 )
             child_profile = overlay(supervisor.profile, definition, envelope, workspace)
-            getattr(child_profile, "_worker_layers").extend(
-                inherited_context(supervisor.parent, definition)
+            inherited = inherited_context(supervisor.parent, definition)
+            object.__setattr__(
+                child_profile, "_inherited_memory", inherited.pop("memory", None)
             )
+            getattr(child_profile, "_worker_layers").extend(inherited.values())
             frontend = WorkerFrontend(
                 supervisor,
                 handle,
                 worker_id,
                 role,
-                make_brief(prompt, handle.record.request, workspace, note),
+                make_brief(
+                    prompt,
+                    handle.record.request,
+                    workspace,
+                    note,
+                    structured=schema is not None,
+                ),
                 schema,
             )
             confirm = confirmation or supervisor.broker.for_worker(

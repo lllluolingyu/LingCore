@@ -222,7 +222,7 @@ style.css
 
 # Per-profile runtime state written by the agent (session history + memory + calendar + default workspace)
 /profiles/*/sessions.db*
-/profiles/*/memory.md
+/profiles/*/memory.md*
 /profiles/*/calendar.ics*
 /profiles/*/workspace/
 /profiles/*/.lingcore/

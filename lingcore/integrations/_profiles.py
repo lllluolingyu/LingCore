@@ -5,12 +5,20 @@ from __future__ import annotations
 import copy
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lingcore.config import AgentProfile
 from lingcore.errors import ConfigError
 
+if TYPE_CHECKING:
+    from lingcore.sessions import SessionStore
+
 _PER_USER_FILES = (
+    (
+        "daily_state",
+        ".lingcore/daily.sqlite3",
+        frozenset({"task_list", "task_update", "journal_read", "schedule"}),
+    ),
     ("memory", "memory.md", frozenset({"memory"})),
     ("world", ".lingcore/world.md", frozenset({"world"})),
     (
@@ -30,6 +38,8 @@ def scoped_profile(
     # Be explicit even though pydantic's deep copy currently handles private
     # mappings: future model changes must not alias mutable tenant options.
     scoped.tool_options = copy.deepcopy(scoped.tool_options)
+    scoped.home = None
+    scoped.tool_options.pop("_home_principal", None)
     workspace = user_dir / "workspace"
     absolute_state = Path(state_dir).expanduser().is_absolute()
     source_dir = getattr(scoped, "_source_dir", None)
@@ -65,7 +75,7 @@ def scoped_profile(
     # Profile-scoped files each user writes get a per-user path, like the
     # sessions database: the memory file and the calendar.
     for key, filename, tools in _PER_USER_FILES:
-        if not tools & set(scoped.tools):
+        if key != "daily_state" and not tools & set(scoped.tools):
             continue
         raw_options = scoped.tool_options.get(key, {})
         if not isinstance(raw_options, Mapping):
@@ -77,3 +87,44 @@ def scoped_profile(
         scoped.tool_options[key] = options
 
     return scoped
+
+
+def principal_profile(profile: AgentProfile, principal: str) -> AgentProfile:
+    """The owner adopts the profile's existing CLI files in place."""
+    if profile.home is None or principal not in profile.home.principals:
+        raise ConfigError("unknown home principal")
+    if principal == "owner":
+        scoped = profile.model_copy(deep=True)
+        scoped.tool_options["_home_principal"] = principal
+        return scoped
+    root = Path(getattr(profile, "_source_dir")).resolve()
+    path = root / ".lingcore" / "home" / "principals" / principal
+    if path != path.resolve():
+        raise ConfigError("principal directory cannot contain a symlink")
+    from lingcore.profiles import initialize_state_directory
+
+    initialize_state_directory(path, root=root)
+    scoped = scoped_profile(profile, state_dir=".lingcore/home", user_dir=path)
+    scoped.tool_options["_home_principal"] = principal
+    return scoped
+
+
+def linked_profile(profile: AgentProfile, identity: str) -> AgentProfile | None:
+    if profile.home is not None:
+        for name, principal in profile.home.principals.items():
+            if identity in principal.identities:
+                return principal_profile(profile, name)
+    return None
+
+
+def end_store(
+    profile: AgentProfile, linked: AgentProfile | None, directory: Path
+) -> SessionStore:
+    from lingcore.sessions import SessionStore, open_store
+
+    if linked is None:
+        return SessionStore(directory / "sessions.db", profile_name=profile.name)
+    store, notice = open_store(linked)
+    if store is None:
+        raise ConfigError(notice or "linked principals require persistent sessions")
+    return store

@@ -20,7 +20,7 @@ def worker_context(
     )
     child = overlay(profile, definition, envelope, workspace)
     layers = list(getattr(child, "_worker_layers"))
-    layers.extend(inherited_context(supervisor.parent, definition))
+    layers.extend(inherited_context(supervisor.parent, definition).values())
     loaded = load_plugins(child)
     layers.extend(loaded.prompt_layers)
     layers.extend(loaded.skills[name].instructions for name in child.skills)

@@ -387,16 +387,16 @@ four examples (`lingcore profile list` shows the installed set):
 
 - `profiles/coding/` — default profile, targets a keyed provider via env vars.
 - `profiles/frontend/` — the coding agent plus the `browser` and `process` plugins for running dev servers and checking web UIs (needs the `lingcore[browser]` extra; see [Frontend development](#frontend-development)).
-- `profiles/daily/` — everyday assistant (web research, local notes, persistent
-  memory, a calendar; no shell or coding-skill activation). Web search uses
-  the bundled [`search` plugin](docs/plugins.md#bundled-search-plugin): copy
-  the profile's `.env.example` to `.env` to use DeepSeek search with
-  `DEEPSEEK_API_KEY`. The template also documents SearXNG and Exa options. The
+- `profiles/daily/` — everyday assistant with web research, workspace notes,
+  tasks and core memory. The [daily home service](docs/daily-home.md) links
+  private state across ends and delivers reminders, scheduled commands and
+  workspace file changes. The bundled [`search` plugin](docs/plugins.md#bundled-search-plugin)
+  uses SearXNG by default. Set `SEARXNG_URL` or select DeepSeek or Exa in the
+  profile environment. The
   [`clock` plugin](docs/plugins.md#bundled-clock-plugin) tells the model the
   current date and time (set `LINGCORE_TIMEZONE`, or leave it blank for the
   host's zone), the [`calendar` plugin](docs/plugins.md#bundled-calendar-plugin)
-  keeps one `calendar.ics` in the profile directory that every session adds
-  to, lists and removes from, and the
+  keeps a local `calendar.ics` for each principal, and the
   `/today`, `/plan`, `/brief`, `/compare`, `/summarize` and `/event` commands are
   profile-local prompt templates in `profiles/daily/commands/`.
 - `profiles/teaching/` — teaching assistant built on the Canvas skill (courses, due dates, file sync).
@@ -432,7 +432,7 @@ launching process. Real `.env` files are gitignored; commit a secret-free
 `coding`, `frontend`, `daily`, and `teaching` profiles include one. Run `lingcore doctor --profile <path>` after copying
 or editing one. To create a new agent type, add a directory—no code required.
 
-**Experimental output rewriting** is enabled in the `daily` profile and off
+**Experimental output rewriting** is opt-in in the `daily` profile and off
 elsewhere. A separate model polishes completed replies for more natural wording;
 this is a runtime stage configured in the profile. Its model, backend, base URL,
 and API key are independent of the main model:
@@ -454,8 +454,7 @@ Set the named key in the profile's `.env`. For `daily`, use
 `LINGCORE_REWRITE_MODEL`, `LINGCORE_REWRITE_BASE_URL`, and
 `LINGCORE_REWRITE_API_KEY_ENV` (plus `LINGCORE_REWRITE_BACKEND` when needed).
 Its defaults use a separate DeepSeek request with the existing `DEEPSEEK_API_KEY`.
-Set `LINGCORE_REWRITE_ENABLED=false` to disable it in `daily`, or
-`output_rewrite.enabled: false` in another profile.
+Set `LINGCORE_REWRITE_ENABLED=true` to enable it in `daily`.
 
 The wording model receives only the draft reply, with no tools, conversation
 history, or attachments. Replies are buffered while rewriting; the output

@@ -7,7 +7,7 @@ from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
 
 from lingcore._agent.batch import tool_batch
-from lingcore.background import BackgroundInput
+from lingcore.background import BackgroundInput, ScheduledInput
 from lingcore.composer import ComposeContext
 from lingcore.errors import (
     INCOMPLETE_FINISH_REASONS,
@@ -111,7 +111,9 @@ async def _run_turn(
         input_text=None if background else input_text,
     )
     if background:
-        user_message.name = "monitor"
+        user_message.name = (
+            "schedule" if isinstance(incoming, ScheduledInput) else "monitor"
+        )
     self.memory.add(user_message)
     self._capture_committed(
         "message", {"role": "user", "content": user_message.content}

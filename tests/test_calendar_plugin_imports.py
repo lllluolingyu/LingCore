@@ -13,7 +13,6 @@ from tests.support.calendar_plugin import (
     FOREIGN,
     _today,
     add,
-    cal,
     content_lines,
     ctx,
     ids,
@@ -24,7 +23,9 @@ from tests.support.calendar_plugin import (
 
 
 async def test_the_calendar_is_never_kept_inside_the_package(tmp_path, monkeypatch):
-    monkeypatch.setattr(cal, "_PACKAGE_DIR", tmp_path.resolve())
+    monkeypatch.setattr(
+        "lingcore.bundled_plugins.calendar.storage._PACKAGE_DIR", tmp_path.resolve()
+    )
     with pytest.raises(ToolError, match="installed package"):
         await add(ctx(tmp_path), {"title": "x", "start": "2026-10-21"})
 

@@ -34,6 +34,7 @@ from pydantic import (
 
 from lingcore.delegation.config import DelegationConfig, WorkflowConfig
 from lingcore.errors import ConfigError
+from lingcore.home.config import HomeConfig
 from lingcore.media_types import FALLBACK_TEXT_MAX_CHARS, NativeModality
 from lingcore.modality import DEFAULT_PDF_MAX_CHARS
 from lingcore.superagent.config import SuperagentConfig
@@ -452,6 +453,25 @@ class AgentProfile(BaseModel):
     plugins: list[str] = Field(default_factory=list)
     tool_options: dict[str, Any] = Field(default_factory=dict)
     _terminal_options: TerminalOptions = PrivateAttr(default_factory=TerminalOptions)
+    _authored_tools: frozenset[str] | None = PrivateAttr(default=None)
+
+    def with_tool_ceiling(self, allowed: set[str]) -> AgentProfile:
+        """Narrow effective tools while retaining the authored ceiling for role validation."""
+        scoped = self.model_copy(deep=True)
+        scoped._authored_tools = (
+            self._authored_tools
+            if self._authored_tools is not None
+            else frozenset(self.tools)
+        )
+        scoped.tools = [name for name in self.tools if name in allowed]
+        if self.initial_tools is not None:
+            scoped.initial_tools = [
+                name for name in self.initial_tools if name in allowed
+            ]
+        scoped.skill_gated_tools = [
+            name for name in self.skill_gated_tools if name in allowed
+        ]
+        return scoped
 
     @property
     def terminal_options(self) -> TerminalOptions:
@@ -467,6 +487,7 @@ class AgentProfile(BaseModel):
     delegation: DelegationConfig = Field(default_factory=DelegationConfig)
     workflows: WorkflowConfig = Field(default_factory=WorkflowConfig)
     superagent: SuperagentConfig | None = None
+    home: HomeConfig | None = None
 
     @field_validator("plugins")
     @classmethod

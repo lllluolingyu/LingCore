@@ -24,6 +24,7 @@ from lingcore._doctor_plugins import (
 )
 from lingcore.config import AgentProfile
 from lingcore.errors import ConfigError, ToolError
+from lingcore.home.config import validate_scheduled_commands
 from lingcore.knowledge import DEFAULT_API_KEY_ENV, embedding_options, reranker_options
 from lingcore.outer_agents import (
     OUTER_AGENTS,
@@ -517,6 +518,11 @@ def diagnose_profile(
     from lingcore._doctor_delegation import findings as delegation_findings
 
     findings.extend(delegation_findings(profile))
+
+    try:
+        validate_scheduled_commands(profile)
+    except ConfigError as exc:
+        findings.append(DoctorFinding("error", str(exc)))
     for name, consumers in sorted(requirements.items()):
         used_by = ", ".join(sorted(consumers))
         if name in profile_env:

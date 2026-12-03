@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import AsyncGenerator
-from contextlib import aclosing
+from contextlib import AsyncExitStack, aclosing
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from lingcore.background import BackgroundInput
+from lingcore.background import BackgroundInput, ScheduledInput
 from lingcore.errors import (
     BudgetExceeded,
 )
@@ -114,7 +114,9 @@ async def run(
         "agent.turn",
         context=turn_context,
         attributes={
-            "input_origin": "monitor"
+            "input_origin": "schedule"
+            if isinstance(user_input, ScheduledInput)
+            else "monitor"
             if isinstance(user_input, BackgroundInput)
             else "user"
         },
@@ -131,7 +133,12 @@ async def run(
     try:
         # Closing the public stream also closes the implementation stream,
         # so abandoned frontends release any nested model/tool generators.
-        async with aclosing(turn):
+        async with AsyncExitStack() as scope:
+            if self.tool_ctx.delegation is not None:
+                scope.push_async_callback(
+                    self.tool_ctx.delegation.finish_turn_agents, self._turn_started_at
+                )
+            await scope.enter_async_context(aclosing(turn))
             while True:
                 # An async generator may be advanced by a different task on
                 # each ``anext`` call. Track the task driving this specific

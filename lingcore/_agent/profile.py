@@ -47,6 +47,7 @@ def from_profile(
     environment_binding: EnvironmentBinding | None = None,
     extra_tools: tuple[Tool, ...] = (),
     terminal_tools: frozenset[str] = frozenset(),
+    include_core_memory: bool = False,
 ) -> "Agent":
     """Assemble a runnable Agent from a validated profile.
 
@@ -288,11 +289,17 @@ def from_profile(
         effective_tool_options = (
             tool_options if tool_options is not None else dict(profile.tool_options)
         )
+        if profile.home is not None and state_dir is None:
+            effective_tool_options.setdefault("_home_principal", "owner")
+            effective_tool_options.setdefault(
+                "_home_workspace", str(profile.workspace_path())
+            )
         if state_dir is not None:
             from lingcore.paths import PathEscapeError, resolve_confined
 
             for key, default in (
                 ("memory", "memory.md"),
+                ("daily_state", ".lingcore/daily.sqlite3"),
                 ("calendar", "calendar.ics"),
                 ("world", ".lingcore/world.md"),
             ):
@@ -386,6 +393,8 @@ def from_profile(
             session_id=sid,
             environment_binding=environment_binding,
         )
+        if "schedule" in profile.tools:
+            tool_ctx.options["_home_commands"] = loaded_plugins.commands
         guardrail = build_guardrail(profile.guardrail.policy, profile.guardrail.options)
 
         # --- Dynamic skill state (only when the activate_skill tool is enabled) ---
@@ -505,13 +514,15 @@ def from_profile(
             # tool actually writes. An absolute path is honored only when the
             # profile opted in — the same gate the tool enforces before writing.
             mem_opts = effective_tool_options.get("memory", {})
-            if "memory" in profile.tools:
+            if "memory" in profile.tools or include_core_memory:
                 raw_mem = Path(mem_opts.get("path", "memory.md"))
                 if raw_mem.is_absolute():
                     if mem_opts.get("allow_absolute_path", False):
-                        memory_path = raw_mem.resolve()
+                        memory_path = raw_mem
                 else:
-                    memory_path = (effective_state / raw_mem).resolve()
+                    if ".." in raw_mem.parts:
+                        raise ConfigError("memory path escapes profile directory")
+                    memory_path = effective_state.resolve() / raw_mem
 
         worker_layers = getattr(profile, "_worker_layers", None)
         if worker_layers is not None:
@@ -574,6 +585,22 @@ def from_profile(
                 + static_skill_layers
                 + loaded_plugins.prompt_layers,
                 memory_path=memory_path,
+                inherited_memory=getattr(profile, "_inherited_memory", None),
+                memory_profile_dir=effective_state,
+                memory_timezone=effective_tool_options.get("clock", {}).get("timezone"),
+                inline_memory_bytes=int(
+                    effective_tool_options.get("memory", {}).get("inline_bytes", 65536)
+                ),
+                freeze_memory=bool(
+                    effective_tool_options.get("memory", {}).get(
+                        "freeze_per_session", False
+                    )
+                ),
+                saved_snapshot=partial(
+                    session_store.core_memory_snapshot, sid, session_lease
+                )
+                if session_store is not None and sid and session_lease
+                else None,
                 skill_instructions=skill_state.instruction_map() if skill_state else {},
                 workspace=workspace,
                 project_instructions=tuple(profile.persona.project_instructions),

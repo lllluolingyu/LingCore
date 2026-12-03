@@ -36,6 +36,9 @@ persona:
     - CLAUDE.md
 
 tools:
+  - spawn_agent
+  - wait_agent
+  - interrupt_agent
   - delegate
   - workflow_run
   - workflow_status

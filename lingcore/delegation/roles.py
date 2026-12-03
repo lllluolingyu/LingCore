@@ -19,6 +19,9 @@ if TYPE_CHECKING:
 DELEGATION_TOOLS = frozenset(
     {
         "delegate",
+        "spawn_agent",
+        "wait_agent",
+        "interrupt_agent",
         "workflow_run",
         "workflow_resume",
         "workflow_status",
@@ -27,7 +30,15 @@ DELEGATION_TOOLS = frozenset(
     }
 )
 STATE_WRITERS = frozenset(
-    {"memory", "world", "calendar_add", "calendar_update", "calendar_remove"}
+    {
+        "memory",
+        "schedule",
+        "task_update",
+        "world",
+        "calendar_add",
+        "calendar_update",
+        "calendar_remove",
+    }
 )
 
 
@@ -87,8 +98,13 @@ def load_roles(profile: AgentProfile) -> dict[str, Role]:
                 except Exception as exc:
                     raise ConfigError(f"invalid role {path.stem}: {exc}") from None
     for name, role in roles.items():
-        if not set(role.tools) <= set(profile.tools):
+        authored = profile._authored_tools
+        if not set(role.tools) <= (
+            authored if authored is not None else set(profile.tools)
+        ):
             raise ConfigError(f"role {name} tools exceed the profile ceiling")
+        if authored is not None:
+            role.tools = [tool for tool in role.tools if tool in profile.tools]
         if role.model is not None and role.model not in profile.delegation.models:
             raise ConfigError(f"role {name} names an unknown model alias")
         if set(role.memory) - {"max_tokens", "max_messages"}:

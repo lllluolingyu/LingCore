@@ -157,6 +157,7 @@ class Agent:
             raise TypeError("Agent requires a composer or system_prompt")
         self.recorder = recorder if recorder is not None else NoopRecorder()
         self._trace_relation: Literal["trial", "delegate"] = "trial"
+        self._headless = False
         self.execution_budget = execution_budget
         self.execution_outcome: ExecutionOutcome | None = None
         self.request_ledger = request_ledger or (
@@ -355,6 +356,7 @@ class Agent:
         environment_binding: EnvironmentBinding | None = None,
         extra_tools: tuple[Tool, ...] = (),
         terminal_tools: frozenset[str] = frozenset(),
+        include_core_memory: bool = False,
     ) -> "Agent":
         """Assemble a runnable Agent from a validated profile.
 
@@ -387,6 +389,7 @@ class Agent:
             environment_binding=environment_binding,
             extra_tools=extra_tools,
             terminal_tools=terminal_tools,
+            include_core_memory=include_core_memory,
         )
 
     async def __aenter__(self) -> Agent:

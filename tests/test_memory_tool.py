@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lingcore.errors import ConfigError, ToolError
+from lingcore.errors import ToolError
 from lingcore.tools import ToolContext
 from lingcore.tools.builtin.memory import (
     _PACKAGE_DIR,
@@ -117,13 +117,13 @@ async def test_max_bytes_gradual_growth(tmp_path):
 
 async def test_relative_path_escape_rejected(tmp_path):
     ctx = _ctx(tmp_path, {"path": "../../evil.md"})
-    with pytest.raises(ConfigError, match="escapes"):
+    with pytest.raises(ToolError, match="escapes"):
         await memory(memory.args_model(action="remember", key="k", content="v"), ctx)
 
 
 async def test_absolute_path_rejected_by_default(tmp_path):
     ctx = _ctx(tmp_path, {"path": "/tmp/evil.md"})
-    with pytest.raises(ConfigError, match="allow_absolute_path"):
+    with pytest.raises(ToolError, match="allow_absolute_path"):
         await memory(memory.args_model(action="remember", key="k", content="v"), ctx)
 
 

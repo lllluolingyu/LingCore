@@ -9,6 +9,9 @@ from lingcore.tools.builtin import delegate, workflow  # noqa: F401
 
 def test_shipped_delegation_model_surface_stays_bounded():
     names = (
+        "spawn_agent",
+        "wait_agent",
+        "interrupt_agent",
         "delegate",
         "workflow_run",
         "workflow_resume",

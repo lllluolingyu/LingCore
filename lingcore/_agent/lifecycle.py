@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import sqlite3
 from contextlib import AbstractContextManager, nullcontext
 from typing import TYPE_CHECKING, Any, Literal
 
+from lingcore.errors import LingCoreError
 from lingcore.events import (
     Error,
     Final,
     TurnCancelled,
 )
 from lingcore.execution import ExecutionOutcome
+from lingcore.paths import PathEscapeError
 from lingcore.plugins import (
     TurnEndEvent,
 )
@@ -307,6 +311,27 @@ async def _turn_end(
             omitted_items=self._turn_captures.omitted_items,
         )
     try:
+        # Settle foreground worker spend before releasing the turn lease.
+        if self.tool_ctx.delegation is not None:
+            await self.tool_ctx.delegation.finish_turn_agents(self._turn_started_at)
+        if (
+            isinstance(terminal, Final)
+            and not self._headless
+            and "journal_read" in self.tools.names()
+            and self.tool_ctx.session_id
+            and self._turn_user_message
+            and self._turn_user_message.input_text
+        ):
+            from lingcore.home.state import record_handoff
+
+            try:
+                record_handoff(
+                    self.tool_ctx, self._turn_user_message.input_text, terminal.content
+                )
+            except (sqlite3.Error, OSError, LingCoreError, PathEscapeError) as exc:
+                logging.getLogger(__name__).warning(
+                    "Could not save the daily journal handoff (%s)", type(exc).__name__
+                )
         await self._hooks.turn_end(event)
     except asyncio.CancelledError:
         if self._turn_lease is lease:

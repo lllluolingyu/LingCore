@@ -408,6 +408,40 @@ class ConfinedLockFile:
 
 
 @contextmanager
+def profile_file_directory(
+    path: Path, profile_dir: Path | None = None, *, create: bool = False
+) -> Iterator[ConfinedDirectory]:
+    """Open a file's parent below the profile or its approved absolute directory."""
+    parent = path.absolute().parent
+    if ".." in path.parts:
+        raise PathEscapeError("state file path contains '..'")
+    base = None
+    if profile_dir is not None:
+        root = profile_dir.resolve()
+        if parent.is_relative_to(root):
+            base = root
+        elif parent.is_relative_to(profile_dir.absolute()):
+            base = profile_dir.absolute()
+        else:
+            # An absolute setting may spell the profile through an OS alias
+            # (e.g. /var vs /private/var). Pin the first ancestor naming that
+            # root, keeping every component below it subject to O_NOFOLLOW.
+            for prefix in reversed((parent, *parent.parents)):
+                if prefix.resolve() == root:
+                    base = prefix
+                    break
+    if base is None:
+        # External absolute locations use the operator-selected parent.
+        base = parent
+        while not base.exists() and base != base.parent:
+            base = base.parent
+    with confined_directory(
+        base, parent.relative_to(base), create=create, permissions=0o700
+    ) as directory:
+        yield directory
+
+
+@contextmanager
 def confined_directory(
     base: Path,
     rel: str | Path = ".",

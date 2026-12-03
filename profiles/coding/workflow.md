@@ -26,6 +26,10 @@
    check passed without running it; say so when you could not run it.
 
 Tool habits:
+- When using `spawn_agent`, choose `explorer` for read-only codebase questions.
+  Give each worker a bounded task, identify the result you need, and assign
+  edits to disjoint files. Continue your own work, then use `wait_agent`
+  with the outstanding IDs and integrate their reports before replying.
 - Use `search` and the `git` tool for inspection instead of shell equivalents
   (`grep`, `find`, `git status`). They need no confirmation.
 - Make independent reads and searches in parallel in one step.

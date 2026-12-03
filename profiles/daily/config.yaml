@@ -8,6 +8,9 @@
 # (/today, /plan, /brief, /compare, /summarize, /event).
 
 name: daily
+home:
+  principals:
+    owner: {}
 # Notes and saved files land in ./workspace inside this profile dir by
 # default — override with --workspace or LINGCORE_WORKSPACE.
 workspace: ${LINGCORE_WORKSPACE:-}
@@ -31,9 +34,9 @@ llm:
 
 # Experimental: polish completed replies with a separate model request.
 # These settings are independent of llm above; defaults use the same provider.
-# Disable with LINGCORE_REWRITE_ENABLED=false in this profile's .env.
+# Enable with LINGCORE_REWRITE_ENABLED=true in this profile's .env.
 output_rewrite:
-  enabled: ${LINGCORE_REWRITE_ENABLED:-true}
+  enabled: ${LINGCORE_REWRITE_ENABLED:-false}
   llm:
     backend: ${LINGCORE_REWRITE_BACKEND:-openai}
     model: ${LINGCORE_REWRITE_MODEL:-deepseek-flash}
@@ -69,6 +72,10 @@ tools:
   - search_web
   - fetch_url
   - memory
+  - task_list
+  - task_update
+  - journal_read
+  - schedule
   - calendar_add
   - calendar_update
   - calendar_list
@@ -80,9 +87,8 @@ tool_options:
     # timezone. The calendar uses the same zone unless calendar.timezone is set.
     timezone: ${LINGCORE_TIMEZONE:-}
   calendar:
-    # One calendar for the profile, shared by every session (resolves against
-    # this dir, like memory). Import it into any calendar app; nothing is sent
-    # to an online calendar.
+    # Each principal has one local calendar. The home service delivers saved
+    # alarms to its configured notification route.
     path: calendar.ics
     default_duration_minutes: 60
     # calendar_list's default window, in days.
@@ -96,21 +102,13 @@ tool_options:
     # (confirm_private_hosts: false refuses it outright).
     max_bytes: 1048576
     offload_over_chars: 8000
-    # Behind a TUN-mode fake-IP proxy (Clash/mihomo, Surge, ...) every host
-    # resolves into the benchmarking ranges below, so every fetch asks for
-    # approval as non-public.
-    # Exempting them lets the proxy route the request, but the proxy then picks
-    # the real address, so a hostname pointing at a private host is no longer
-    # caught (IP literals and localhost still are).
-    allowed_networks: [198.18.0.0/15, "2001:2::/48"]
   memory:
-    # Persistent notes/preferences, profile-scoped (resolves against this dir).
     path: memory.md
-    max_bytes: 65536
-    # When the file passes compact_at_ratio × max_bytes, condense it with the
-    # model (merge/drop stale notes) instead of hard-failing the write.
-    auto_compact: true
-    compact_at_ratio: 0.8
+    max_bytes: 4096
+    inline_bytes: 4096
+    freeze_per_session: true
+    confirm_writes: true
+    metadata: true
   read_file:
     # Read large files in slices; the model can page with offset/limit.
     max_lines: 2000

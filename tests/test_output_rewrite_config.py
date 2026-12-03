@@ -145,24 +145,22 @@ def test_doctor_checks_rewrite_credentials_without_printing_values(
     assert "ambient-secret" not in repr(diagnose_profile(profile))
 
 
-def test_only_daily_enables_rewriting_and_environment_can_disable_it(
-    tmp_path, monkeypatch
-):
+def test_rewriting_is_opt_in_and_daily_environment_can_enable_it(tmp_path, monkeypatch):
     for name in ("MODEL", "BASE_URL", "API_KEY_ENV", "WORKSPACE", "REWRITE_ENABLED"):
         monkeypatch.delenv(f"LINGCORE_{name}", raising=False)
     for name in ("coding", "frontend", "daily", "teaching"):
         destination = initialize_profile(name, destination=tmp_path / name)
         profile = AgentProfile.load(destination)
-        assert profile.output_rewrite.enabled is (name == "daily")
+        assert profile.output_rewrite.enabled is False
     daily = tmp_path / "daily"
     (daily / ".env").write_text(
         "LINGCORE_MODEL=main-model\nLINGCORE_BASE_URL=https://main.example/v1\n"
         "LINGCORE_API_KEY_ENV=MAIN_KEY\nLINGCORE_REWRITE_MODEL=editor\n"
         "LINGCORE_REWRITE_BASE_URL=https://editor.example/v1\n"
-        "LINGCORE_REWRITE_API_KEY_ENV=EDITOR_KEY\nLINGCORE_REWRITE_ENABLED=false\n"
+        "LINGCORE_REWRITE_API_KEY_ENV=EDITOR_KEY\nLINGCORE_REWRITE_ENABLED=true\n"
     )
     profile = AgentProfile.load(daily)
-    assert profile.output_rewrite.enabled is False
+    assert profile.output_rewrite.enabled is True
     assert profile.output_rewrite.llm.model == "editor"
     assert profile.output_rewrite.llm.base_url == "https://editor.example/v1"
     assert profile.output_rewrite.llm.api_key_env == "EDITOR_KEY"

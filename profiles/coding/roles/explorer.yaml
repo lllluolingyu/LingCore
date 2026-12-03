@@ -1,0 +1,5 @@
+description: Answer codebase questions by tracing source, tests, and repository history.
+persona: Trace the requested behavior and report your findings with file references.
+tools: [read_file, list_dir, search, git]
+workspace: shared
+confirm: deny

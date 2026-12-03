@@ -153,7 +153,7 @@ async def test_sender_uses_message_resource_endpoint_and_file_payload():
 
 @pytest.mark.parametrize("fail", [False, True])
 async def test_lifecycle_hands_off_sdk_thread_and_always_disconnects(
-    tmp_path, monkeypatch, fail
+    tmp_path, monkeypatch, fail, caplog
 ):
     profile, config = loaded(tmp_path)
     main_thread = threading.get_ident()
@@ -180,6 +180,7 @@ async def test_lifecycle_hands_off_sdk_thread_and_always_disconnects(
             await asyncio.to_thread(
                 lambda: asyncio.run(handlers["message"](sdk_message()))
             )
+            await handlers["cardAction"](object())
             if fail:
                 raise RuntimeError("failed startup")
 
@@ -193,6 +194,7 @@ async def test_lifecycle_hands_off_sdk_thread_and_always_disconnects(
     else:
         await serve_lark(profile, config, channel=Channel())
     assert calls == ["created", "message", "shutdown", "disconnect"]
+    assert "Lark card action failed: AttributeError" in caplog.text
 
 
 async def test_application_drives_real_bridge(tmp_path, monkeypatch):

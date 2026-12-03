@@ -13,9 +13,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lingcore.agent import Agent
-from lingcore.errors import ConfigError, LingCoreError, ToolError
+from lingcore.errors import ConfigError, LingCoreError, SessionBusyError, ToolError
 from lingcore.events import AgentEvent, Error, Final, PluginNotice, TurnCancelled
 from lingcore.integrations._background import bind_background, close_background
+from lingcore.integrations._profiles import end_store, linked_profile
 from lingcore.integrations.telegram import _commands, _delivery
 from lingcore.integrations.telegram._commands import _RESERVED_COMMANDS
 from lingcore.integrations.telegram._profiles import scoped_profile
@@ -259,17 +260,33 @@ class TelegramBridge:
             self._senders[user_id] = sender
             self._chat_ids[user_id] = chat_id
             user_dir = self._user_directory(user_id)
-            store = SessionStore(
-                user_dir / "sessions.db", profile_name=self.profile.name
-            )
+            linked = linked_profile(self.profile, f"telegram:{user_id}")
+            store = end_store(self.profile, linked, user_dir)
+            agent = None
             try:
-                session_id = self._state.active_session(user_id) or new_session_id()
-                scoped, agent = self._build_agent(user_id, user_dir, store, session_id)
+                principal = linked.tool_options["_home_principal"] if linked else None
+                saved = self._state.active_session(user_id, principal)
+                session_id = saved or new_session_id()
+                try:
+                    scoped, agent = self._build_agent(
+                        user_id, user_dir, store, session_id
+                    )
+                except SessionBusyError:
+                    if linked is None or not saved:
+                        raise
+                    session_id = new_session_id()
+                    scoped, agent = self._build_agent(
+                        user_id, user_dir, store, session_id
+                    )
                 # Building/hydrating the Agent must succeed before the selection
                 # becomes durable.
-                self._state.set_active_session(user_id, session_id)
+                self._state.set_active_session(user_id, session_id, principal)
             except BaseException:
-                store.close()
+                try:
+                    if agent is not None:
+                        await agent.aclose()
+                finally:
+                    store.close()
                 raise
             runtime = TelegramUserRuntime(
                 user_id=user_id,
@@ -521,7 +538,11 @@ class TelegramBridge:
                     runtime.store,
                     session_id,
                 )
-                self._state.set_active_session(runtime.user_id, session_id)
+                self._state.set_active_session(
+                    runtime.user_id,
+                    session_id,
+                    scoped.tool_options.get("_home_principal"),
+                )
             except Exception as exc:
                 await sender.send_message(
                     chat_id,
@@ -603,7 +624,9 @@ class TelegramBridge:
         store: SessionStore,
         session_id: str,
     ) -> tuple["AgentProfile", Agent]:
-        scoped = scoped_profile(self.profile, self.config, user_dir)
+        scoped = linked_profile(self.profile, f"telegram:{user_id}") or scoped_profile(
+            self.profile, self.config, user_dir
+        )
 
         async def confirm(command: str) -> bool:
             sender = self._senders.get(user_id)

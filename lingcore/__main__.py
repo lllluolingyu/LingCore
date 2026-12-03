@@ -410,6 +410,8 @@ async def _main_async(args: argparse.Namespace) -> int:
         return 2
 
     if args.workspace:
+        if profile.home is not None:
+            profile.tool_options["_home_workspace"] = str(profile.workspace_path())
         profile.workspace = args.workspace
 
     if args.command == "doctor":
@@ -593,6 +595,10 @@ async def _main_async(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "home":
+        from lingcore.home.service import home_command
+
+        return home_command(raw_argv[1:])
     if raw_argv and raw_argv[0] == "superagent":
         from lingcore.superagent.service import service_command
 

@@ -225,7 +225,16 @@ def test_every_shipped_profile_that_needs_env_has_complete_safe_example(
         assert names <= set(parsed)
         for name in names:
             if name.endswith(("KEY", "TOKEN")):
-                assert parsed[name] == ""
+                assert parsed[name] in (None, "")
+
+
+def test_daily_example_preserves_exported_search_settings(tmp_path):
+    from lingcore.config import _load_profile_env
+
+    template = REPO_ROOT / "profiles" / "daily" / ".env.example"
+    (tmp_path / ".env").write_bytes(template.read_bytes())
+    overrides = _load_profile_env(tmp_path / "config.yaml")
+    assert {"SEARXNG_URL", "EXA_API_KEY"}.isdisjoint(overrides)
 
 
 def test_canvas_skill_example_remains_secret_free_and_complete():

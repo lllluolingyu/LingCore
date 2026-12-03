@@ -3,8 +3,8 @@
 ``PromptComposer`` is the per-turn seam that assembles the system prompt from
 static layers (world/role/workflow), live memory, active skills, and optional
 retrieved context.  The loop calls ``compose(ctx)`` at the top of every
-iteration so skill activation and memory writes take effect on the *next*
-model request without any additional plumbing.
+iteration. Skills and live memory refresh on the next request. A profile may
+pin its core memory snapshot to the session instead.
 
 ``ComposeContext`` is a frozen value object — no mutable hidden state, safe for
 concurrent sessions.
@@ -12,10 +12,12 @@ concurrent sessions.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
+from lingcore.core_memory import memory_block
 from lingcore.paths import PathEscapeError, confined_directory
 from lingcore.world import WorldFile
 
@@ -116,7 +118,7 @@ class LayeredComposer:
 
     # Static layers resolved at build time (already expanded strings).
     layers: list[str]
-    # Path to memory.md; re-read on every compose() if it exists.
+    # The profile selects live reads or a session-pinned snapshot.
     memory_path: Path | None
     # Skill name -> instruction body; populated by Agent.from_profile.
     skill_instructions: dict[str, str] = field(default_factory=dict)
@@ -126,6 +128,36 @@ class LayeredComposer:
     project_instructions: tuple[str, ...] = ()
     # Opt-in profile environment state, refreshed after the world tool writes.
     world: WorldFile | None = None
+
+    inline_memory_bytes: int = 65536
+    freeze_memory: bool = False
+    saved_snapshot: Callable[[str], str] | None = None
+    memory_profile_dir: Path | None = None
+    memory_timezone: str | None = None
+    inherited_memory: str | None = None
+    _snapshot: str | None = field(default=None, init=False)
+
+    def read_core_memory(self) -> str:
+        if self.inherited_memory is not None and (
+            self.freeze_memory or self.memory_path is None
+        ):
+            return self.inherited_memory
+        if self.memory_path is None:
+            return ""
+        if self._snapshot is not None:
+            return self._snapshot
+        block = memory_block(
+            self.memory_path,
+            self.inline_memory_bytes,
+            profile_dir=self.memory_profile_dir,
+            timezone=self.memory_timezone,
+        )
+        if self.freeze_memory:
+            self._snapshot = (
+                self.saved_snapshot(block) if self.saved_snapshot else block
+            )
+            return self._snapshot
+        return block
 
     async def compose(self, ctx: ComposeContext) -> str:
         parts: list[str] = list(self.layers)
@@ -147,8 +179,7 @@ class LayeredComposer:
             if project:
                 parts.append(project)
 
-        if self.memory_path and self.memory_path.is_file():
-            parts.append(self.memory_path.read_text("utf-8"))
+        parts.append(self.read_core_memory())
 
         for skill_name in ctx.active_skills:
             body = self.skill_instructions.get(skill_name)

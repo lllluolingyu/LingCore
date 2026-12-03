@@ -1,8 +1,7 @@
 # Workflows and superagents
 
-The coding profile includes `delegate`, `workflow_run`, `workflow_status`,
-`workflow_result`, `workflow_stop`, and `workflow_resume`. All workers use ordinary
-Agents with inherited guardrails, sandbox settings, profile environment, enabled
+The coding profile supports ad hoc subagents and named workflows. Workers use
+ordinary Agents with inherited guardrails, sandbox settings, profile environment, enabled
 hooks, and shared ancestor budgets. Role definitions only narrow authority.
 
 ## Run and inspect work
@@ -30,19 +29,41 @@ Reviews and verification form a pipeline. The writer receives only findings that
 survive the vote. Failed and dropped results are counted in the run result.
 
 Roles live in `roles/*.yaml`, with an optional matching Markdown persona. The
-coding profile ships `reviewer`, `skeptic`, and `writer`; `general` is always
-available. Roles select tools, workspace, model alias, static skills, context
+coding profile ships `explorer`, `reviewer`, `skeptic`, and `writer`. The `general`
+role is always available. Roles select tools, workspace, model alias, static skills, context
 layers and tighter limits. Model aliases are complete LLM configurations under
 `delegation.models`; roles cannot specify endpoints or remove inherited policy.
 The effective tool set is the intersection of the role, the delegating batch's
 current authorization, and any requested narrowing. Skills cannot enlarge it.
 
+### Delegate independent tasks
+
+`spawn_agent` starts a worker and returns an `agent_id` after admission. Give
+it a self-contained `message`. Optionally select a role with `agent_type`, label
+the assignment with `task_name`, or narrow the role with `tools`. For example,
+these arguments start a read-only worker in the shared workspace.
+
+```json
+{
+  "agent_type": "explorer",
+  "message": "Trace how a stopped turn is rolled back. Return file references."
+}
+```
+
+Continue working, then pass outstanding IDs to `wait_agent` in `agent_ids`.
+It returns all finished reports as soon as any is ready. A timeout leaves
+workers running. Remove finished IDs before waiting again. Use `interrupt_agent`
+to stop one worker early. The parent cancels unfinished workers when its turn
+ends, including in headless sessions. The agent ID identifies the run. Its
+report includes the `worker_id` for a saved-session follow-up.
+
 `delegate` accepts `prompt`, optional `role`, `label`, `output` (a bounded JSON
 schema or configured schema name), `tools`, `workspace`, and `background`.
 `delegate(continue_worker="w-...", prompt="...")` resumes the retained worker session under the intersection of
-its recorded and current authority. Workers finish through `submit_result`;
-blocked results require one concrete question. Workers can list relative artifact
-paths in `submit_result.artifacts`; the host retains and hashes bounded copies.
+its recorded and current authority. Workers can finish with a plain reply.
+Structured results use `submit_result`, and blocked results require one concrete
+question. Workers can list relative paths in `submit_result.artifacts` for the
+host to retain and hash bounded copies.
 
 ## Isolation, limits and recovery
 

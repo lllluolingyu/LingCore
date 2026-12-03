@@ -15,6 +15,10 @@ class BackgroundInput(UserInput):
     """An internally generated turn, stored with a distinct message name."""
 
 
+class ScheduledInput(BackgroundInput):
+    """Read-only turn initiated by an approved durable home schedule."""
+
+
 @dataclass(eq=False)
 class EventSource:
     inbox: BackgroundInbox

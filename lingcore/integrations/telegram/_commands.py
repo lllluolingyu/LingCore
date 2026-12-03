@@ -18,11 +18,12 @@ Send text, one photo, or one document.
 /new — start a new session
 /sessions — show your 10 most recent sessions
 /resume <id-prefix> — switch to a stored session
+/fork <id-prefix> — continue a copy on this end
 /stop — cancel your active turn
 /help — show this help"""
 
 
-_RESERVED_COMMANDS = {"start", "help", "new", "sessions", "resume", "stop"}
+_RESERVED_COMMANDS = {"start", "help", "new", "sessions", "resume", "fork", "stop"}
 
 
 async def _handle_command(
@@ -43,7 +44,7 @@ async def _handle_command(
     if command == "stop":
         await self._stop(user_id, chat_id, sender)
         return
-    if command not in {"new", "sessions", "resume"}:
+    if command not in {"new", "sessions", "resume", "fork"}:
         await sender.send_message(chat_id, "Unknown command. Use /help.")
         return
     try:
@@ -69,10 +70,12 @@ async def _handle_command(
         )
     else:
         if not argument:
-            await sender.send_message(chat_id, "Usage: /resume <session-id-prefix>")
+            await sender.send_message(chat_id, f"Usage: /{command} <session-id-prefix>")
             return
         try:
             meta = runtime.store.resolve_prefix(argument.lower())
+            if command == "fork":
+                meta = runtime.store.fork_session(meta.id)
         except SessionError as exc:
             await sender.send_message(chat_id, str(exc))
             return

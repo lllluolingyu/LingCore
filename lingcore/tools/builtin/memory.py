@@ -1,8 +1,8 @@
 """memory — persistent, profile-scoped agent memory.
 
 Stores key/value entries as ``## key`` sections in a Markdown file that lives
-in the profile directory (not the workspace).  The file is read automatically
-by LayeredComposer on every compose() call; this tool handles explicit writes.
+in the profile directory (not the workspace).  LayeredComposer frames the core as data and optionally
+pins it to a session. This tool handles explicit reads and atomic updates.
 
 Security constraints enforced here:
 - Relative paths are confined to profile_dir (no ``../`` escape).
@@ -15,15 +15,23 @@ Security constraints enforced here:
 from __future__ import annotations
 
 import asyncio
+import json
 import re
+import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal
-from weakref import WeakKeyDictionary
+from uuid import uuid4
+from weakref import WeakValueDictionary
 
 from pydantic import BaseModel, Field
 
+from lingcore.core_memory import memory_date, memory_directory, read_entries
 from lingcore.errors import ConfigError, ToolError
 from lingcore.message import Message
+from lingcore.paths import PathEscapeError
 from lingcore.tools import ToolContext, tool
 
 # The installed package root — writing memory there is forbidden.
@@ -36,28 +44,6 @@ _HEADING = re.compile(r"^## (.+)$", re.MULTILINE)
 # ctx.options key under which from_profile injects the duck-typed summarizer used
 # for auto-compaction (mirrors skill.py's SKILL_STATE_KEY). Absent ⇒ disabled.
 MEMORY_SUMMARIZER_KEY = "_memory_summarizer"
-
-# One lock per resolved memory file per running event loop. The read/modify/
-# summarize/write sequence can await a provider call, so parallel tool calls
-# must not both base their update on the same pre-await snapshot.
-_MEMORY_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
-    WeakKeyDictionary()
-)
-
-
-def _memory_lock(path: Path) -> asyncio.Lock:
-    loop = asyncio.get_running_loop()
-    locks = _MEMORY_LOCKS.get(loop)
-    if locks is None:
-        locks = {}
-        _MEMORY_LOCKS[loop] = locks
-    key = str(path)
-    lock = locks.get(key)
-    if lock is None:
-        lock = asyncio.Lock()
-        locks[key] = lock
-    return lock
-
 
 _MEMORY_COMPACT_SYSTEM = (
     "You condense an AI agent's long-term memory file. Merge duplicate or "
@@ -82,21 +68,21 @@ def _resolve_memory_path(ctx: ToolContext) -> Path:
             raise ConfigError(
                 "memory path is absolute; set allow_absolute_path: true to permit this"
             )
-        resolved = raw.resolve()
+        resolved = raw
     else:
         if ctx.profile_dir is None:
             raise ToolError(
                 "memory tool requires a profile directory (profile_dir not set)"
             )
-        resolved = (ctx.profile_dir / raw).resolve()
-        if not resolved.is_relative_to(ctx.profile_dir.resolve()):
+        resolved = ctx.profile_dir.resolve() / raw
+        if ".." in raw.parts or not resolved.is_relative_to(ctx.profile_dir.resolve()):
             raise ConfigError(f"memory path escapes profile directory: {raw}")
 
     # Block writes into the installed package tree — for relative paths (which
     # resolve against a profile dir that may sit inside the package) *and*
     # absolute ones (allow_absolute_path must not become a package-write hole).
     try:
-        resolved.relative_to(_PACKAGE_DIR)
+        resolved.resolve().relative_to(_PACKAGE_DIR)
     except ValueError:
         return resolved  # not under _PACKAGE_DIR — good
     raise ToolError(
@@ -167,6 +153,27 @@ async def _compact_memory(summarizer: Any, content: str, max_bytes: int) -> str 
 # --------------------------------------------------------------------------- #
 
 
+# Confirmation may span a human wait. Serialize local writers across event
+# loops, leaving the OS file lock free for other processes until commit.
+_write_locks: WeakValueDictionary[Path, threading.Lock] = WeakValueDictionary()
+_write_locks_guard = threading.Lock()
+
+
+@asynccontextmanager
+async def _write_turn(path: Path) -> AsyncIterator[None]:
+    with _write_locks_guard:
+        lock = _write_locks.get(path)
+        if lock is None:
+            lock = threading.Lock()
+            _write_locks[path] = lock
+    while not lock.acquire(blocking=False):
+        await asyncio.sleep(0.025)
+    try:
+        yield
+    finally:
+        lock.release()
+
+
 class MemoryArgs(BaseModel):
     action: Literal["remember", "forget", "modify", "read"] = Field(
         description="Operation to perform on the memory file."
@@ -175,6 +182,8 @@ class MemoryArgs(BaseModel):
         default=None,
         description="Section heading that identifies the memory entry.",
     )
+    kind: Literal["preference", "fact", "decision"] = "fact"
+    expires: date | None = None
     content: str | None = Field(
         default=None,
         description="Text to store (required for remember / modify).",
@@ -189,23 +198,75 @@ class MemoryArgs(BaseModel):
     )
 )
 async def memory(args: MemoryArgs, ctx: ToolContext) -> str:
+    try:
+        return await _memory(args, ctx)
+    except (OSError, UnicodeError, ValueError, ConfigError, PathEscapeError) as exc:
+        raise ToolError(f"memory: {exc}") from exc
+
+
+async def _memory(args: MemoryArgs, ctx: ToolContext) -> str:
     path = _resolve_memory_path(ctx)
-    # Serialize the complete read/modify/compact/write operation for this
-    # resolved file. The await on _compact_memory() would otherwise let a
-    # parallel call read the same stale snapshot and overwrite it.
-    async with _memory_lock(path):
-        return await _memory_locked(args, ctx, path)
-
-
-async def _memory_locked(args: MemoryArgs, ctx: ToolContext, path: Path) -> str:
     opts = ctx.options.get("memory", {})
-    max_bytes: int = int(opts.get("max_bytes", _DEFAULT_MAX_BYTES))
+    max_bytes = int(opts.get("max_bytes", _DEFAULT_MAX_BYTES))
+    if args.action != "read":
+        if (
+            not args.key
+            or args.key != args.key.strip()
+            or not args.key.isprintable()
+            or len(args.key) > 256
+        ):
+            raise ToolError(
+                "memory key must be a single printable heading of 1–256 characters"
+            )
+        if args.content is not None and (
+            any(line.startswith("## ") for line in args.content.splitlines())
+            or "\x00" in args.content
+        ):
+            raise ToolError("memory body cannot contain a section heading or NUL")
+    with memory_directory(path, ctx.profile_dir, create=True) as directory:
+        limit = max(max_bytes, _DEFAULT_MAX_BYTES)
+        if args.action == "read":
+            return read_entries(directory, path.name, limit) or "(memory is empty)"
+        async with _write_turn(directory.path / path.name):
+            # Confirm outside the lock. A concurrent edit invalidates that decision.
+            approved = None
+            if opts.get("confirm_writes", False):
+                approved = read_entries(directory, path.name, limit)
+                if ctx.confirm is None or not await ctx.confirm(
+                    f"{args.action} persistent memory entry {args.key!r} ({args.kind}, expires {args.expires})?\n{args.content or ''}"
+                ):
+                    raise ToolError("memory update declined")
+            with directory.open_lock_file(path.name + ".lock") as lock:
+                while not lock.try_acquire():
+                    await asyncio.sleep(0.025)
+                existing = read_entries(directory, path.name, limit)
+                if approved is not None and approved != existing:
+                    raise ToolError(
+                        "memory changed during approval; inspect and try again"
+                    )
+                new_content, result = await _update(args, ctx, existing, max_bytes)
+                temporary = ".memory-" + uuid4().hex
+                try:
+                    with directory.open_exclusive(temporary, mode=0o600) as handle:
+                        handle.write(new_content.encode())
+                    lock.ensure_anchored()
+                    directory.replace(temporary, path.name)
+                finally:
+                    directory.unlink(temporary, missing_ok=True)
+                return result
 
-    existing = path.read_text("utf-8") if path.is_file() else ""
+
+async def _update(
+    args: MemoryArgs, ctx: ToolContext, existing: str, max_bytes: int
+) -> tuple[str, str]:
+    opts = ctx.options.get("memory", {})
     entries = _parse(existing)
-
-    if args.action == "read":
-        return existing if existing.strip() else "(memory is empty)"
+    if len(entries) != len(_HEADING.findall(existing)) or (
+        existing.strip() and not existing.lstrip().startswith("## ")
+    ):
+        raise ToolError(
+            "memory has ambiguous sections; repair or archive the original before updating"
+        )
 
     # Validate key presence for write operations.
     if args.key is None:
@@ -230,6 +291,18 @@ async def _memory_locked(args: MemoryArgs, ctx: ToolContext, path: Path) -> str:
             raise ToolError(f"key {args.key!r} not found")
         del entries[args.key]
 
+    if opts.get("metadata") and args.action in {"remember", "modify"}:
+        stamp = {
+            "updated": memory_date(
+                ctx.options.get("clock", {}).get("timezone")
+            ).isoformat(),
+            "source": ctx.session_id,
+            "kind": args.kind,
+            "expires": args.expires.isoformat() if args.expires else None,
+        }
+        entries[args.key] = (
+            "<!-- entry " + json.dumps(stamp) + " -->\n" + entries[args.key]
+        )
     new_content = _serialise(entries)
     note = ""
 
@@ -258,12 +331,12 @@ async def _memory_locked(args: MemoryArgs, ctx: ToolContext, path: Path) -> str:
             )
 
     # Enforce max_bytes on the *final* file content (fallback guard).
-    if len(new_content.encode()) > max_bytes:
+    if len(new_content.encode()) > max_bytes and len(new_content.encode()) >= len(
+        existing.encode()
+    ):
         raise ToolError(
             f"memory file would exceed max_bytes ({max_bytes}); "
             "use forget to free space first"
         )
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(new_content, encoding="utf-8")
-    return f"{args.action}: {args.key!r} ok{note}"
+    return new_content, f"{args.action}: {args.key!r} ok{note}"

@@ -28,12 +28,21 @@ class Confirmations:
         self.pending[token] = Pending(message.scope, future)
         try:
             # Never approve a truncated command: the user must see the whole request.
-            await sender.send_text(
-                message,
-                f"Approval requested by {message.user_id}:\n\n{command}\n\n"
-                f"Reply /approve {token} or /deny {token} within {self.timeout:g}s. "
-                "In a group, mention the bot in your reply.",
-            )
+            card = getattr(sender, "approval_card", None)
+            shown = False
+            if card and len(command) <= 3000:
+                try:
+                    await card(message, command, token)
+                    shown = True
+                except Exception:
+                    pass
+            if not shown:
+                await sender.send_text(
+                    message,
+                    f"Approval requested by {message.user_id}:\n\n{command}\n\n"
+                    f"Reply /approve {token} or /deny {token} within {self.timeout:g}s. "
+                    "In a group, mention the bot in your reply.",
+                )
             try:
                 async with asyncio.timeout(self.timeout):
                     return await future

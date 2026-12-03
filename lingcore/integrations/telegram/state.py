@@ -35,6 +35,9 @@ class TelegramStateStore:
                     )
                     """
                 )
+                self._conn.execute(
+                    "CREATE TABLE IF NOT EXISTS linked_sessions(user_id INTEGER, principal TEXT, session_id TEXT, PRIMARY KEY(user_id,principal))"
+                )
         except (OSError, sqlite3.DatabaseError) as exc:
             connection = getattr(self, "_conn", None)
             if connection is not None:
@@ -43,12 +46,18 @@ class TelegramStateStore:
                 f"cannot open Telegram bridge state at {path}: {exc}"
             ) from None
 
-    def active_session(self, user_id: int) -> str | None:
+    def active_session(self, user_id: int, principal: str | None = None) -> str | None:
         with self._lock:
-            row = self._conn.execute(
-                "SELECT session_id FROM active_sessions WHERE user_id = ?",
-                (user_id,),
-            ).fetchone()
+            if principal is not None:
+                row = self._conn.execute(
+                    "SELECT session_id FROM linked_sessions WHERE user_id=? AND principal=?",
+                    (user_id, principal),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT session_id FROM active_sessions WHERE user_id = ?",
+                    (user_id,),
+                ).fetchone()
         if row is None:
             return None
         session_id = str(row[0])
@@ -63,12 +72,21 @@ class TelegramStateStore:
             return None
         return session_id
 
-    def set_active_session(self, user_id: int, session_id: str) -> None:
+    def set_active_session(
+        self, user_id: int, session_id: str, principal: str | None = None
+    ) -> None:
         if user_id <= 0:
             raise ConfigError("Telegram user ids must be positive")
         if not is_session_id(session_id):
             raise ConfigError("cannot store an invalid Telegram session id")
         with self._lock:
+            if principal is not None:
+                with self._conn:
+                    self._conn.execute(
+                        "INSERT OR REPLACE INTO linked_sessions VALUES(?,?,?)",
+                        (user_id, principal, session_id),
+                    )
+                return
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 self._conn.execute(

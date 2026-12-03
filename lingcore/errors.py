@@ -110,3 +110,7 @@ class MaxIterationsError(LingCoreError):
 
 class SessionError(LingCoreError):
     """A session-store operation failed (unknown/ambiguous id, schema mismatch)."""
+
+
+class SessionBusyError(SessionError):
+    """A different live agent owns the session lease."""

@@ -85,7 +85,7 @@ async def test_failed_update_publication_keeps_the_original(tmp_path, monkeypatc
     def fail_replace(*args):
         raise OSError("simulated replace failure")
 
-    monkeypatch.setattr(cal.ConfinedDirectory, "replace", fail_replace)
+    monkeypatch.setattr("lingcore.paths.ConfinedDirectory.replace", fail_replace)
     with pytest.raises(ToolError, match="simulated replace failure"):
         await update(context, uid, start="2026-10-22T10:00")
     assert (tmp_path / "calendar.ics").read_bytes() == before
