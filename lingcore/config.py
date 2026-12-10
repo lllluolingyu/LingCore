@@ -131,7 +131,9 @@ class LLMCfg(BaseModel):
     api_key_env: str | None = None
     # Explicit transport selection; never infer an API from a model alias.
     # "openai" retains Chat Completions for compatible providers.
-    backend: Literal["openai", "openai-responses", "anthropic"] = "openai"
+    backend: Literal["openai", "openai-responses", "openai-siwc", "anthropic"] = (
+        "openai"
+    )
     base_url: str = Field(
         default_factory=lambda data: (
             "https://api.anthropic.com"
@@ -139,6 +141,9 @@ class LLMCfg(BaseModel):
             else "https://api.openai.com/v1"
         )
     )
+    # SIWC connections are selected by their issued dynamic OAuth client ID.
+    # When omitted, the locally selected account is used.
+    siwc_account: str | None = None
     sampling: SamplingCfg = Field(default_factory=SamplingCfg)
     # Transient-failure retries when opening the stream (429 / 5xx / connection
     # errors). Delegated to the OpenAI SDK, which honors Retry-After and the
@@ -200,16 +205,68 @@ class LLMCfg(BaseModel):
 
     @model_validator(mode="after")
     def _validate_responses_sampling(self) -> Self:
-        if self.backend == "openai-responses":
-            from lingcore._responses_sampling import responses_sampling
+        if self.backend != "openai-siwc" and self.siwc_account is not None:
+            raise ValueError("llm.siwc_account is only valid with backend: openai-siwc")
+        if self.backend in {"openai-responses", "openai-siwc"}:
+            from lingcore._responses_sampling import (
+                responses_sampling,
+                siwc_tool_choice,
+            )
 
-            responses_sampling(self.sampling.as_kwargs())
+            sampling = self.sampling.as_kwargs()
+            normalized_sampling = responses_sampling(sampling)
+            if self.backend == "openai-siwc":
+                if self.base_url.rstrip("/") != "https://api.openai.com/v1":
+                    raise ValueError("openai-siwc requires https://api.openai.com/v1")
+                if self.api_key_env is not None:
+                    raise ValueError(
+                        "openai-siwc uses Sign in with ChatGPT credentials, not api_key_env"
+                    )
+                if self.send_prompt_cache_key:
+                    raise ValueError("openai-siwc does not support prompt_cache_key")
+                unsupported = {
+                    "background",
+                    "conversation",
+                    "max_output_tokens",
+                    "max_tokens",
+                    "max_completion_tokens",
+                    "max_tool_calls",
+                    "metadata",
+                    "moderation",
+                    "multi_agent",
+                    "prompt",
+                    "prompt_cache_retention",
+                    "prompt_cache_key",
+                    "safety_identifier",
+                    "temperature",
+                    "top_logprobs",
+                    "top_p",
+                    "truncation",
+                    "user",
+                }
+                declared = unsupported.intersection(sampling)
+                if declared:
+                    raise ValueError(
+                        "openai-siwc does not support Responses setting(s): "
+                        + ", ".join(sorted(declared))
+                    )
+                if "extra_body" in sampling:
+                    raise ValueError("openai-siwc does not allow sampling.extra_body")
+                if "tool_choice" in normalized_sampling:
+                    siwc_tool_choice(normalized_sampling["tool_choice"])
+                if self.siwc_account is not None and not self.siwc_account.strip():
+                    raise ValueError("llm.siwc_account must not be empty")
         return self
 
     @field_validator("modalities")
     @classmethod
     def _dedup_modalities(cls, v: list[NativeModality]) -> list[NativeModality]:
         return list(dict.fromkeys(v))
+
+    @field_validator("siwc_account")
+    @classmethod
+    def _strip_siwc_account(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
 
     def resolve_api_key(self, environment: Mapping[str, str] | None = None) -> str:
         """Read the API key from the named env var.
@@ -218,6 +275,13 @@ class LLMCfg(BaseModel):
         OpenAI-compatible servers (Ollama, vLLM) ignore the key but the SDK
         requires a non-empty string.
         """
+        if self.backend == "openai-siwc":
+            from lingcore.siwc import SIWCAuth
+
+            try:
+                return SIWCAuth(self.siwc_account).access_token()
+            except ConfigError as exc:
+                raise ConfigError(str(exc)) from None
         if not self.api_key_env:
             return "lingcore-no-key"
         profile_env = (

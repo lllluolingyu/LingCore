@@ -13,8 +13,11 @@ from collections.abc import AsyncIterator
 from copy import deepcopy
 from typing import Any
 
+import httpx
+from openai import AsyncOpenAI
+
 from lingcore._responses_output import StreamOutput
-from lingcore._responses_sampling import responses_sampling
+from lingcore._responses_sampling import responses_sampling, siwc_tool_choice
 from lingcore.errors import LLMStreamError
 from lingcore.llm import (
     _PENDING_CLOSES,
@@ -34,7 +37,7 @@ from lingcore.message import Message, ToolCall
 from lingcore.usage import usage_from_responses
 
 
-def _failure(code: str | None) -> LLMStreamError:
+def _failure(code: str | None, *, siwc: bool = False) -> LLMStreamError:
     # Do not echo arbitrary provider messages containing submitted prompts.
     if code in {"context_length_exceeded", "model_context_window_exceeded"}:
         return LLMStreamError(
@@ -42,7 +45,7 @@ def _failure(code: str | None) -> LLMStreamError:
             retryable=False,
             finish_reason="model_context_window_exceeded",
         )
-    transient = code in {"server_error", "rate_limit_exceeded"}
+    transient = code == "server_error" or (code == "rate_limit_exceeded" and not siwc)
     return LLMStreamError(
         f"Responses request failed ({code or 'unknown error'})",
         retryable=transient,
@@ -63,20 +66,50 @@ class ResponsesLLMClient(LLMClient):
             "stream": True,
             "store": False,
         }
+        if getattr(self, "_siwc", False):
+            if "prompt_cache_key" in kwargs:
+                raise ValueError("SIWC does not support prompt_cache_key")
+            if "tool_choice" in kwargs:
+                kwargs["tool_choice"] = siwc_tool_choice(kwargs["tool_choice"])
         if tools:
-            converted = []
-            for tool in tools:
-                if tool.get("type") != "function" or "function" not in tool:
-                    raise ValueError(
-                        "Responses backend supports registered function tools only"
+            if getattr(self, "_siwc", False):
+                namespace_tools = []
+                for tool in tools:
+                    if tool.get("type") != "function" or "function" not in tool:
+                        raise ValueError("SIWC supports registered function tools only")
+                    namespace_tools.append(
+                        {
+                            "type": "function",
+                            "strict": False,
+                            **deepcopy(tool["function"]),
+                        }
                     )
-                # Responses otherwise normalizes optional properties into
-                # required ones. LingCore validates its existing schemas itself.
-                converted.append(
-                    {"type": "function", "strict": False, **deepcopy(tool["function"])}
-                )
-            kwargs["tools"] = converted
-        if self._prompt_cache_key is not None:
+                kwargs["tools"] = [
+                    {
+                        "type": "namespace",
+                        "name": "lingcore",
+                        "description": "Tools provided by the LingCore agent.",
+                        "tools": namespace_tools,
+                    }
+                ]
+            else:
+                converted = []
+                for tool in tools:
+                    if tool.get("type") != "function" or "function" not in tool:
+                        raise ValueError(
+                            "Responses backend supports registered function tools only"
+                        )
+                    # Responses otherwise normalizes optional properties into
+                    # required ones. LingCore validates its existing schemas itself.
+                    converted.append(
+                        {
+                            "type": "function",
+                            "strict": False,
+                            **deepcopy(tool["function"]),
+                        }
+                    )
+                kwargs["tools"] = converted
+        if self._prompt_cache_key is not None and not getattr(self, "_siwc", False):
             kwargs["prompt_cache_key"] = self._prompt_cache_key
         check_request_bytes(kwargs, self.max_request_bytes)
         return await self._client.responses.create(**kwargs)
@@ -90,6 +123,15 @@ class ResponsesLLMClient(LLMClient):
                 for message in view
                 for item in message.to_responses(attachment_modalities=self._modalities)
             ]
+            if getattr(self, "_siwc", False):
+                for item in wire:
+                    if item.get("role") == "system":
+                        item["role"] = "developer"
+                    if item.get("type") == "function_call":
+                        item.setdefault("namespace", "lingcore")
+                        name = item.get("name")
+                        if isinstance(name, str) and name.startswith("lingcore."):
+                            item["name"] = name.removeprefix("lingcore.")
             return await self._open_stream(wire, tools)
 
         try:
@@ -97,11 +139,15 @@ class ResponsesLLMClient(LLMClient):
         except RequestTooLarge:
             raise
         except Exception as exc:
+            from lingcore.siwc import SIWCError
+
             raise LLMStreamError(
                 f"request failed: {_describe(exc)}",
                 retryable=False,
                 category="configuration"
                 if isinstance(exc, ValueError)
+                else "auth"
+                if getattr(self, "_siwc", False) and isinstance(exc, SIWCError)
                 else _open_error_category(exc),
             ) from exc
 
@@ -138,7 +184,10 @@ class ResponsesLLMClient(LLMClient):
                     response = event.response
                     terminal = kind
                 elif kind == "error":
-                    raise _failure(getattr(event, "code", None))
+                    raise _failure(
+                        getattr(event, "code", None),
+                        siwc=getattr(self, "_siwc", False),
+                    )
         except LLMStreamError:
             raise
         except Exception as exc:
@@ -174,7 +223,10 @@ class ResponsesLLMClient(LLMClient):
                 "terminal response status disagrees with event", retryable=True
             )
         if terminal == "response.failed":
-            raise _failure(getattr(getattr(response, "error", None), "code", None))
+            raise _failure(
+                getattr(getattr(response, "error", None), "code", None),
+                siwc=getattr(self, "_siwc", False),
+            )
         completed = terminal == "response.completed"
         output = items.output(response, completed=completed)
         if suffix := items.remaining_text(output, completed=completed):
@@ -218,7 +270,11 @@ class ResponsesLLMClient(LLMClient):
                 calls.append(
                     _ToolCallAccumulator(
                         id=item["call_id"],
-                        name=item["name"],
+                        name=(
+                            item["name"].removeprefix("lingcore.")
+                            if getattr(self, "_siwc", False)
+                            else item["name"]
+                        ),
                         args_fragments=[item["arguments"]],
                     ).build(cut_off=True)
                 )
@@ -238,3 +294,55 @@ class ResponsesLLMClient(LLMClient):
         parsed = usage_from_responses(served_model or self.model, usage)
         if self.usage_sink is not None and parsed is not None:
             self.usage_sink(parsed)
+
+
+class _SIWCAsyncOpenAI(AsyncOpenAI):
+    async def _send_request(
+        self,
+        request: httpx.Request,
+        *,
+        stream: bool,
+        **kwargs: Any,
+    ) -> httpx.Response:
+        response = await super()._send_request(request, stream=stream, **kwargs)
+        if response.status_code == 429 and not response.is_closed:
+            try:
+                await response.aread()
+            except BaseException:
+                await response.aclose()
+                raise
+        return response
+
+    def _should_retry(self, response: httpx.Response) -> bool:
+        retry_header = response.headers.get("x-should-retry")
+        if retry_header == "true":
+            return True
+        if retry_header == "false":
+            return False
+        if response.status_code == 429:
+            try:
+                payload = response.json()
+            except (ValueError, httpx.ResponseNotRead):
+                payload = None
+            error = payload.get("error") if isinstance(payload, dict) else None
+            code = error.get("code") if isinstance(error, dict) else error
+            if code in {
+                "rate_limit_exceeded",
+                "usage_limit_reached",
+                "usage_limit_exceeded",
+                "insufficient_quota",
+            }:
+                return False
+        return super()._should_retry(response)
+
+
+class SIWCResponsesLLMClient(ResponsesLLMClient):
+    """Responses transport configured for Sign in with ChatGPT constraints."""
+
+    _openai_client_class = _SIWCAsyncOpenAI
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        if kwargs.get("prompt_cache_key") is not None:
+            raise ValueError("SIWC does not support prompt_cache_key")
+        self._siwc = True
+        super().__init__(*args, **kwargs)

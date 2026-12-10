@@ -11,10 +11,12 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from dotenv import dotenv_values
+from pydantic import ValidationError
 
 from lingcore._doctor_models import DoctorFinding, DoctorLevel, DoctorReport
 from lingcore._doctor_plugins import (
@@ -22,7 +24,7 @@ from lingcore._doctor_plugins import (
     _plugin_environment_requirements,
     _plugin_findings,
 )
-from lingcore.config import AgentProfile
+from lingcore.config import AgentProfile, LLMCfg
 from lingcore.errors import ConfigError, ToolError
 from lingcore.home.config import validate_scheduled_commands
 from lingcore.knowledge import DEFAULT_API_KEY_ENV, embedding_options, reranker_options
@@ -77,10 +79,13 @@ def _profile_requirements(
             profile.output_rewrite.llm if profile.output_rewrite.enabled else None,
         ),
     ):
-        if llm is not None and llm.backend == "openai-responses":
+        if llm is not None and llm.backend in {"openai-responses", "openai-siwc"}:
             try:
-                responses_sampling(llm.sampling.as_kwargs())
-            except ValueError as exc:
+                if llm.backend == "openai-siwc":
+                    LLMCfg.model_validate(llm.model_dump())
+                else:
+                    responses_sampling(llm.sampling.as_kwargs())
+            except (ValidationError, ValueError) as exc:
                 config_errors.append(f"{consumer}: {exc}")
 
     _add_requirement(requirements, profile.llm.api_key_env, "llm.api_key_env")
@@ -462,6 +467,115 @@ def _outer_agent_findings(profile: AgentProfile) -> list[DoctorFinding]:
     return findings
 
 
+def _siwc_account_finding(
+    store: object,
+    account_id: str | None,
+    *,
+    now: float,
+    plan_scope: str,
+    epoch: object,
+    error_cls: type[Exception],
+) -> DoctorFinding:
+    from lingcore.siwc import SIWCCredentialStore, _epoch
+
+    assert isinstance(store, SIWCCredentialStore)
+    assert epoch is _epoch
+    try:
+        account = store.account(account_id)
+    except error_cls as exc:
+        if "no SIWC account is connected" in str(exc):
+            suffix = f" ({account_id})" if account_id else ""
+            return DoctorFinding(
+                "error",
+                f"no SIWC account is available{suffix}; run `lingcore siwc login`",
+            )
+        return DoctorFinding(
+            "error",
+            "SIWC credential storage cannot be read safely; check its local "
+            "directory and permissions",
+        )
+    access_token = account.get("access_token")
+    access_expires_at = _epoch(account.get("access_token_expires_at"))
+    has_access = (
+        isinstance(access_token, str)
+        and bool(access_token)
+        and access_expires_at is not None
+        and access_expires_at > now
+    )
+    refresh_token = account.get("refresh_token")
+    has_refresh = isinstance(refresh_token, str) and bool(refresh_token)
+    if not has_access and not has_refresh:
+        return DoctorFinding(
+            "error",
+            f"SIWC account {account['client_id']} is signed out; run "
+            f"`lingcore siwc login --account {account['client_id']}`",
+        )
+
+    scopes = account.get("scopes")
+    if not isinstance(scopes, list) or plan_scope not in scopes:
+        return DoctorFinding(
+            "error",
+            "SIWC account lacks ChatGPT plan-use consent; run "
+            f"`lingcore siwc login --account {account['client_id']} --consent`",
+        )
+
+    earliest_refresh = _epoch(account.get("earliest_refresh_at"))
+    if (
+        not has_access
+        and has_refresh
+        and earliest_refresh is not None
+        and earliest_refresh > now
+    ):
+        return DoctorFinding(
+            "error",
+            "SIWC access has expired and refresh is not available yet",
+        )
+    return DoctorFinding("ok", "SIWC account and ChatGPT plan-use consent are ready")
+
+
+def _siwc_findings(profile: AgentProfile) -> list[DoctorFinding]:
+    siwc_llms: list[LLMCfg] = []
+    for llm in (
+        profile.llm,
+        profile.media_fallback.image,
+        profile.output_rewrite.llm if profile.output_rewrite.enabled else None,
+    ):
+        if llm is not None and llm.backend == "openai-siwc":
+            siwc_llms.append(llm)
+    for raw_model in profile.delegation.models.values():
+        if isinstance(raw_model, Mapping) and raw_model.get("backend") == "openai-siwc":
+            try:
+                siwc_llms.append(LLMCfg.model_validate(raw_model))
+            except (ValidationError, ValueError):
+                continue
+    if not siwc_llms:
+        return []
+    from lingcore.siwc import (
+        SIWC_PLAN_SCOPE,
+        SIWCCredentialStore,
+        SIWCError,
+        _epoch,
+    )
+
+    store = SIWCCredentialStore()
+    now = time.time()
+    requested_accounts = list(dict.fromkeys(cfg.siwc_account for cfg in siwc_llms))
+    findings: list[DoctorFinding] = []
+    for account_id in requested_accounts:
+        finding = _siwc_account_finding(
+            store,
+            account_id,
+            now=now,
+            plan_scope=SIWC_PLAN_SCOPE,
+            epoch=_epoch,
+            error_cls=SIWCError,
+        )
+        findings.append(finding)
+        if "SIWC credential storage cannot be read safely" in finding.message:
+            break
+    return findings
+
+
 def diagnose_profile(
     profile: AgentProfile,
     *,
@@ -498,6 +612,7 @@ def diagnose_profile(
             )
 
     requirements, example_names, config_errors = _profile_requirements(profile)
+    findings.extend(_siwc_findings(profile))
     for raw_name, raw_consumers in (additional_environment_requirements or {}).items():
         name = raw_name.strip()
         if not name:

@@ -68,6 +68,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "feishu",
             "profile",
             "plugin",
+            "siwc",
             "trace",
             "eval",
         ),
@@ -129,6 +130,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("use profile management as `lingcore profile init|list`")
     if args.command == "plugin":
         parser.error("use plugin management as `lingcore plugin list|info|new`")
+    if args.command == "siwc":
+        parser.error(
+            "use SIWC authentication as `lingcore siwc login|accounts|models|logout`"
+        )
     if args.command == "trace":
         parser.error("use trace inspection as `lingcore trace show <directory>`")
     if args.command == "eval":
@@ -207,7 +212,11 @@ def _profile_command(argv: list[str]) -> int:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
     print(f"Initialized {args.template!r} profile at {destination}")
-    if (destination / ".env.example").is_file():
+    if args.template == "coding":
+        print(
+            "Next: connect your ChatGPT account with `lingcore siwc login`, then run:"
+        )
+    elif (destination / ".env.example").is_file():
         print("Next: copy .env.example to .env, fill the required values, and run:")
     else:
         print("Run it with:")
@@ -619,6 +628,10 @@ def main(argv: list[str] | None = None) -> int:
         return _profile_command(raw_argv[1:])
     if raw_argv and raw_argv[0] == "plugin":
         return _plugin_command(raw_argv[1:])
+    if raw_argv and raw_argv[0] == "siwc":
+        from lingcore.siwc import login_command
+
+        return login_command(raw_argv[1:])
     args = _parse_args(raw_argv)
     if args.command in {"lark", "feishu"}:
         from lingcore.integrations.lark.application import run_lark

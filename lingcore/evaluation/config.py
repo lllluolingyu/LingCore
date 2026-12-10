@@ -192,8 +192,18 @@ def resolve_suite(
                 try:
                     cfg.resolve_api_key(getattr(profile, "_profile_env", {}))
                 except ConfigError:
+                    if cfg.backend == "openai-siwc":
+                        message = (
+                            f"{purpose} SIWC credential is unavailable; "
+                            "connect with `lingcore siwc login`"
+                        )
+                    else:
+                        message = (
+                            f"{purpose} model credential is unavailable; set the "
+                            "variable named by api_key_env in the profile environment"
+                        )
                     raise EvaluationConfigError(
-                        f"{purpose} model credential is unavailable; set the variable named by api_key_env in the profile environment",
+                        message,
                         "model_credentials",
                     ) from None
     return ResolvedSuite(suite, cases, profile)

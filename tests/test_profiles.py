@@ -26,7 +26,10 @@ def test_initialize_profile_copies_only_declared_template_files(tmp_path):
     } == set(PROFILE_TEMPLATE_FILES["coding"])
     assert not (destination / "sessions.db").exists()
     assert not (destination / "workspace").exists()
-    assert AgentProfile.load(destination).name == "coding"
+    profile = AgentProfile.load(destination)
+    assert profile.name == "coding"
+    assert profile.llm.backend == "openai-siwc"
+    assert profile.llm.model == "gpt-6.2-sol"
 
 
 def test_every_template_file_is_packaged_into_the_wheel():
@@ -205,11 +208,23 @@ def test_profile_cli_lists_and_initializes(tmp_path, capsys):
     assert (destination / "config.yaml").is_file()
     assert "Initialized 'frontend'" in capsys.readouterr().out
 
+    coding = tmp_path / "coding"
+    assert main(["profile", "init", "coding", "--destination", str(coding)]) == 0
+    initialized = capsys.readouterr().out
+    assert "lingcore siwc login" in initialized
+    assert "copy .env.example" not in initialized
+
+
+def test_siwc_command_cannot_be_combined_with_profile_session_options(capsys):
+    with pytest.raises(SystemExit, match="2"):
+        main(["--profile", "profiles/coding", "siwc"])
+    assert "use SIWC authentication as" in capsys.readouterr().err
+
 
 def test_main_help_advertises_profile_management(capsys):
     with pytest.raises(SystemExit, match="0"):
         main(["--help"])
     assert (
-        "{doctor,telegram,lark,feishu,profile,plugin,trace,eval}"
+        "{doctor,telegram,lark,feishu,profile,plugin,siwc,trace,eval}"
         in capsys.readouterr().out
     )

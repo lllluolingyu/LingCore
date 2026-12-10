@@ -43,7 +43,20 @@ def responses_sampling(sampling: dict[str, Any]) -> dict[str, Any]:
                 or not function["name"]
             ):
                 raise ValueError("sampling.tool_choice function must declare a name")
-            result["tool_choice"] = {"type": "function", "name": function["name"]}
+            namespace = function.get("namespace", choice.get("namespace"))
+            if namespace is not None and (
+                not isinstance(namespace, str) or not namespace
+            ):
+                raise ValueError(
+                    "sampling.tool_choice function namespace must be a non-empty string"
+                )
+            normalized: dict[str, Any] = {
+                "type": "function",
+                "name": function["name"],
+            }
+            if namespace is not None:
+                normalized["namespace"] = namespace
+            result["tool_choice"] = normalized
     # Stateful continuation would bypass local rollback/compaction. Body
     # overrides must not smuggle it in after our normal request construction.
     reserved = {
@@ -69,3 +82,34 @@ def responses_sampling(sampling: dict[str, Any]) -> dict[str, Any]:
     if "reasoning.encrypted_content" not in include:
         include.append("reasoning.encrypted_content")
     return result
+
+
+def _normalize_siwc_function_choice(entry: dict[str, Any]) -> dict[str, Any]:
+    namespace = entry.get("namespace", "lingcore")
+    if namespace != "lingcore":
+        raise ValueError("SIWC tool_choice must target the LingCore namespace")
+    name = entry.get("name")
+    if not isinstance(name, str) or not name:
+        raise ValueError("sampling.tool_choice function must declare a name")
+    if name.startswith("lingcore."):
+        name = name.removeprefix("lingcore.")
+        if not name:
+            raise ValueError("sampling.tool_choice function must declare a name")
+    return {**entry, "namespace": "lingcore", "name": name}
+
+
+def siwc_tool_choice(choice: Any) -> Any:
+    """Normalize Responses tool_choice entries for the SIWC 'lingcore' namespace."""
+    if not isinstance(choice, dict):
+        return choice
+    if choice.get("type") == "function":
+        return _normalize_siwc_function_choice(choice)
+    if choice.get("type") == "allowed_tools" and isinstance(choice.get("tools"), list):
+        tools = [
+            _normalize_siwc_function_choice(item)
+            if isinstance(item, dict) and item.get("type") == "function"
+            else deepcopy(item)
+            for item in choice["tools"]
+        ]
+        return {**choice, "tools": tools}
+    return choice

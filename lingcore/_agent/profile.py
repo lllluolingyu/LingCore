@@ -68,7 +68,7 @@ def from_profile(
     from lingcore.config import LLMCfg
     from lingcore.llm import LLMClient
     from lingcore.llm_anthropic import AnthropicLLMClient
-    from lingcore.llm_responses import ResponsesLLMClient
+    from lingcore.llm_responses import ResponsesLLMClient, SIWCResponsesLLMClient
     from lingcore.output_rewrite import OutputRewriter
     from lingcore.tools import REGISTRY
 
@@ -77,10 +77,19 @@ def from_profile(
     usage_meter = UsageMeter()
 
     def make_client(cfg: LLMCfg, *, usage_sink: UsageSink | None = None) -> _LLMLike:
+        api_key: Any
+        if cfg.backend == "openai-siwc":
+            from lingcore.siwc import SIWC_RESPONSES_URL, SIWCAuth
+
+            api_key = SIWCAuth(cfg.siwc_account).async_access_token
+            base_url = SIWC_RESPONSES_URL
+        else:
+            api_key = cfg.resolve_api_key(getattr(profile, "_profile_env", {}))
+            base_url = cfg.base_url
         kwargs: dict[str, Any] = {
             "model": cfg.model,
-            "api_key": cfg.resolve_api_key(getattr(profile, "_profile_env", {})),
-            "base_url": cfg.base_url,
+            "api_key": api_key,
+            "base_url": base_url,
             "sampling": cfg.sampling.as_kwargs(),
             "max_retries": cfg.max_retries,
             "max_request_bytes": cfg.max_request_bytes,
@@ -94,6 +103,8 @@ def from_profile(
             return AnthropicLLMClient(**kwargs, prompt_caching=cfg.prompt_caching)
         if cfg.backend == "openai-responses":
             return ResponsesLLMClient(**kwargs)
+        if cfg.backend == "openai-siwc":
+            return SIWCResponsesLLMClient(**kwargs)
         return LLMClient(**kwargs)
 
     client = llm if llm is not None else make_client(profile.llm)

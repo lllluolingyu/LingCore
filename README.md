@@ -135,9 +135,9 @@ before the first installed-wheel run:
 
 ```bash
 lingcore profile list
-lingcore profile init                 # initializes the keyed `coding` default
-cp ~/.local/state/lingcore/profiles/coding/.env.example \
-  ~/.local/state/lingcore/profiles/coding/.env
+lingcore profile init                 # initializes the SIWC `coding` default
+lingcore siwc login
+lingcore siwc models
 lingcore doctor
 lingcore
 ```
@@ -178,12 +178,25 @@ playwright install chromium
 
 ## Quick start
 
-### Keyed provider (OpenAI, etc.)
+### Sign in with ChatGPT
 
-For local development, put values in the selected profile's gitignored `.env`:
+The bundled `coding` profile uses OpenAI SIWC and selects `gpt-6.2-sol`.
+Connect the account once, then start the profile:
+
+```bash
+uv run lingcore siwc login
+uv run lingcore siwc models
+uv run lingcore doctor --profile profiles/coding
+uv run lingcore
+```
+
+### Keyed provider (OpenAI API, etc.)
+
+For a profile configured with a keyed provider, put values in its gitignored
+`.env`. The bundled `frontend` profile is an example:
 
 ```dotenv
-# profiles/coding/.env
+# profiles/frontend/.env
 LINGCORE_BASE_URL=https://api.openai.com/v1
 LINGCORE_MODEL=gpt-4o
 LINGCORE_API_KEY_ENV=OPENAI_API_KEY   # names the var holding your key
@@ -193,8 +206,8 @@ OPENAI_API_KEY=sk-...
 Then launch normally:
 
 ```bash
-uv run lingcore doctor --profile profiles/coding
-uv run lingcore
+uv run lingcore doctor --profile profiles/frontend
+uv run lingcore --profile profiles/frontend
 ```
 
 `lingcore doctor` is offline and read-only. It validates the profile YAML,
@@ -213,7 +226,7 @@ The same profile works against a local server. Local servers ignore the key,
 but the profile names one, so give it any value:
 
 ```dotenv
-# profiles/coding/.env
+# profiles/frontend/.env
 LINGCORE_BASE_URL=http://localhost:11434/v1
 LINGCORE_MODEL=qwen2.5-coder:7b
 LLY_API_KEY=local
@@ -402,7 +415,8 @@ A profile is a **directory** containing a `config.yaml` and optional Markdown
 prompt-layer files. The source repository and wheel template manifest include
 four examples (`lingcore profile list` shows the installed set):
 
-- `profiles/coding/` — default profile, targets a keyed provider via env vars.
+- `profiles/coding/` — default coding profile, using OpenAI SIWC with
+  `gpt-6.2-sol`.
 - `profiles/frontend/` — the coding agent plus the `browser` and `process` plugins for running dev servers and checking web UIs (needs the `lingcore[browser]` extra; see [Frontend development](#frontend-development)).
 - `profiles/daily/` — everyday assistant with web research, workspace notes,
   tasks and core memory. The [daily home service](docs/daily-home.md) links
@@ -537,6 +551,43 @@ are not registered by this backend. `stream_usage` controls Chat Completions'
 usage request; Responses usage is read from its terminal response.
 See the official [reasoning-state guidance](https://developers.openai.com/api/docs/guides/reasoning)
 and [function-calling guide](https://developers.openai.com/api/docs/guides/function-calling).
+
+### Sign in with ChatGPT for open-source use
+
+LingCore also supports OpenAI's Sign in with ChatGPT flow for locally run
+open-source applications. It uses dynamic client registration, PKCE, and a
+loopback callback. Credentials are stored under
+`~/.config/lingcore/siwc/credentials.json` with owner-only file and directory
+permissions. Each installation keeps a stable host ID and saves separate
+records for issued account registrations.
+
+Connect an account and view its available model slugs:
+
+```bash
+lingcore siwc login
+lingcore siwc models
+```
+
+Choose a model returned by the account-specific catalog, then select the
+backend in the profile:
+
+```yaml
+llm:
+  backend: openai-siwc
+  model: gpt-6.2-sol
+```
+
+The SIWC backend sends streamed, non-stored Responses requests to
+`https://api.openai.com/v1/responses`. LingCore continues to execute registered
+tools locally. SIWC's documented Responses restrictions are validated in the
+profile, and local credentials refresh automatically before expiry. Use
+`lingcore doctor` to check the saved account and plan-use consent locally. It
+does not refresh tokens or contact OpenAI. Use
+`lingcore siwc accounts` to view saved registrations, `lingcore siwc accounts
+--select <client-id>` to switch the active registration, and
+`lingcore siwc login --account <client-id> --consent` to request plan-use
+consent again. `lingcore siwc logout` revokes the selected renewable session
+when the revocation endpoint is available and clears its local tokens.
 
 ### Native Anthropic, caching, and thinking
 

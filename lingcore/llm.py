@@ -43,7 +43,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -168,10 +168,12 @@ class _ToolCallAccumulator:
 class LLMClient:
     """Thin async wrapper over ``openai.AsyncOpenAI`` (chat completions)."""
 
+    _openai_client_class = AsyncOpenAI
+
     def __init__(
         self,
         model: str,
-        api_key: str,
+        api_key: str | Callable[[], Awaitable[str]],
         base_url: str = "https://api.openai.com/v1",
         sampling: dict[str, Any] | None = None,
         max_retries: int = 10,
@@ -220,9 +222,22 @@ class LLMClient:
             "max_retries": self._max_retries,
             "timeout": sdk_timeout,
         }
+        if getattr(self, "_siwc", False):
+            # The OpenAI SDK imports these ambient settings when they are None.
+            # Clear its custom-header environment merge after construction too.
+            client_kwargs.update(
+                organization="",
+                project="",
+                admin_api_key="",
+                default_headers={},
+            )
         if http_client is not None:
             client_kwargs["http_client"] = http_client
-        self._client = AsyncOpenAI(**client_kwargs)
+        self._client = self._openai_client_class(**client_kwargs)
+        if getattr(self, "_siwc", False):
+            self._client.organization = None
+            self._client.project = None
+            self._client._custom_headers = {}
 
     async def _open_stream(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None

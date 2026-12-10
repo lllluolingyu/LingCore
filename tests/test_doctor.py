@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,90 @@ def _profile(tmp_path: Path, body: str) -> Path:
     root.mkdir()
     (root / "config.yaml").write_text(body, encoding="utf-8")
     return root
+
+
+def test_doctor_checks_siwc_readiness_without_mutating_credentials(
+    tmp_path, monkeypatch
+):
+    from lingcore.config import SamplingCfg
+    from lingcore.siwc import SIWC_PLAN_SCOPE, SIWCCredentialStore
+
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    root = _profile(
+        tmp_path,
+        "name: siwc-test\nllm:\n  model: gpt-6.2-sol\n  backend: openai-siwc\n",
+    )
+    profile = AgentProfile.load(root)
+
+    report = diagnose_profile(profile)
+    assert any("no SIWC account" in finding.message for finding in report.errors)
+    assert not config_home.exists()
+
+    store = SIWCCredentialStore()
+    store.save_account(
+        {
+            "client_id": "oaiapp_doctor",
+            "subject": "doctor-subject",
+            "email": None,
+            "access_token": "private-access",
+            "refresh_token": "private-refresh",
+            "access_token_expires_at": time.time() + 3600,
+            "earliest_refresh_at": 0,
+            "scopes": [SIWC_PLAN_SCOPE],
+        }
+    )
+    state_path = store.path
+    lock_path = store.directory / ".credentials.lock"
+    state_before = state_path.stat().st_mtime_ns
+    lock_before = lock_path.stat().st_mtime_ns
+
+    ready = diagnose_profile(profile)
+    assert ready.exit_code == 0
+    assert any("SIWC account and ChatGPT" in f.message for f in ready.findings)
+    assert state_path.stat().st_mtime_ns == state_before
+    assert lock_path.stat().st_mtime_ns == lock_before
+
+    store.update_account("oaiapp_doctor", {"scopes": []})
+    consent_missing = diagnose_profile(profile)
+    assert any(
+        "lacks ChatGPT plan-use consent" in f.message for f in consent_missing.errors
+    )
+
+    store.update_account(
+        "oaiapp_doctor",
+        {
+            "scopes": [SIWC_PLAN_SCOPE],
+            "access_token": "",
+            "refresh_token": "",
+            "access_token_expires_at": 0,
+        },
+    )
+    signed_out = diagnose_profile(profile)
+    assert any("is signed out" in f.message for f in signed_out.errors)
+
+    profile.llm.sampling = SamplingCfg(temperature=0.2)
+    invalid = diagnose_profile(profile)
+    assert any("does not support" in finding.message for finding in invalid.errors)
+
+    secondary = AgentProfile.model_validate(
+        {
+            "name": "secondary-siwc",
+            "llm": {"model": "local-text", "modalities": ["file"]},
+            "media_fallback": {
+                "image": {
+                    "model": "gpt-6.2-sol",
+                    "backend": "openai-siwc",
+                    "siwc_account": "oaiapp_missing_vision",
+                }
+            },
+        }
+    )
+    secondary_report = diagnose_profile(secondary)
+    assert any(
+        "oaiapp_missing_vision" in finding.message
+        for finding in secondary_report.errors
+    )
 
 
 def test_doctor_passes_without_side_effects_or_secret_output(
@@ -204,7 +289,7 @@ def test_every_shipped_profile_that_needs_env_has_complete_safe_example(
 
     expected = {
         "team": {"LINGCORE_API_KEY", "LARK_APP_ID", "LARK_APP_SECRET"},
-        "coding": {"LLY_API_KEY"},
+        "coding": set(),
         "frontend": {"LLY_API_KEY"},
         "daily": {"DEEPSEEK_API_KEY", "SEARXNG_URL", "EXA_API_KEY"},
         "teaching": {"LLY_API_KEY", "CANVAS_URL", "CANVAS_TOKEN"},
@@ -218,7 +303,13 @@ def test_every_shipped_profile_that_needs_env_has_complete_safe_example(
         assert required_example_names(profile) == names
         example_path = root / ".env.example"
         if not names:
-            assert not example_path.exists()
+            if example_path.is_file():
+                parsed = dotenv_values(example_path, interpolate=False)
+                assert all(
+                    value in (None, "")
+                    for key, value in parsed.items()
+                    if key.endswith(("KEY", "TOKEN", "SECRET"))
+                )
             continue
         assert example_path.is_file()
         parsed = dotenv_values(example_path, interpolate=False)
