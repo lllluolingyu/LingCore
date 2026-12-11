@@ -5,6 +5,8 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-12
+
 ### Changed
 
 - **Breaking:** short-term conversation context is now named `context`, so
@@ -683,7 +685,8 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 - Initial tagged preview of the config-driven async agent runtime.
 
-[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/lllluolingyu/LingCore/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/lllluolingyu/LingCore/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/lllluolingyu/LingCore/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/lllluolingyu/LingCore/compare/v0.5.1...v0.6.0

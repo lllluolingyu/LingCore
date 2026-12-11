@@ -27,7 +27,7 @@ Run this package's checks in its own environment:
 ```sh
 cd adapters/harbor-bridge
 uv sync --locked --python 3.12
-uv run pytest -q
+uv run pytest -q -n auto
 uv run ruff check
 uv run ruff format --check
 uv run mypy
