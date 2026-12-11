@@ -59,6 +59,7 @@ dev = [
     "lark-channel-sdk==1.4.0",  # keep in sync with optional-dependencies.lark/feishu
     "playwright==1.64.0",  # keep in sync with optional-dependencies.browser
     "ruff==0.16.1",
+    "pytest-xdist==3.8.0",
 ]
 
 [build-system]

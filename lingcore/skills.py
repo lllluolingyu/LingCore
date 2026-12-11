@@ -19,6 +19,7 @@ reference) between the agent and the ``activate_skill`` tool; the tool mutates
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib.util
 import re
@@ -84,6 +85,7 @@ class Skill:
     source_dir: Path | None = None
 
 
+@functools.lru_cache(maxsize=512)
 def _parse_skill(text: str, *, source: str, source_dir: Path | None = None) -> Skill:
     m = _FRONTMATTER.match(text)
     if not m:

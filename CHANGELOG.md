@@ -24,6 +24,17 @@ Notable user-facing changes to LingCore are documented here. The project uses
   Keep old locks for historical jobs and resolve a new lock for further runs.
 - LingChat requires a core with this rename and the typed `SessionBusyError`;
   its fallbacks for older 0.7.x cores are removed.
+- Agent assembly and plugin discovery cache parsed plugin manifests and skill
+  front matter by file content, instead of re-parsing every bundled YAML file
+  for each Agent.
+- The test suite runs in parallel with `pytest-xdist` (`uv run pytest -q -n
+  auto`), and CI uses it for full LingCore runs.
+
+### Fixed
+
+- Opening a new daily state database from two connections at once (the home
+  tick and an inbox read on a fresh profile) no longer fails one of them with
+  "database is locked"; the second waits while the first switches it to WAL.
 
 ## [0.7.0] - 2026-11-15
 

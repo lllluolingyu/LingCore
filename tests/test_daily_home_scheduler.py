@@ -294,7 +294,7 @@ async def test_service_delivers_new_alarms_while_prompt_is_rendering(
             "other": {"identities": ["telegram:22"], "notify": "telegram:22"},
         },
     )
-    profile.home.tick_seconds = 1
+    profile.home.tick_seconds = 0.05  # only paces the run loop
     alarm = (
         "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:train\nSUMMARY:Train\n"
         "DTSTART:20261202T080100Z\nDURATION:PT1H\nBEGIN:VALARM\nACTION:DISPLAY\n"

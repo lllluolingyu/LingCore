@@ -35,7 +35,7 @@ jobs:
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run mypy
-      - run: uv run pytest -q
+      - run: uv run pytest -q -n auto
 
   harbor-integration:
     name: Synthetic Harbor Docker workflow
@@ -86,7 +86,7 @@ jobs:
       - run: uv sync --locked --all-extras --python ${{ matrix.python-version }}
       - name: Run tests
         id: pytest
-        run: uv run --python ${{ matrix.python-version }} pytest -q --junitxml="${{ runner.temp }}/pytest.xml"
+        run: uv run --python ${{ matrix.python-version }} pytest -q -n auto --junitxml="${{ runner.temp }}/pytest.xml"
       - name: Annotate test failures
         if: failure() && steps.pytest.outcome == 'failure'
         env:

@@ -1117,7 +1117,7 @@ tracing, and evaluations so added autonomy is observable and testable.
 ## Development
 
 ```bash
-uv run pytest -q          # full suite
+uv run pytest -q -n auto  # full suite, parallel (pytest-xdist)
 uv run pytest tests/test_agent.py -q
 ```
 

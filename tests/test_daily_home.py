@@ -299,3 +299,31 @@ async def test_daily_storage_confines_below_profile_and_reports_corrupt_files(
     with pytest.raises(ToolError, match="schema version 99"):
         with database(ctx):
             pytest.fail("accepted incompatible schema")
+
+
+def test_concurrent_first_opens_all_initialize_the_daily_database(tmp_path):
+    # The home tick and an inbox read can create a fresh profile's database at
+    # the same moment; neither may fail while the other switches it to WAL.
+    import threading
+
+    from lingcore.tools import ToolContext
+
+    for round_ in range(100):
+        profile_dir = tmp_path / str(round_)
+        profile_dir.mkdir()
+        barrier, errors = threading.Barrier(4), []
+
+        def open_once() -> None:
+            barrier.wait()
+            try:
+                with database(ToolContext(profile_dir, profile_dir=profile_dir)) as db:
+                    db.execute("SELECT * FROM outbox").fetchall()
+            except ToolError as exc:
+                errors.append(str(exc))
+
+        threads = [threading.Thread(target=open_once) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert errors == []

@@ -63,7 +63,7 @@ async def test_stop_of_the_starting_turn_kills_its_process_but_not_earlier_ones(
     sleeper = py("import time\ntime.sleep(60)")
     llm = FakeLLMClient(
         [
-            call("process_start", command=sleeper, name="kept"),
+            call("process_start", command=sleeper, name="kept", ready_timeout=0.05),
             ScriptedTurn(text="started"),
             # Waits for a line that never comes, so Stop lands mid-tool.
             call("process_start", command=sleeper, ready_pattern="x", ready_timeout=60),

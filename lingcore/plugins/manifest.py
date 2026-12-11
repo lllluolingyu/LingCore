@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 from typing import Literal
@@ -178,11 +179,17 @@ class PluginManifest(BaseModel):
             )
 
 
+@functools.lru_cache(maxsize=128)
+def _parse_manifest(text: str) -> PluginManifest:
+    # Keyed by manifest text, so an edited file is parsed afresh. Discovery
+    # runs on every Agent assembly and YAML parsing dominated its cost.
+    return PluginManifest.model_validate(yaml.safe_load(text))
+
+
 def read_manifest(root: Path) -> PluginManifest:
     path = component_path(root, "plugin.yaml")
     try:
-        raw = yaml.safe_load(path.read_text("utf-8"))
-        manifest = PluginManifest.model_validate(raw)
+        manifest = _parse_manifest(path.read_text("utf-8")).model_copy(deep=True)
         for value in (
             manifest.module,
             manifest.skills,

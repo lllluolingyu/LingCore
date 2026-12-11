@@ -197,7 +197,7 @@ async def test_confirmation_is_required_and_uses_its_own_allowlist(
 
 async def test_limits_are_checked_before_asking(tmp_path, host_launcher):
     ctx, hooks, asked = make_ctx(tmp_path, max_processes=1)
-    await start(ctx, py("import time\ntime.sleep(60)"))
+    await start(ctx, py("import time\ntime.sleep(60)"), ready_timeout=0.05)
     with pytest.raises(ToolError, match="max_processes"):
         await start(ctx, "echo second")
     assert len(asked) == 1  # the refused start never prompted

@@ -361,19 +361,29 @@ def test_callback_accepts_state_bound_code_and_rejects_duplicate_parameters(tmp_
 
 def test_sign_in_reports_user_declined_plan_consent_without_token_exchange(tmp_path):
     auth = SIWCAuth(store=SIWCCredentialStore(tmp_path / "siwc"))
+    responses: list[int] = []
+    workers: list[threading.Thread] = []
 
     def browser_open(authorize_url: str) -> bool:
         params = urllib.parse.parse_qs(urllib.parse.urlsplit(authorize_url).query)
-        response = httpx.get(
-            params["redirect_uri"][0],
-            params={"state": params["state"][0], "error": "access_denied"},
-            timeout=3,
-        )
-        assert response.status_code == 200
+
+        def request() -> None:
+            response = httpx.get(
+                params["redirect_uri"][0],
+                params={"state": params["state"][0], "error": "access_denied"},
+                timeout=3,
+            )
+            responses.append(response.status_code)
+
+        # The callback server answers only after browser_open returns.
+        workers.append(threading.Thread(target=request, daemon=True))
+        workers[0].start()
         return True
 
     with pytest.raises(SIWCError, match="plan permission was declined"):
         auth.sign_in(browser_open=browser_open, output=lambda _message: None)
+    workers[0].join(3)
+    assert responses == [200]
 
 
 def test_callback_idle_connection_is_bounded(tmp_path):

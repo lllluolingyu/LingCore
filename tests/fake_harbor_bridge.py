@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Synthetic protocol peer, never imports LingCore/Harbor or executes commands."""
 
-import asyncio
 import base64
 import hashlib
 import json
@@ -187,6 +186,8 @@ async def trial():
 if kind == "describe":
     print(json.dumps(describe()))
 elif kind == "trial":
+    import asyncio  # only trials need it; it doubles interpreter startup
+
     asyncio.run(trial())
 elif kind == "summarize":
     print((Path(args["--output"]) / "summary.json").read_text())

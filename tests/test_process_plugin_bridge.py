@@ -87,7 +87,9 @@ async def test_the_bridge_refuses_when_nothing_listens_or_after_stop(
 ):
     ctx, hooks, _ = make_ctx(tmp_path)
     port = free_port()
-    result = await start(ctx, py("import time\ntime.sleep(60)"), port=port)
+    result = await start(
+        ctx, py("import time\ntime.sleep(60)"), port=port, ready_timeout=0.05
+    )
     opener = hooks.bridge_opener("localhost", port)
     with pytest.raises(ConnectionRefusedError, match="nothing is listening"):
         await opener()
@@ -185,9 +187,9 @@ async def test_rollback_kills_only_processes_of_the_voided_turn(
 ):
     ctx, hooks, _ = make_ctx(tmp_path)
     sleeper = py("import time\ntime.sleep(60)")
-    kept = hooks.get(pid_of(await start(ctx, sleeper)))
+    kept = hooks.get(pid_of(await start(ctx, sleeper, ready_timeout=0.05)))
     turn_start = time.monotonic()
-    doomed = hooks.get(pid_of(await start(ctx, sleeper)))
+    doomed = hooks.get(pid_of(await start(ctx, sleeper, ready_timeout=0.05)))
     hooks.turn_rolled_back(TurnRolledBackEvent("cancelled", turn_start))
     # Gone from the registry at once; the next tool call waits for the kill.
     assert hooks.processes() == [kept]
@@ -203,7 +205,10 @@ async def test_aclose_stops_everything_in_reverse_order_and_refuses_later(
 ):
     ctx, hooks, _ = make_ctx(tmp_path)
     sleeper = py("import time\ntime.sleep(60)")
-    procs = [hooks.get(pid_of(await start(ctx, sleeper))) for _ in range(2)]
+    procs = [
+        hooks.get(pid_of(await start(ctx, sleeper, ready_timeout=0.05)))
+        for _ in range(2)
+    ]
     stopped: list[str] = []
     original = hooks._stop
 

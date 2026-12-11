@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import stat
+import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -20,6 +21,31 @@ CREATE TABLE IF NOT EXISTS checkpoint(key TEXT PRIMARY KEY, value TEXT NOT NULL)
 CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, kind TEXT NOT NULL, definition TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS outbox(key TEXT PRIMARY KEY, route TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL, delivered REAL);
 """
+
+
+# Seconds a connection waits for another writer (the home tick, an inbox read).
+BUSY_TIMEOUT = 5.0
+
+
+def _enable_wal(conn: sqlite3.Connection) -> None:
+    """Switch a new database to WAL, waiting out a concurrent first open.
+
+    Two connections switching at once is a lock deadlock to SQLite, so one gets
+    SQLITE_BUSY at once instead of waiting on the busy timeout. Retry until the
+    other finishes; switching an already-WAL database is a no-op.
+    """
+    deadline = time.monotonic() + BUSY_TIMEOUT
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if (
+                exc.sqlite_errorcode != sqlite3.SQLITE_BUSY
+                or time.monotonic() >= deadline
+            ):
+                raise
+            time.sleep(0.01)
 
 
 @contextmanager
@@ -53,10 +79,10 @@ def database(ctx: ToolContext) -> Iterator[sqlite3.Connection]:
             except FileExistsError:
                 pass
             directory.ensure_anchored()
-            with closing(sqlite3.connect(target, timeout=5)) as conn:
+            with closing(sqlite3.connect(target, timeout=BUSY_TIMEOUT)) as conn:
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
                 if version == 0:
-                    conn.execute("PRAGMA journal_mode=WAL")
+                    _enable_wal(conn)
                     conn.executescript(
                         "BEGIN IMMEDIATE;\n"
                         + _SCHEMA

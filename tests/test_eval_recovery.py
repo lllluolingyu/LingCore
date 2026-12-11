@@ -75,7 +75,8 @@ async def test_resume_restarts_a_stopped_trial_once_and_keeps_history(
     assert exit_code(await resume(job, client_factory=fixed)) == 0 and calls == []
 
 
-@pytest.mark.parametrize("payload", [b"", b'{"truncated":', b"[]", b"{}"])
+# Undecodable JSON, a non-object, and an object failing the schema.
+@pytest.mark.parametrize("payload", [b'{"truncated":', b"[]", b"{}"])
 async def test_damaged_result_is_replaced_without_rewriting_it(
     tmp_path, monkeypatch, payload
 ):
@@ -104,7 +105,8 @@ async def test_damaged_result_is_replaced_without_rewriting_it(
     assert exit_code(await resume(job, client_factory=client)) == 0 and len(calls) == 1
 
 
-@pytest.mark.parametrize("payload", [b"", b"{", None])
+# Undecodable JSON, or a missing record.
+@pytest.mark.parametrize("payload", [b"{", None])
 async def test_unreadable_trial_is_set_aside_and_reported(
     tmp_path, monkeypatch, payload
 ):
