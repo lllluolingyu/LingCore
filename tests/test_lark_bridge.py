@@ -70,7 +70,7 @@ async def test_conversations_users_and_mutable_files_are_isolated(
         assert len(set(paths)) == 3
         for runtime in runtimes:
             assert runtime.user_dir.is_relative_to(bridge.config.state_path)
-            assert len(runtime.agent.memory.messages) == 2
+            assert len(runtime.agent.context.messages) == 2
     finally:
         await bridge.shutdown()
 
@@ -203,7 +203,7 @@ async def test_attachment_ingest_unsupported_and_oversize_rejection(
         await bridge.handle_message(replace(item, message_id="om_big"))
         await finish(bridge)
         assert "3-byte limit" in sender.sent[-1][1]
-        assert len(runtime.agent.memory.messages) == 2
+        assert len(runtime.agent.context.messages) == 2
     finally:
         await bridge.shutdown()
 
@@ -222,7 +222,7 @@ async def test_profile_commands_and_help(tmp_path, monkeypatch):
         assert "/greet" in sender.sent[-1][1]
         await bridge.handle_message(message("om_cmd", "/greet Jane"))
         await finish(bridge)
-        row = runtime.agent.memory.messages[0]
+        row = runtime.agent.context.messages[0]
         assert row.input_text == "/greet Jane" and row.content == "Greet Jane"
         await bridge.handle_message(message("om_unknown", "/unknown"))
         assert "Unknown command" in sender.sent[-1][1]

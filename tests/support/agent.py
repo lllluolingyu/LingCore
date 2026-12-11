@@ -10,7 +10,7 @@ from pydantic import BaseModel
 import lingcore.tools.builtin  # noqa: F401  (registers builtins)
 from lingcore.agent import Agent
 from lingcore.composer import StaticComposer
-from lingcore.memory import WindowMemory
+from lingcore.context import WindowContext
 from lingcore.tools import ToolContext, ToolRegistry
 
 
@@ -35,7 +35,7 @@ def _agent(llm, workspace, tools=("read_file",), **kw) -> Agent:
         tools=reg,
         tool_ctx=ToolContext(workspace=workspace),
         composer=StaticComposer("You are a coding agent."),
-        memory=WindowMemory(model="gpt-4o"),
+        context=WindowContext(model="gpt-4o"),
         **kw,
     )
 

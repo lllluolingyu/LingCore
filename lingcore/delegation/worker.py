@@ -161,8 +161,8 @@ def overlay(
     child.skill_gated_tools = []
     child.skills = list(role.skills)
     child.loop.max_iters = min(profile.loop.max_iters, role.max_iters)
-    for name, value in role.memory.items():
-        setattr(child.memory, name, min(value, getattr(profile.memory, name)))
+    for name, value in role.context_window.items():
+        setattr(child.context, name, min(value, getattr(profile.context, name)))
     if role.model:
         child.llm = LLMCfg.model_validate(profile.delegation.models[role.model])
     child.persona.include = []

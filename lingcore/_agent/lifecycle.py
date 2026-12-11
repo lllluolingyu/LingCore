@@ -134,7 +134,7 @@ def _rollback_turn(
             restored = list(self._turn_checkpoint)
             if self._turn_user_message is not None:
                 restored.append(self._turn_user_message)
-            self.memory.replace(restored)
+            self.context.replace(restored)
         if self._turn_index_checkpoint is not None:
             self._turn_index = self._turn_index_checkpoint
         if self.skill_state is not None and self._turn_skills_checkpoint is not None:

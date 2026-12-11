@@ -207,7 +207,7 @@ async def test_application_drives_real_bridge(tmp_path, monkeypatch):
         def encode(self, text, *, disallowed_special=()):
             return list(text)
 
-    monkeypatch.setattr("lingcore.memory._encoding", lambda _: Encoding())
+    monkeypatch.setattr("lingcore.context._encoding", lambda _: Encoding())
 
     class Channel:
         def on(self, name, handler):

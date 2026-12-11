@@ -92,7 +92,7 @@ stream_edit_interval: 0
         def encode(self, text, *, disallowed_special=()):
             return list(text)
 
-    monkeypatch.setattr("lingcore.memory._encoding", lambda _: Encoding())
+    monkeypatch.setattr("lingcore.context._encoding", lambda _: Encoding())
 
     async def direct_to_thread(function, *args, **kwargs):
         # Keep this suite strictly single-threaded/offline. Agent's production

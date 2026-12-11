@@ -52,7 +52,7 @@ initial_tools:
         )
         async for _ in first.run("review this"):
             pass
-        sid = first.memory.session_id
+        sid = first.context.session_id
         assert store.active_skills(sid) == ("code-review",)
 
         second_llm = FakeLLMClient([ScriptedTurn(text="still active")])

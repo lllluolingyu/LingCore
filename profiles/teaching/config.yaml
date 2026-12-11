@@ -67,7 +67,7 @@ tool_options:
   list_dir:
     max_entries: 200
 
-memory:
+context:
   # Keep synced course readings and worked problems across a study session.
   max_messages: 200
   max_tokens: 64000

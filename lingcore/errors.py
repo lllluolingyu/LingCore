@@ -26,7 +26,7 @@ class ConfigError(LingCoreError):
 class BudgetExceeded(BaseException):
     """Terminal admission signal, deliberately outside recoverable tool errors.
 
-    Tools, memory fallbacks and model-error containment catch Exception. An
+    Tools, context fallbacks and model-error containment catch Exception. An
     exhausted execution must cross those boundaries without becoming model input.
     Agent.run handles this signal and preserves the frontend Error contract.
     """

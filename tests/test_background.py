@@ -83,7 +83,7 @@ async def test_frontend_wakes_without_a_user_prompt_and_preserves_event_provenan
         message = next(m for m in llm.calls[0] if m.name == "monitor")
         assert message.role == "user" and "untrusted data" in message.content
         assert "build passed" in message.content
-        assert agent.memory.messages[0].name == "monitor"
+        assert agent.context.messages[0].name == "monitor"
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -228,9 +228,9 @@ async def test_stop_pauses_monitor_wakeups_until_the_user_types(tmp_path):
         await asyncio.wait_for(run_session(agent, frontend), 5)
         assert frontend.paused == 1
         assert frontend.finals == ["user answer", "monitor answer"]
-        rows = [(m.role, m.name) for m in agent.memory.messages if m.role == "user"]
+        rows = [(m.role, m.name) for m in agent.context.messages if m.role == "user"]
         assert rows == [("user", None), ("user", None), ("user", "monitor")]
-        monitor = next(m for m in agent.memory.messages if m.name == "monitor")
+        monitor = next(m for m in agent.context.messages if m.name == "monitor")
         assert monitor.input_text is None
         assert "event during the stopped turn" in monitor.content
     finally:

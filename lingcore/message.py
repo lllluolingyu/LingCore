@@ -1,6 +1,6 @@
 """Canonical message data model.
 
-Everything in LingCore speaks ``Message`` — the loop, memory, the LLM client,
+Everything in LingCore speaks ``Message`` — the loop, context, the LLM client,
 and frontends. This module sits at the bottom of the runtime dependency graph;
 it only imports standalone validation helpers. ``Message.to_openai`` is the
 single place that knows the chat-completions wire shape, keeping the OpenAI
@@ -165,7 +165,7 @@ class Message(BaseModel):
     A role="assistant" message may carry ``tool_calls``. A role="tool"
     message carries ``tool_call_id`` + ``name`` linking it to the call it
     answers — OpenAI rejects a tool message that does not follow a matching
-    assistant tool_call, so the two must never be separated (see WindowMemory).
+    assistant tool_call, so the two must never be separated (see WindowContext).
     User messages may carry media attachments; only ``to_openai`` knows how to
     render those into provider wire parts.
     """

@@ -76,7 +76,7 @@ def replace_reply_text(message: Message, content: str) -> None:
 
     Text annotations belong to the original wording and cannot be reused after
     an edit. Non-text blocks retain their original order and exact payload.
-    Only called on a completed, tool-free reply, before it enters memory.
+    Only called on a completed, tool-free reply, before it enters context.
     """
     if content == message.content:
         return

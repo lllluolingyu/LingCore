@@ -125,7 +125,7 @@
           }
         },
         {
-          "name": "memory.compact",
+          "name": "context.compact",
           "status": null,
           "attributes": {
             "input_messages": 10,

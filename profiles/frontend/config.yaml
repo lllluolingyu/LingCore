@@ -180,7 +180,7 @@ tool_options:
   list_dir:
     max_entries: 200
 
-memory:
+context:
   # Accessibility snapshots and build output are large; size for real projects.
   max_messages: 400
   max_tokens: 120000

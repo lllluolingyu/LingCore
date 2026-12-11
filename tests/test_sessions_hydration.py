@@ -10,12 +10,12 @@ from pathlib import Path
 import pytest
 
 from lingcore.agent import Agent
+from lingcore.context import WindowContext
 from lingcore.events import Error, Final
 from lingcore.llm import LLMChunk
-from lingcore.memory import WindowMemory
 from lingcore.message import Message, ToolCall, ToolResult
 from lingcore.sessions import (
-    SessionMemory,
+    SessionContext,
     SessionStore,
     attach_session,
     is_session_id,
@@ -87,7 +87,7 @@ def test_trim_drops_orphan_tool_results():
 
 def test_session_memory_records_and_delegates(store: SessionStore):
     sid = new_session_id()
-    mem = SessionMemory(WindowMemory(), store, sid)
+    mem = SessionContext(WindowContext(), store, sid)
     mem.add(Message.user("hello"))
     mem.add(Message.assistant(content="hi"))
 
@@ -100,7 +100,7 @@ def test_session_memory_records_and_delegates(store: SessionStore):
 
 def test_window_trim_does_not_shrink_storage(store: SessionStore):
     sid = new_session_id()
-    mem = SessionMemory(WindowMemory(max_messages=2), store, sid)
+    mem = SessionContext(WindowContext(max_messages=2), store, sid)
     for i in range(6):
         mem.add(Message.user(f"m{i}"))
     assert len(mem.render("SYS")) < 7  # window applies to rendering
@@ -108,7 +108,7 @@ def test_window_trim_does_not_shrink_storage(store: SessionStore):
 
 
 def test_attach_session_fresh_and_resume(store: SessionStore):
-    mem, sid, turn = attach_session(WindowMemory(), store, None)
+    mem, sid, turn = attach_session(WindowContext(), store, None)
     assert is_session_id(sid) and turn == 0
     assert store.get(sid) is None  # still lazy: nothing said yet
 
@@ -116,7 +116,7 @@ def test_attach_session_fresh_and_resume(store: SessionStore):
     mem.add(Message.assistant(content="a"))
 
     mem.close()
-    mem2, sid2, turn2 = attach_session(WindowMemory(), store, sid)
+    mem2, sid2, turn2 = attach_session(WindowContext(), store, sid)
     assert sid2 == sid and turn2 == 1
     assert [m.content for m in mem2.messages] == ["q", "a"]
     # replay must not have re-appended to the store
@@ -129,7 +129,7 @@ def test_attach_session_trims_dangling(store: SessionStore):
     call = ToolCall(id="c1", name="a", arguments={})
     store.append(sid, Message.assistant(content="", tool_calls=[call]))
 
-    mem, _, turn = attach_session(WindowMemory(), store, sid)
+    mem, _, turn = attach_session(WindowContext(), store, sid)
     assert [m.role for m in mem.messages] == ["user"]
     assert turn == 0
     # the store itself still holds the raw history (display keeps everything)
@@ -161,7 +161,7 @@ def test_attach_session_restores_latest_compaction_then_replays_raw_tail(
     store.append(sid, Message.user("tail question"))
     store.append(sid, Message.assistant(content="tail answer"))
 
-    memory, _, turn = attach_session(WindowMemory(), store, sid)
+    memory, _, turn = attach_session(WindowContext(), store, sid)
 
     assert [message.content for message in memory.messages] == [
         "[Earlier conversation, summarized]\nold facts",
@@ -193,7 +193,7 @@ def test_compaction_turn_index_ignores_dangling_assistant_rows(
             tool_calls=[ToolCall(id="dead", name="search", arguments={})]
         ),
     )
-    memory, _, restored_turns = attach_session(WindowMemory(), store, sid)
+    memory, _, restored_turns = attach_session(WindowContext(), store, sid)
     assert restored_turns == 0
 
     # A later valid turn appends after the raw crash residue. The snapshot must
@@ -223,7 +223,7 @@ async def test_agent_records_session(tmp_path: Path):
         )
         async for _ in agent.run("hello"):
             pass
-        sid = agent.memory.session_id
+        sid = agent.context.session_id
         assert agent._session_id == sid
         assert [m.role for m in store.messages(sid)] == ["user", "assistant"]
         assert store.get(sid).title == "hello"
@@ -272,8 +272,8 @@ async def test_agent_contains_session_append_failure_and_remains_usable(
         assert not any(isinstance(event, Final) for event in events)
         assert agent._turn_checkpoint is None
         assert agent._turn_index == 0
-        sid = agent.memory.session_id
-        assert [message.role for message in agent.memory.messages] == ["user"]
+        sid = agent.context.session_id
+        assert [message.role for message in agent.context.messages] == ["user"]
         assert [message.role for message in store.messages(sid)] == ["user"]
 
         recovered = [event async for event in agent.run("try again")]
@@ -331,9 +331,9 @@ async def test_agent_retries_failed_durable_rollback_before_next_turn(
         failed = [event async for event in agent.run("first question")]
         assert isinstance(failed[-1], Error)
         assert "rollback failed: OperationalError" in failed[-1].message
-        sid = agent.memory.session_id
+        sid = agent.context.session_id
         assert agent._pending_turn_message_seq == 0
-        assert [message.content for message in agent.memory.messages] == [
+        assert [message.content for message in agent.context.messages] == [
             "first question"
         ]
         assert [message.content for message in store.messages(sid)] == [
@@ -406,7 +406,7 @@ tools:
 
         task = asyncio.create_task(drive())
         await llm.blocking.wait()
-        sid = agent.memory.session_id
+        sid = agent.context.session_id
         assert [message.role for message in store.messages(sid)] == [
             "user",
             "assistant",
@@ -417,10 +417,10 @@ tools:
             await task
         agent.finalize_cancelled_turn()
 
-        assert [message.role for message in agent.memory.messages] == ["user"]
+        assert [message.role for message in agent.context.messages] == ["user"]
         assert [message.role for message in store.messages(sid)] == ["user"]
         await agent.aclose()
-        resumed, _, turns = attach_session(WindowMemory(), store, sid)
+        resumed, _, turns = attach_session(WindowContext(), store, sid)
         assert [message.role for message in resumed.messages] == ["user"]
         assert turns == 0
 
@@ -435,7 +435,7 @@ async def test_agent_resume_sees_history_and_turn_index(tmp_path: Path):
         )
         async for _ in a1.run("first question"):
             pass
-        sid = a1.memory.session_id
+        sid = a1.context.session_id
 
         fake2 = FakeLLMClient([ScriptedTurn(text="answer two")])
         await a1.aclose()
@@ -481,14 +481,14 @@ async def test_agent_without_store_unchanged(tmp_path: Path):
     agent = Agent.from_profile(profile, llm=fake, base_dir=tmp_path)
     async for _ in agent.run("hi"):
         pass
-    assert isinstance(agent.memory, WindowMemory)
+    assert isinstance(agent.context, WindowContext)
     assert agent._session_id is None
 
 
 async def test_agent_compaction_snapshot_survives_rebuild(tmp_path: Path):
     profile = _profile(
         tmp_path,
-        PROFILE_YAML + "memory:\n"
+        PROFILE_YAML + "context:\n"
         "  max_messages: 50\n"
         "  max_tokens: 1200\n"
         "  compaction:\n"
@@ -514,7 +514,7 @@ async def test_agent_compaction_snapshot_survives_rebuild(tmp_path: Path):
             pass
         async for _ in first.run("current question"):
             pass
-        sid = first.memory.session_id
+        sid = first.context.session_id
 
         snapshot = store.latest_compaction(sid)
         assert snapshot is not None
@@ -530,7 +530,7 @@ async def test_agent_compaction_snapshot_survives_rebuild(tmp_path: Path):
             session_store=store,
             session_id=sid,
         )
-        working = [message.content for message in resumed.memory.messages]
+        working = [message.content for message in resumed.context.messages]
         assert any("durable compact summary" in content for content in working)
         assert not any("padding padding" in content for content in working)
         assert "second answer" in working
@@ -541,7 +541,7 @@ async def test_agent_compaction_snapshot_survives_rebuild(tmp_path: Path):
 
 
 async def test_legacy_snapshot_migrates_after_resume_and_invalid_refs_fall_back(store):
-    from lingcore.memory import SummarizingMemory
+    from lingcore.context import SummarizingContext
 
     sid = new_session_id()
     initial = [
@@ -564,8 +564,8 @@ async def test_legacy_snapshot_migrates_after_resume_and_invalid_refs_fall_back(
             "turn_index": 1,
         },
     )
-    win = WindowMemory(max_tokens=4000, max_messages=8)
-    sm = SummarizingMemory(
+    win = WindowContext(max_tokens=4000, max_messages=8)
+    sm = SummarizingContext(
         win, FakeLLMClient([ScriptedTurn(text="older reports checked")])
     )
     mem, _, _ = attach_session(sm, store, sid)
@@ -601,10 +601,10 @@ async def test_legacy_snapshot_migrates_after_resume_and_invalid_refs_fall_back(
 
 
 async def test_failed_snapshot_write_restores_history_for_retry(store, monkeypatch):
-    from lingcore.memory import SummarizingMemory
+    from lingcore.context import SummarizingContext
 
-    inner = SummarizingMemory(
-        WindowMemory(max_tokens=4000, max_messages=10),
+    inner = SummarizingContext(
+        WindowContext(max_tokens=4000, max_messages=10),
         FakeLLMClient([ScriptedTurn(text="summary")] * 2),
     )
     mem, sid, _ = attach_session(inner, store, None)
@@ -629,7 +629,7 @@ async def test_failed_snapshot_write_restores_history_for_retry(store, monkeypat
 
 
 async def test_exact_history_recall_survives_compaction_and_fork(tmp_path):
-    from lingcore.memory import SummarizingMemory, WindowMemory
+    from lingcore.context import SummarizingContext, WindowContext
     from lingcore.message import Message
     from lingcore.sessions import SessionStore, attach_session
     from lingcore.tools import ToolContext
@@ -641,8 +641,8 @@ async def test_exact_history_recall_survives_compaction_and_fork(tmp_path):
     )
 
     def window():
-        return SummarizingMemory(
-            WindowMemory(max_tokens=1200, max_messages=10),
+        return SummarizingContext(
+            WindowContext(max_tokens=1200, max_messages=10),
             summarizer,
             compact_at_ratio=0.6,
         )

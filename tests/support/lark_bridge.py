@@ -67,7 +67,7 @@ def setup_bridge(
         def encode(self, text, *, disallowed_special=()):
             return list(text)
 
-    monkeypatch.setattr("lingcore.memory._encoding", lambda _: Encoding())
+    monkeypatch.setattr("lingcore.context._encoding", lambda _: Encoding())
     if llm_factory is None:
 
         def llm_factory(_):

@@ -6,7 +6,7 @@ with ``todo_write``. The live list is a ``TodoState`` shared through
 tool batch, persists changes as ``todo_state`` session events, and emits
 ``TodoUpdated``. It is never injected into the system prompt — a changing list
 there would invalidate the cached prompt prefix on every update. Instead the
-tool result carries the list (append-only), and the memory pins it verbatim
+tool result carries the list (append-only), and the context pins it verbatim
 into a compaction summary or at the head of what eviction retains, so it
 survives old history being condensed or dropped.
 
@@ -104,7 +104,7 @@ class TodoState:
     items: tuple[TodoItem, ...] = field(default_factory=tuple)
 
     def pinned_note(self) -> str:
-        """Verbatim text memory pins so the list survives compaction and eviction."""
+        """Verbatim text context pins so the list survives compaction and eviction."""
         if not self.items:
             return ""
         return "[Current todo list]\n" + render_todos(self.items)

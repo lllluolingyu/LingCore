@@ -28,7 +28,7 @@ persona:
 tools:
   - read_file
   - list_dir
-memory:
+context:
   max_messages: 10
   max_tokens: 2000
 loop:

@@ -224,7 +224,7 @@ class PluginHooks:
     def turn_rolled_back(self, event: TurnRolledBackEvent) -> None:
         """Synchronous and observe-only: record what to undo, never block.
 
-        Called after the turn's memory has been restored, from the frontend's
+        Called after the turn's context has been restored, from the frontend's
         synchronous Stop finalization among other places. Schedule any async
         cleanup as a task the plugin owns and awaits (e.g. in ``aclose``).
         """

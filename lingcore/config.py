@@ -155,7 +155,7 @@ class LLMCfg(BaseModel):
     # drop, a stall past `timeout`, or a stream that ends without a finish
     # reason (truncation). max_retries never covers these — the SDK only
     # retries opening the request — so the agent loop recovers instead: it
-    # discards the partial turn (never committed to memory), emits a
+    # discards the partial turn (never committed to context), emits a
     # StreamRetry event so the frontend can mark the rupture, and asks again,
     # at most this many times per request. 0 disables mid-stream recovery.
     stream_retries: int = Field(default=3, ge=0)
@@ -415,7 +415,7 @@ class CompactionCfg(BaseModel):
         return self
 
 
-class MemoryCfg(BaseModel):
+class ContextCfg(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     max_messages: int = 40
@@ -537,7 +537,7 @@ class AgentProfile(BaseModel):
     def terminal_options(self) -> TerminalOptions:
         return self._terminal_options
 
-    memory: MemoryCfg = Field(default_factory=MemoryCfg)
+    context: ContextCfg = Field(default_factory=ContextCfg)
     loop: LoopCfg = Field(default_factory=LoopCfg)
     guardrail: GuardrailCfg = Field(default_factory=GuardrailCfg)
     sessions: SessionsCfg = Field(default_factory=SessionsCfg)

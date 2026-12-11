@@ -78,7 +78,7 @@ async def test_run_session_closes_turn_when_render_raises(tmp_path, monkeypatch)
     # Cleanup is complete before the exception escapes; immediate reuse cannot
     # observe the abandoned turn lease. The accepted first user row is kept.
     assert agent._turn_checkpoint is None
-    assert [message.content for message in agent.memory.messages] == ["first"]
+    assert [message.content for message in agent.context.messages] == ["first"]
 
     await run_session(agent, frontend)
     assert isinstance(frontend.events[-1], Final)

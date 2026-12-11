@@ -45,7 +45,7 @@ async def test_guardrail_exception_releases_turn_lease(workspace):
     assert len(failed) == 1
     assert isinstance(failed[0], Error)
     assert "RuntimeError: guardrail broke" in failed[0].message
-    assert agent.memory.messages == []
+    assert agent.context.messages == []
     assert agent._turn_checkpoint is None
     assert agent.cancel_turn() is False
 
@@ -65,7 +65,7 @@ async def test_aclose_rolls_back_partial_turn_and_releases_lease(workspace):
 
     assert agent._turn_checkpoint is None
     assert agent._turn_index == 0
-    assert [(m.role, m.content) for m in agent.memory.messages] == [
+    assert [(m.role, m.content) for m in agent.context.messages] == [
         ("user", "please answer")
     ]
     assert agent.cancel_turn() is False
@@ -87,7 +87,7 @@ async def test_injected_cancellation_preserves_outcome_and_finalization(workspac
     )
     assert agent.turn_pending_finalization
     assert isinstance(agent.finalize_cancelled_turn(), TurnCancelled)
-    assert [(m.role, m.content) for m in agent.memory.messages] == [
+    assert [(m.role, m.content) for m in agent.context.messages] == [
         ("user", "question")
     ]
     await agent.aclose()
@@ -143,7 +143,7 @@ async def test_stale_terminal_stream_cannot_roll_back_new_turn(workspace):
     assert agent._turn_index == turn_index
     remaining = [event async for event in new_stream]
     assert isinstance(remaining[-1], Final)
-    assert [message.content for message in agent.memory.messages] == [
+    assert [message.content for message in agent.context.messages] == [
         "first question",
         "first reply",
         "second question",
@@ -195,7 +195,7 @@ async def test_explicit_cancellation_rolls_back_partial_turn(workspace):
     assert agent._turn_index == 0
     # Partial assistant output is void, but the user's submitted prompt remains
     # valid context for a follow-up or an edit.
-    assert [(m.role, m.content) for m in agent.memory.messages] == [
+    assert [(m.role, m.content) for m in agent.context.messages] == [
         ("user", "please answer")
     ]
     assert agent.cancel_turn() is False
@@ -234,7 +234,7 @@ async def test_cancelled_driver_can_finalize_in_its_own_handler(workspace):
     assert isinstance(event, TurnCancelled)
     assert event.reason == "interrupted"
     assert agent._turn_checkpoint is None
-    assert [(message.role, message.content) for message in agent.memory.messages] == [
+    assert [(message.role, message.content) for message in agent.context.messages] == [
         ("user", "please answer")
     ]
 
@@ -269,7 +269,7 @@ async def test_cancel_tracks_task_driving_each_generator_step(workspace):
 
     assert isinstance(event, TurnCancelled)
     assert agent._turn_checkpoint is None
-    assert [(message.role, message.content) for message in agent.memory.messages] == [
+    assert [(message.role, message.content) for message in agent.context.messages] == [
         ("user", "please answer")
     ]
 
@@ -300,6 +300,6 @@ async def test_cancel_during_frontend_work_preserves_finalize_handshake(workspac
 
     assert isinstance(event, TurnCancelled)
     assert agent._turn_checkpoint is None
-    assert [(message.role, message.content) for message in agent.memory.messages] == [
+    assert [(message.role, message.content) for message in agent.context.messages] == [
         ("user", "please answer")
     ]

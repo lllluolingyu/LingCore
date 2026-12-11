@@ -6,8 +6,8 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from lingcore.composer import PromptComposer, StaticComposer
+from lingcore.context import ConversationContext, WindowContext
 from lingcore.execution import ExecutionBudget
-from lingcore.memory import ShortTermMemory, WindowMemory
 from lingcore.plugins.commands import CommandCatalog
 from lingcore.plugins.hooks import HookRunner
 from lingcore.session_leases import SessionLease
@@ -52,7 +52,7 @@ def from_profile(
     """Assemble a runnable Agent from a validated profile.
 
     ``session_store``/``session_id`` opt into persistent history: the
-    memory is hydrated from the store (resuming ``session_id`` when given,
+    context is hydrated from the store (resuming ``session_id`` when given,
     else starting a fresh session) and every subsequent message is
     recorded. Opening the store is the composition root's job — see
     ``lingcore.sessions.open_store``. ``vision_llm`` overrides the
@@ -354,20 +354,20 @@ def from_profile(
             effective_tool_options[MEMORY_SUMMARIZER_KEY] = instrument(
                 raw_client, profile.llm, "memory_condensation"
             )
-        mem = WindowMemory(
-            max_messages=profile.memory.max_messages,
-            max_tokens=profile.memory.max_tokens,
+        window = WindowContext(
+            max_messages=profile.context.max_messages,
+            max_tokens=profile.context.max_tokens,
             model=profile.llm.model,
-            evict_to_ratio=profile.memory.evict_to_ratio,
+            evict_to_ratio=profile.context.evict_to_ratio,
         )
-        memory: ShortTermMemory = mem
+        context: ConversationContext = window
         # Summaries use the same instrumented client and execution budget as generation.
-        if profile.memory.compaction.enabled:
-            from lingcore.memory import SummarizingMemory
+        if profile.context.compaction.enabled:
+            from lingcore.context import SummarizingContext
 
-            cc = profile.memory.compaction
-            memory = SummarizingMemory(
-                mem,
+            cc = profile.context.compaction
+            context = SummarizingContext(
+                window,
                 summarizer=instrument(raw_client, profile.llm, "summary"),
                 compact_at_ratio=cc.compact_at_ratio,
                 keep_recent_ratio=cc.keep_recent_ratio,
@@ -379,10 +379,10 @@ def from_profile(
         if session_store is not None:
             from lingcore.sessions import attach_session
 
-            memory, sid, restored_turn_index = attach_session(
-                memory, session_store, session_id
+            context, sid, restored_turn_index = attach_session(
+                context, session_store, session_id
             )
-            session_lease = memory.lease
+            session_lease = context.lease
         # Prompt-cache routing key: bind same-session requests to one warm node.
         # Set post-construction now that the session id is known; only on a real
         # LLMClient we built (a test-injected fake is left untouched).
@@ -626,7 +626,7 @@ def from_profile(
             tools=tools,
             tool_ctx=tool_ctx,
             composer=composer,
-            memory=memory,
+            context=context,
             guardrail=guardrail,
             max_iters=profile.loop.max_iters,
             parallel_tools=profile.loop.parallel_tools,

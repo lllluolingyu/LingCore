@@ -4,30 +4,30 @@ from __future__ import annotations
 
 import pytest
 
+from lingcore.context import SummarizingContext, WindowContext
 from lingcore.errors import CompactionError
 from lingcore.events import Compacted
-from lingcore.memory import SummarizingMemory, WindowMemory
 from lingcore.message import Message, ToolCall
 from tests.fakes import FakeLLMClient, ScriptedTurn, StreamFailure
 
 
-def _fill(window: WindowMemory, n: int) -> None:
+def _fill(window: WindowContext, n: int) -> None:
     for i in range(n):
         window.add(Message.user(("lorem ipsum " * 10) + f"#{i}"))
 
 
 async def test_no_compaction_below_threshold():
-    w = WindowMemory(max_tokens=10_000, model="gpt-4o")
-    sm = SummarizingMemory(w, FakeLLMClient([ScriptedTurn(text="S")]))
+    w = WindowContext(max_tokens=10_000, model="gpt-4o")
+    sm = SummarizingContext(w, FakeLLMClient([ScriptedTurn(text="S")]))
     _fill(w, 3)  # tiny next to a 10k budget
     assert await sm.maybe_compact() is None
     assert all(m.name != "summary" for m in w.messages)
 
 
 async def test_compaction_summarizes_old_head():
-    w = WindowMemory(max_tokens=1200, model="gpt-4o")
+    w = WindowContext(max_tokens=1200, model="gpt-4o")
     summ = FakeLLMClient([ScriptedTurn(text="COMPACT SUMMARY")])
-    sm = SummarizingMemory(
+    sm = SummarizingContext(
         w, summ, compact_at_ratio=0.5, keep_recent_ratio=0.25, max_summary_chars=1000
     )
     _fill(w, 25)
@@ -43,9 +43,9 @@ async def test_compaction_summarizes_old_head():
 
 
 async def test_compaction_failure_falls_back_without_crashing():
-    w = WindowMemory(max_tokens=1200, model="gpt-4o")
+    w = WindowContext(max_tokens=1200, model="gpt-4o")
     summ = FakeLLMClient([StreamFailure(text="", reason="boom", retryable=True)])
-    sm = SummarizingMemory(w, summ, compact_at_ratio=0.5, keep_recent_ratio=0.25)
+    sm = SummarizingContext(w, summ, compact_at_ratio=0.5, keep_recent_ratio=0.25)
     _fill(w, 25)
     before = list(w.messages)
     assert await sm.maybe_compact() is None  # summarizer failed → no-op
@@ -64,9 +64,9 @@ async def test_compaction_failure_falls_back_without_crashing():
     ],
 )
 async def test_unusable_summary_preserves_history_at_hard_limit(answer):
-    w = WindowMemory(max_messages=10, max_tokens=2000)
+    w = WindowContext(max_messages=10, max_tokens=2000)
     summ = FakeLLMClient([answer])
-    sm = SummarizingMemory(w, summ, max_summary_chars=400, max_summary_calls=1)
+    sm = SummarizingContext(w, summ, max_summary_chars=400, max_summary_calls=1)
     _fill(w, 18)
     before = sm.messages
     with pytest.raises(CompactionError):
@@ -80,9 +80,9 @@ async def test_compaction_trigger_counts_system_prompt():
     # footprint over it, so compaction must still fire (the eviction floor counts
     # the system prompt, so the compaction trigger must too — else a large
     # system prompt would let eviction win before compaction ever ran).
-    w = WindowMemory(max_tokens=1200, model="gpt-4o")
+    w = WindowContext(max_tokens=1200, model="gpt-4o")
     summ = FakeLLMClient([ScriptedTurn(text="SUMMARY")])
-    sm = SummarizingMemory(w, summ, compact_at_ratio=0.5, keep_recent_ratio=0.1)
+    sm = SummarizingContext(w, summ, compact_at_ratio=0.5, keep_recent_ratio=0.1)
     for i in range(8):
         w.add(Message.user(f"short message {i}"))
     assert await sm.maybe_compact() is None  # messages alone: under the trigger
@@ -90,9 +90,9 @@ async def test_compaction_trigger_counts_system_prompt():
 
 
 async def test_small_memory_window_compacts_with_large_fixed_schema():
-    window = WindowMemory(max_tokens=120)
+    window = WindowContext(max_tokens=120)
     llm = FakeLLMClient([ScriptedTurn(text="Found the bug.")])
-    memory = SummarizingMemory(window, llm, keep_recent_ratio=0.05)
+    memory = SummarizingContext(window, llm, keep_recent_ratio=0.05)
     memory.add(Message.user("first " + "padding " * 40))
     memory.add(Message.assistant("first answer"))
     task = Message.user("second question")
@@ -109,9 +109,9 @@ async def test_small_memory_window_compacts_with_large_fixed_schema():
 
 
 async def test_small_memory_window_rolls_over_with_recall():
-    window = WindowMemory(max_tokens=120)
+    window = WindowContext(max_tokens=120)
     llm = FakeLLMClient([ScriptedTurn(text="Done.") for _ in range(20)])
-    memory = SummarizingMemory(window, llm, keep_recent_ratio=0.1)
+    memory = SummarizingContext(window, llm, keep_recent_ratio=0.1)
     transcript = []
     for i in range(6):
         task = Message.user(f"request {i} " + "line " * 12)
@@ -141,17 +141,17 @@ async def test_agent_run_emits_compacted_event(tmp_path):
     from lingcore.composer import StaticComposer
     from lingcore.tools import ToolContext, ToolRegistry
 
-    w = WindowMemory(max_tokens=1200, evict_to_ratio=0.5, model="gpt-4o")
+    w = WindowContext(max_tokens=1200, evict_to_ratio=0.5, model="gpt-4o")
     _fill(w, 25)  # pre-load the window past the compaction threshold
     summarizer = FakeLLMClient([ScriptedTurn(text="SUMMARY OF OLD STUFF")])
-    sm = SummarizingMemory(w, summarizer, compact_at_ratio=0.5, keep_recent_ratio=0.25)
+    sm = SummarizingContext(w, summarizer, compact_at_ratio=0.5, keep_recent_ratio=0.25)
     main_llm = FakeLLMClient([ScriptedTurn(text="done")])
     agent = Agent(
         llm=main_llm,
         tools=ToolRegistry(),
         tool_ctx=ToolContext(workspace=tmp_path),
         composer=StaticComposer("SYS"),
-        memory=sm,
+        context=sm,
     )
     events = [e async for e in agent.run("the next question")]
     assert any(isinstance(e, Compacted) for e in events)
@@ -195,8 +195,8 @@ async def test_same_turn_large_results_are_read_before_compaction_and_survive_re
     summary = FakeLLMClient([ScriptedTurn(text="Report checked.") for _ in range(12)])
 
     def memory():
-        return SummarizingMemory(
-            WindowMemory(max_tokens=7500, max_messages=400),
+        return SummarizingContext(
+            WindowContext(max_tokens=7500, max_messages=400),
             summary,
             max_summary_chars=1000,
         )
@@ -209,7 +209,7 @@ async def test_same_turn_large_results_are_read_before_compaction_and_survive_re
             tools=registry,
             tool_ctx=ToolContext(workspace=tmp_path),
             composer=StaticComposer("Follow the task."),
-            memory=mem,
+            context=mem,
             session_store=store,
             session_id=sid,
         ) as agent:
@@ -236,26 +236,26 @@ async def test_same_turn_large_results_are_read_before_compaction_and_survive_re
 
 
 async def test_schema_and_message_limits_trigger_compaction():
-    w = WindowMemory(max_tokens=2000, max_messages=70)
+    w = WindowContext(max_tokens=2000, max_messages=70)
     llm = FakeLLMClient([ScriptedTurn(text="summary")])
-    sm = SummarizingMemory(w, llm)
+    sm = SummarizingContext(w, llm)
     _fill(w, 16)
     assert await sm.maybe_compact() is None
     assert await sm.compact_for_request("system", [{"description": "w" * 4800}])
     assert len(llm.calls) == 1
     assert "wwww" not in "".join(m.content for m in llm.calls[0])
 
-    w = WindowMemory(max_tokens=8000, max_messages=10)
-    sm = SummarizingMemory(w, FakeLLMClient([ScriptedTurn(text="S")]))
+    w = WindowContext(max_tokens=8000, max_messages=10)
+    sm = SummarizingContext(w, FakeLLMClient([ScriptedTurn(text="S")]))
     _fill(w, 10)
     assert await sm.maybe_compact()
     assert len(sm.messages) < 10
 
 
 async def test_large_record_batches_are_bounded_and_complete():
-    w = WindowMemory(max_tokens=2000, max_messages=10)
+    w = WindowContext(max_tokens=2000, max_messages=10)
     llm = FakeLLMClient([ScriptedTurn(text="retained result") for _ in range(5)])
-    sm = SummarizingMemory(w, llm, max_summary_calls=5, max_summary_chars=200)
+    sm = SummarizingContext(w, llm, max_summary_calls=5, max_summary_chars=200)
     payload = "abcd" * 3500
     sm.add(Message.user(payload))
     sm.add(Message.user("current"))
@@ -274,9 +274,9 @@ async def test_large_record_batches_are_bounded_and_complete():
 
 
 async def test_budget_exhaustion_is_detected_before_spending():
-    w = WindowMemory(max_tokens=1200)
+    w = WindowContext(max_tokens=1200)
     llm = FakeLLMClient([])
-    sm = SummarizingMemory(w, llm, max_summary_calls=1)
+    sm = SummarizingContext(w, llm, max_summary_calls=1)
     sm.add(Message.user("a" * 20000))
     sm.add(Message.user("continue"))
     original = sm.messages
@@ -286,9 +286,9 @@ async def test_budget_exhaustion_is_detected_before_spending():
 
 
 async def test_tool_group_at_message_limit_gets_one_raw_read():
-    w = WindowMemory(max_tokens=1500, max_messages=3)
+    w = WindowContext(max_tokens=1500, max_messages=3)
     llm = FakeLLMClient([ScriptedTurn(text="old and unread reports saved")])
-    sm = SummarizingMemory(w, llm)
+    sm = SummarizingContext(w, llm)
     old = Message.user("prior conversation")
     task = Message.user("active request")
     call = Message.assistant(tool_calls=[ToolCall(id="r", name="report", arguments={})])
@@ -319,8 +319,8 @@ async def test_incomplete_or_cancelled_summary_does_not_replace_a_working_set():
             finally:
                 closed.set()
 
-    w = WindowMemory(max_tokens=4000, max_messages=12)
-    sm = SummarizingMemory(w, Blocking())
+    w = WindowContext(max_tokens=4000, max_messages=12)
+    sm = SummarizingContext(w, Blocking())
     _fill(w, 14)
     before = sm.messages
     pending = asyncio.create_task(sm.maybe_compact())
@@ -333,11 +333,11 @@ async def test_incomplete_or_cancelled_summary_does_not_replace_a_working_set():
 
 
 async def test_shortening_uses_the_same_call_budget():
-    w = WindowMemory(max_tokens=2000, max_messages=10)
+    w = WindowContext(max_tokens=2000, max_messages=10)
     llm = FakeLLMClient(
         [ScriptedTurn(text="too long " * 50), ScriptedTurn(text="complete note")]
     )
-    sm = SummarizingMemory(w, llm, max_summary_chars=200, max_summary_calls=2)
+    sm = SummarizingContext(w, llm, max_summary_chars=200, max_summary_calls=2)
     _fill(w, 12)
     assert await sm.maybe_compact()
     assert len(llm.calls) == 2
@@ -351,9 +351,9 @@ async def test_monitor_keeps_human_request_and_unread_media_batch():
 
     from lingcore.message import Attachment
 
-    w = WindowMemory(max_tokens=4000, max_messages=12)
+    w = WindowContext(max_tokens=4000, max_messages=12)
     llm = FakeLLMClient([ScriptedTurn(text="older activity")])
-    sm = SummarizingMemory(w, llm)
+    sm = SummarizingContext(w, llm)
     user = Message.user("keep this constraint")
     update = Message(role="user", name="monitor", content="job completed")
     sm.add(user)

@@ -14,8 +14,8 @@ import pytest
 import lingcore.tools.builtin  # noqa: F401  (registers builtins)
 from lingcore.agent import Agent
 from lingcore.composer import LayeredComposer
+from lingcore.context import WindowContext
 from lingcore.events import SkillActivated, ToolResultEvent
-from lingcore.memory import WindowMemory
 from lingcore.message import ToolCall
 from lingcore.skills import Skill, SkillState
 from lingcore.tools import REGISTRY, ToolContext, ToolRegistry
@@ -45,7 +45,7 @@ def _build_agent(
         tools=reg,
         tool_ctx=ctx,
         composer=composer,
-        memory=WindowMemory(model="gpt-4o"),
+        context=WindowContext(model="gpt-4o"),
         skill_state=state,
         initial_tools=frozenset(initial_tools) if initial_tools is not None else None,
     )
@@ -359,7 +359,7 @@ async def test_memory_layer_does_not_change_tool_schemas(tmp_path):
         tools=reg,
         tool_ctx=ToolContext(workspace=tmp_path),
         composer=composer,
-        memory=WindowMemory(model="gpt-4o"),
+        context=WindowContext(model="gpt-4o"),
     )
     await _drain(agent, "go")
 

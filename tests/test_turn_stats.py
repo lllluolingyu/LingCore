@@ -128,7 +128,7 @@ async def test_stats_close_the_turn_and_exclude_tool_time(tmp_path: Path) -> Non
 
         agent._dispatch = slow  # type: ignore[method-assign]
         events = [e async for e in agent.run("look")]
-        sid = agent.memory.session_id  # type: ignore[attr-defined]
+        sid = agent.context.session_id  # type: ignore[attr-defined]
 
         assert isinstance(events[-1], Final)
         assert isinstance(events[-2], TurnStatsReported)
@@ -158,7 +158,7 @@ async def test_stopped_turn_keeps_its_billed_stats(tmp_path: Path) -> None:
             ],
         )
         [e async for e in agent.run("one")]
-        sid = agent.memory.session_id  # type: ignore[attr-defined]
+        sid = agent.context.session_id  # type: ignore[attr-defined]
         seen: list = []
 
         async def drive() -> None:
@@ -197,7 +197,7 @@ async def test_closing_stale_stream_preserves_next_turn_stats(
             old_stream = agent.run("one")
             while not isinstance(await anext(old_stream), pause_at):
                 pass
-            sid = agent.memory.session_id  # type: ignore[attr-defined]
+            sid = agent.context.session_id  # type: ignore[attr-defined]
             first_stats = store.turn_stats(sid)[0]
 
             new_stream = agent.run("two")

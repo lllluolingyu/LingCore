@@ -23,7 +23,7 @@ by pointing at a different `base_url`.
   execution/reply queues, Lark/Telegram/schedule/GitHub sources, and an authenticated
   LingChat needs-person panel. Start from `profiles/team`.
 
-- **Profile-driven** — model, endpoint, persona, tool list, workspace, memory,
+- **Profile-driven** — model, endpoint, persona, tool list, workspace, context,
   and sampling all live in a YAML file. Secrets stay in exported environment
   variables or an optional profile-local `.env`, never in YAML.
 - **Thin async core** — a small, owned agent loop with streaming, parallel tool
@@ -65,9 +65,9 @@ by pointing at a different `base_url`.
   tool schemas and history before every model request. They keep the current
   task, live todos and the newest tool batch when it fits. Older records are
   summarized in bounded batches. If the system prompt and tools leave too little
-  room for even a minimal summary, `memory.max_tokens` applies to the
+  room for even a minimal summary, `context.max_tokens` applies to the
   retained conversation separately. Summary requests still use the configured
-  token budget. `memory.compaction.max_summary_calls` defaults
+  token budget. `context.compaction.max_summary_calls` defaults
   to three model calls per pass, including shortening an oversized note.
   If summarization fails while the request fits, the agent continues and retries
   at a hard limit. At that limit it reports an error and retains the transcript.
@@ -396,7 +396,7 @@ owner's messages. Edit releases the previous working set and rebuilds the agent.
 Session schema v3 migrates existing history automatically; stop existing
 frontends before upgrading. Library callers must close agents with `aclose()`
 (or use `async with`) before attaching a replacement. Direct `attach_session`
-callers release ownership with the returned memory's `close()`.
+callers release ownership with the returned context's `close()`.
 
 History lands in `<profile>/sessions.db` — delete the file to wipe it. Checkout
 profiles live at the repo root (`profiles/`); wheel templates are copied into
@@ -436,7 +436,7 @@ four examples (`lingcore profile list` shows the installed set):
 my-agent/
   .env           # optional local variables/secrets (gitignored; never commit)
   .env.example   # secret-free setup template (commit this when env is needed)
-  config.yaml    # llm, tools, memory, loop, guardrail, sessions
+  config.yaml    # llm, tools, context, loop, guardrail, sessions
   world.md       # optional — environment / setting context
   role.md        # optional — persona
   workflow.md    # optional — operating method
@@ -637,7 +637,7 @@ llm:
 
 The binding control and matching beta header let Anthropic drop stale thinking
 after prompt/tool changes or history trimming. Keep both settings for models
-with prefix-bound thinking: LingCore's skill activation and memory compaction
+with prefix-bound thinking: LingCore's skill activation and context compaction
 can change earlier context, and omitting these controls can then cause a 400.
 See [Anthropic's preserved-thinking guidance](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking).
 
@@ -958,7 +958,7 @@ sandbox_config.py  validated shell and sandbox configuration
 outer_agents.py  shared runner/aliases/spec for the codex + claude-code skills
 paths.py     confined path validation + no-follow directory traversal/I/O
 knowledge.py provider-neutral embedding/reranking seams + SiliconFlow adapters
-memory.py    ShortTermMemory protocol + WindowMemory (prefix-stable eviction) + SummarizingMemory (compaction)
+context.py   ConversationContext protocol + WindowContext (prefix-stable eviction) + SummarizingContext (compaction)
 sessions.py / _sessions/  public session API + transcript, snapshots, replay, rewind, fork
 session_leases.py  cross-process ownership and stale-writer fencing
 execution.py execution budgets, typed outcomes, and scripted frontend

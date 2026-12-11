@@ -1,6 +1,6 @@
-"""Short-term memory.
+"""Conversation context window and compaction.
 
-``WindowMemory`` keeps the system prompt plus the most recent messages within
+``WindowContext`` keeps the system prompt plus the most recent messages within
 both a message-count and a token budget. Two properties matter:
 
 * **Block-aware trimming.** An assistant message carrying ``tool_calls`` and the
@@ -16,7 +16,7 @@ both a message-count and a token budget. Two properties matter:
   surviving message's position and invalidated the cache; ``evict_to_ratio=1.0``
   restores it.
 
-``SummarizingMemory`` layers an LLM compaction step in front of that eviction:
+``SummarizingContext`` layers an LLM compaction step in front of that eviction:
 it checks each model request, retaining the active task and recent tool results
 while replacing older blocks with a bounded summary.
 """
@@ -36,7 +36,7 @@ from lingcore.events import Compacted
 from lingcore.message import Message
 
 
-class ShortTermMemory(Protocol):
+class ConversationContext(Protocol):
     def add(self, message: Message) -> None: ...
 
     def replace(self, messages: list[Message]) -> None: ...
@@ -50,13 +50,13 @@ class ShortTermMemory(Protocol):
 
 
 async def compact_for_request(
-    memory: ShortTermMemory, system_prompt: str, tools: list[dict[str, Any]]
+    context: ConversationContext, system_prompt: str, tools: list[dict[str, Any]]
 ) -> Compacted | None:
-    prepare = getattr(memory, "compact_for_request", None)
+    prepare = getattr(context, "compact_for_request", None)
     if prepare is not None:
         event: Compacted | None = await prepare(system_prompt, tools)
         return event
-    return await memory.maybe_compact(system_prompt)
+    return await context.maybe_compact(system_prompt)
 
 
 def _encoding(model: str) -> tiktoken.Encoding | None:
@@ -74,8 +74,8 @@ def _encoding(model: str) -> tiktoken.Encoding | None:
     return tiktoken.registry.ENCODINGS.get(name)
 
 
-class WindowMemory:
-    """Sliding-window memory with token + message-count caps, block-aware."""
+class WindowContext:
+    """Sliding-window context with token + message-count caps, block-aware."""
 
     def __init__(
         self,
@@ -144,7 +144,7 @@ class WindowMemory:
         responses_tokens = 0
         for item in message.responses_content or []:
             if item.get("type") == "reasoning":
-                # Opaque bytes still consume retained memory. This is a local
+                # Opaque bytes still consume retained context. This is a local
                 # eviction estimate, never a claim about provider billing.
                 responses_tokens += self._text_tokens(json.dumps(item))
         n += max(reasoning_tokens, anthropic_tokens, responses_tokens)
@@ -182,7 +182,7 @@ class WindowMemory:
                 self._enc = _encoding(self._model)
             except Exception:
                 # An unavailable/incompatible tokenizer cache must not break
-                # local memory accounting.
+                # local context accounting.
                 self._enc = None
         if self._enc is not None:
             return len(self._enc.encode(text, disallowed_special=()))
@@ -261,7 +261,7 @@ class WindowMemory:
             self._floor += drop
 
     async def maybe_compact(self, system_prompt: str = "") -> Compacted | None:
-        """No-op: a plain window only evicts; compaction is SummarizingMemory."""
+        """No-op: a plain window only evicts; compaction is SummarizingContext."""
         return None
 
     # Convenience for tests / inspection.
@@ -285,12 +285,12 @@ def _is_pinned(message: Message) -> bool:
     return message.role == "user" and message.name == _PINNED_NAME
 
 
-class SummarizingMemory:
+class SummarizingContext:
     """Compact complete blocks before a generation request crosses a window limit."""
 
     def __init__(
         self,
-        window: WindowMemory,
+        window: WindowContext,
         summarizer: Any,
         *,
         compact_at_ratio: float = 0.85,
@@ -404,7 +404,7 @@ class SummarizingMemory:
             return Message(role="user", name="summary", content=body)
 
         overhead = w._tokens(note(""))
-        # Profiles can use a small memory window with a much larger model.
+        # Profiles can use a small context window with a much larger model.
         # Count prompt and tools towards the target whenever a minimal handoff
         # can fit. Otherwise give history its configured window independently:
         # neither summarizing old turns nor retrying can shrink fixed schemas.
@@ -412,7 +412,7 @@ class SummarizingMemory:
         if reserved + overhead + 1 > limit:
             limit += reserved
         if fixed > limit or count > w.max_messages:
-            raise CompactionError("The active request exceeds the memory window.")
+            raise CompactionError("The active request exceeds the context window.")
         hard = before > limit or len(w._messages) > w.max_messages
         if self._deferred and not hard:
             return None

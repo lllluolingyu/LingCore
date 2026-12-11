@@ -55,7 +55,7 @@ async def test_extra_tool_is_private_and_only_allowlisted_tool_ends_turn(
     assert REGISTRY.names() == before
     result = next(e.result for e in events if isinstance(e, ToolResultEvent))
     assert "_end_turn" not in result.model_dump()
-    assert [m.role for m in agent.memory.messages][:3] == ["user", "assistant", "tool"]
+    assert [m.role for m in agent.context.messages][:3] == ["user", "assistant", "tool"]
 
 
 async def test_invalid_terminal_submission_retries_then_finishes_entire_batch(tmp_path):
@@ -220,7 +220,7 @@ async def test_progress_arrives_before_result_and_stop_reaps_every_tool(tmp_path
             for e in seen
             if isinstance(e, ToolProgress)
         )
-        assert not any("step" in m.content for m in agent.memory.messages)
+        assert not any("step" in m.content for m in agent.context.messages)
         assert dispatch_authorization.get() is None
     finally:
         task.cancel()

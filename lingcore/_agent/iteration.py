@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from lingcore._agent.batch import tool_batch
 from lingcore.background import BackgroundInput, ScheduledInput
 from lingcore.composer import ComposeContext
+from lingcore.context import compact_for_request
 from lingcore.errors import (
     INCOMPLETE_FINISH_REASONS,
     CompactionError,
@@ -28,7 +29,6 @@ from lingcore.events import (
 )
 from lingcore.execution import ExecutionOutcome
 from lingcore.ingest import ingest_attachments
-from lingcore.memory import compact_for_request
 from lingcore.message import Message, ToolCall, UserInput
 from lingcore.output_rewrite import replace_reply_text
 from lingcore.plugins import (
@@ -116,24 +116,24 @@ async def _run_turn(
         user_message.name = (
             "schedule" if isinstance(incoming, ScheduledInput) else "monitor"
         )
-    self.memory.add(user_message)
+    self.context.add(user_message)
     self._capture_committed(
         "message", {"role": "user", "content": user_message.content}
     )
     self._turn_user_message = user_message
     self._turn_stats_committed = True
     if self._session_store is not None and self._session_id is not None:
-        # SessionMemory captures the sequence returned by the same SQLite
+        # SessionContext captures the sequence returned by the same SQLite
         # transaction that appended this exact row. A pre-append MAX(seq)
         # estimate could retain/delete the wrong row if another process
         # wrote to the session between those operations.
-        message_seq = getattr(self.memory, "last_sequence", None)
+        message_seq = getattr(self.context, "last_sequence", None)
         if isinstance(message_seq, int) and not isinstance(message_seq, bool):
             self._turn_message_seq = message_seq
             self._turn_stats_seq = message_seq
         else:  # guarded at construction; fail closed if a wrapper misbehaves
             raise RuntimeError(
-                "session-backed memory did not report the committed user sequence"
+                "session-backed context did not report the committed user sequence"
             )
 
     for _ in range(self.max_iters):
@@ -154,25 +154,25 @@ async def _run_turn(
             )
 
         # The live todo list is carried by tool results, which compaction
-        # summarizes away and eviction drops. Memory re-pins this note in
+        # summarizes away and eviction drops. Context re-pins this note in
         # front of whatever survives either, so the model never loses the
         # list while TodoState still holds it. Refreshed every iteration
         # because the previous tool batch may have changed it.
-        set_pinned = getattr(self.memory, "set_pinned_note", None)
+        set_pinned = getattr(self.context, "set_pinned_note", None)
         if callable(set_pinned) and self.todo_state is not None:
             set_pinned(self.todo_state.pinned_note())
 
         schemas = self._effective_tool_schemas()
-        set_turn_index = getattr(self.memory, "set_compaction_turn_index", None)
+        set_turn_index = getattr(self.context, "set_compaction_turn_index", None)
         if callable(set_turn_index):
             set_turn_index(self._turn_index)
         try:
-            with self.recorder.span("memory.compact") as compaction:
-                compaction.attributes["input_messages"] = len(self.memory.messages)
+            with self.recorder.span("context.compact") as compaction:
+                compaction.attributes["input_messages"] = len(self.context.messages)
                 compacted = await compact_for_request(
-                    self.memory, system_prompt, schemas
+                    self.context, system_prompt, schemas
                 )
-                compaction.attributes["output_messages"] = len(self.memory.messages)
+                compaction.attributes["output_messages"] = len(self.context.messages)
         except CompactionError as exc:
             # Keep completed tool calls and their results on this branch.
             error = str(exc)
@@ -194,11 +194,11 @@ async def _run_turn(
         self._turn_index += 1
         self._turn_iterations += 1
 
-        messages = self.memory.render(system_prompt)
+        messages = self.context.render(system_prompt)
         self._capture_committed("prompt", {"system": system_prompt, "tools": schemas})
 
         # --- Stream one assistant turn, recovering from mid-stream loss ---
-        # A turn that fails in flight was never committed to memory, so it
+        # A turn that fails in flight was never committed to context, so it
         # can be re-requested cleanly: discard the partial accumulation,
         # tell the frontend (StreamRetry voids any text it already
         # rendered), back off, and ask again with the same request. An
@@ -348,7 +348,7 @@ async def _run_turn(
                 rewritten = await self.output_rewriter.rewrite(assistant.content)
             final = await self.guardrail.post_output(rewritten)
             replace_reply_text(assistant, final)
-        self.memory.add(assistant)
+        self.context.add(assistant)
         self._capture_committed(
             "message",
             {
@@ -419,7 +419,7 @@ async def _run_turn(
         for notice in self._hooks.drain_notices():
             yield notice
         for result in results:
-            self.memory.add(Message.from_tool_result(result))
+            self.context.add(Message.from_tool_result(result))
             self._capture_committed(
                 "message",
                 {
@@ -450,7 +450,7 @@ async def _run_turn(
                     "per-message media limit; re-run the tool for the ones "
                     "you need, fewer at a time]"
                 )
-            self.memory.add(
+            self.context.add(
                 Message(
                     role="user",
                     content=note,

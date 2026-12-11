@@ -121,7 +121,7 @@ async def test_failed_rewrite_falls_back_without_exposing_partial_text(
         assert [event.text for event in events if isinstance(event, TextDelta)] == [
             "Original reply"
         ]
-        assert agent.memory.messages[-1].content == "Original reply"
+        assert agent.context.messages[-1].content == "Original reply"
     assert "secret-sentinel" not in caplog.text
 
 
@@ -219,7 +219,7 @@ async def test_stop_during_rewrite_rolls_back_and_releases_stream(tmp_path):
             assert isinstance(agent.finalize_cancelled_turn(), TurnCancelled)
             assert editor.closed
             assert not any(isinstance(event, TextDelta | Final) for event in shown)
-            assert [(m.role, m.content) for m in agent.memory.messages] == [
+            assert [(m.role, m.content) for m in agent.context.messages] == [
                 ("user", "question")
             ]
             assert len(store.messages(agent.tool_ctx.session_id)) == 1
@@ -278,7 +278,7 @@ async def test_rewrite_usage_is_accounted_and_request_budget_is_enforced(tmp_pat
         assert isinstance(events[-1], Error)
         assert agent.execution_outcome.status == "budget_exceeded"
         assert editor.calls == []
-        assert [m.role for m in agent.memory.messages] == ["user"]
+        assert [m.role for m in agent.context.messages] == ["user"]
 
 
 @pytest.mark.parametrize("backend", ["anthropic", "openai-responses"])
@@ -325,7 +325,7 @@ async def test_rewritten_native_replay_keeps_reasoning_and_updated_text(
     ) as agent:
         events = [event async for event in agent.run("question")]
         assert events[-1] == Final("Natural reply")
-        saved = agent.memory.messages[-1]
+        saved = agent.context.messages[-1]
         native = getattr(saved, field)
         assert native[0] == original[0]
         assert "Natural reply" in str(native)

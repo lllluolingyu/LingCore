@@ -78,7 +78,7 @@ async def test_compose_called_per_iteration(tmp_path: Path):
     import lingcore.tools.builtin  # noqa: F401
     from lingcore.agent import Agent
     from lingcore.composer import LayeredComposer
-    from lingcore.memory import WindowMemory
+    from lingcore.context import WindowContext
     from lingcore.message import ToolCall
     from lingcore.tools import ToolContext, ToolRegistry
     from tests.fakes import FakeLLMClient, ScriptedTurn
@@ -104,7 +104,7 @@ async def test_compose_called_per_iteration(tmp_path: Path):
         tools=reg,
         tool_ctx=ToolContext(workspace=tmp_path),
         composer=composer,
-        memory=WindowMemory(model="gpt-4o"),
+        context=WindowContext(model="gpt-4o"),
     )
 
     # Write memory AFTER first compose call to verify the second call picks it up.

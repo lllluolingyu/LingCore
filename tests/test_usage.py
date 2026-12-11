@@ -12,6 +12,7 @@ import lingcore.tools.builtin  # noqa: F401  (registers builtins)
 from lingcore.agent import Agent
 from lingcore.composer import StaticComposer
 from lingcore.config import AgentProfile
+from lingcore.context import WindowContext
 from lingcore.errors import LLMStreamError
 from lingcore.events import (
     Final,
@@ -21,7 +22,6 @@ from lingcore.events import (
     UsageReported,
 )
 from lingcore.llm import LLMChunk, LLMClient
-from lingcore.memory import WindowMemory
 from lingcore.message import ToolCall
 from lingcore.tools import REGISTRY, ToolContext, ToolRegistry
 from lingcore.usage import (
@@ -281,7 +281,7 @@ def _agent(llm, meter: UsageMeter, workspace: Path) -> Agent:
         tools=tools,
         tool_ctx=ToolContext(workspace=workspace),
         composer=StaticComposer("s"),
-        memory=WindowMemory(model="gpt-4o"),
+        context=WindowContext(model="gpt-4o"),
         usage_meter=meter,
     )
 

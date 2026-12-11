@@ -218,7 +218,7 @@ async def test_thinking_limit_keeps_provider_hint_in_agent_history(
     async with Agent.from_profile(profile, llm=client) as agent:
         events = [event async for event in agent.run("think")]
         assert "reduce the thinking budget" in events[-1].message
-        assert agent.memory.messages[-1].finish_detail == events[-1].message
+        assert agent.context.messages[-1].finish_detail == events[-1].message
         assert len(requests) == 1
 
 
@@ -303,7 +303,7 @@ async def test_retry_discards_partial_thinking_state(
         == json.loads(requests[1].content)["messages"]
     )
     assistant = next(
-        message for message in agent.memory.render("") if message.role == "assistant"
+        message for message in agent.context.render("") if message.role == "assistant"
     )
     assert assistant.reasoning_content == "kept"
     assert assistant.anthropic_content == [

@@ -23,6 +23,7 @@ from lingcore._agent import dispatch, iteration, lifecycle, run
 from lingcore._agent import profile as profile_builder
 from lingcore.background import BackgroundInbox
 from lingcore.composer import ComposeContext, PromptComposer, StaticComposer
+from lingcore.context import ConversationContext, WindowContext
 from lingcore.events import (
     AgentEvent,
     DelegatedUsageReported,
@@ -41,7 +42,6 @@ from lingcore.media_types import (
     TOTAL_ATTACHMENT_MAX_BYTES,
     decoded_payload_size,
 )
-from lingcore.memory import ShortTermMemory, WindowMemory
 from lingcore.message import Attachment, Message, ToolCall, ToolResult, UserInput
 from lingcore.plugins import (
     TurnEndEvent,
@@ -123,7 +123,7 @@ class Agent:
         tools: ToolRegistry,
         tool_ctx: ToolContext,
         composer: PromptComposer | str | None = None,
-        memory: ShortTermMemory | None = None,
+        context: ConversationContext | None = None,
         guardrail: Guardrail | None = None,
         max_iters: int = 25,
         parallel_tools: bool = True,
@@ -208,7 +208,7 @@ class Agent:
         self.commands = commands if commands is not None else CommandCatalog()
         self._closed = False
         self.composer = composer
-        self.memory: ShortTermMemory = memory or WindowMemory()
+        self.context: ConversationContext = context or WindowContext()
         self.guardrail = guardrail or NoopGuardrail()
         self.max_iters = max_iters
         self.parallel_tools = parallel_tools
@@ -227,18 +227,18 @@ class Agent:
         # into ``agent.usage_meter`` itself.
         self.usage_meter = usage_meter or UsageMeter()
         self._session_store = session_store
-        self._session_lease: SessionLease | None = getattr(self.memory, "lease", None)
+        self._session_lease: SessionLease | None = getattr(self.context, "lease", None)
         self._owned_session_store: SessionStore | None = None
         if session_store is not None and (
             session_id is None
-            or not hasattr(self.memory, "last_sequence")
+            or not hasattr(self.context, "last_sequence")
             or not isinstance(self._session_lease, SessionLease)
             or self._session_lease.session_id != session_id
         ):
             raise ValueError(
-                "session_store requires a session id and leased, sequence-reporting memory"
+                "session_store requires a session id and leased, sequence-reporting context"
             )
-        self.tool_ctx.read_history = getattr(self.memory, "read_history", None)
+        self.tool_ctx.read_history = getattr(self.context, "read_history", None)
         self._turn_index: int = 0
         # Explicit frontend cancellation is a two-step contract: cancel the
         # task driving ``run()``, then call ``finalize_cancelled_turn()`` after
@@ -273,7 +273,7 @@ class Agent:
         # reports them; _finish_turn_stats consumes them exactly once.
         self._turn_clock: TurnClock | None = None
         self._turn_stats_lease: object | None = None
-        self._turn_stats_committed = False  # the user message reached memory
+        self._turn_stats_committed = False  # the user message reached context
         self._turn_stats_seq: int | None = None  # ... and this durable row
         self._turn_trace: SpanScope | None = None
         self._trace_status: Literal[
@@ -285,7 +285,7 @@ class Agent:
         self._turn_iterations = 0
 
     # ------------------------------------------------------------------
-    # Convenience accessor kept for tests that still read .system_prompt
+    # Back-compatible accessor kept for callers using .system_prompt
     # ------------------------------------------------------------------
     @property
     def system_prompt(self) -> str:
@@ -362,7 +362,7 @@ class Agent:
         """Assemble a runnable Agent from a validated profile.
 
         ``session_store``/``session_id`` opt into persistent history: the
-        memory is hydrated from the store (resuming ``session_id`` when given,
+        context is hydrated from the store (resuming ``session_id`` when given,
         else starting a fresh session) and every subsequent message is
         recorded. Opening the store is the composition root's job — see
         ``lingcore.sessions.open_store``. ``vision_llm`` overrides the

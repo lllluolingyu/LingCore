@@ -62,15 +62,15 @@ from lingcore._sessions.models import (
     new_session_id,
     trim_dangling,
 )
+from lingcore.context import compact_for_request
 from lingcore.errors import ConfigError
 from lingcore.events import Compacted
-from lingcore.memory import compact_for_request
 from lingcore.message import Message
 from lingcore.session_leases import SessionLease
 
 if TYPE_CHECKING:
     from lingcore.config import AgentProfile
-    from lingcore.memory import ShortTermMemory
+    from lingcore.context import ConversationContext
 
 
 __all__ = [
@@ -85,7 +85,7 @@ __all__ = [
     "new_session_id",
     "trim_dangling",
     "SessionStore",
-    "SessionMemory",
+    "SessionContext",
     "attach_session",
     "open_store",
 ]
@@ -115,16 +115,16 @@ class SessionStore(SessionEvents):
         return fork_session(self, session_id, through_seq=through_seq, title=title)
 
 
-class SessionMemory:
-    """A ``ShortTermMemory`` that mirrors every ``add`` into a SessionStore.
+class SessionContext:
+    """A ``ConversationContext`` that mirrors every ``add`` into a SessionStore.
 
-    Wraps a ``WindowMemory``: rendering (and its window trimming) is untouched,
+    Wraps a ``WindowContext``: rendering (and its window trimming) is untouched,
     while the store keeps the *full* history regardless of the window.
     """
 
     def __init__(
         self,
-        inner: "ShortTermMemory",
+        inner: "ConversationContext",
         store: SessionStore,
         session_id: str,
         *,
@@ -148,7 +148,7 @@ class SessionMemory:
         self._inner.add(message)
 
     def close(self) -> None:
-        """Release ownership after the driver has stopped using this memory."""
+        """Release ownership after the driver has stopped using this context."""
         self._store.release_session(self.lease)
 
     def replace(self, messages: list[Message]) -> None:
@@ -212,9 +212,9 @@ class SessionMemory:
         turn_index = self._compaction_turn_index
         self._compaction_turn_index = None
         original = self._inner.messages
-        from lingcore.memory import SummarizingMemory
+        from lingcore.context import SummarizingContext
 
-        if isinstance(self._inner, SummarizingMemory) and any(
+        if isinstance(self._inner, SummarizingContext) and any(
             tool.get("function", {}).get("name") == "history_read" for tool in tools
         ):
             sequences = {id(msg): seq for seq, msg in self._canonical.items()}
@@ -268,11 +268,11 @@ class SessionMemory:
 
 
 def attach_session(
-    inner: "ShortTermMemory", store: SessionStore, session_id: str | None
-) -> tuple[SessionMemory, str, int]:
+    inner: "ConversationContext", store: SessionStore, session_id: str | None
+) -> tuple[SessionContext, str, int]:
     """Hydrate ``inner`` from the store and wrap it for recording.
 
-    Returns ``(memory, session_id, restored_turn_index)``. A fresh id (or an
+    Returns ``(context, session_id, restored_turn_index)``. A fresh id (or an
     id with no stored row yet) yields an empty replay — the row appears with
     the first appended message. ``restored_turn_index`` is the number of
     stored assistant messages: the loop appends exactly one per iteration, so
@@ -288,27 +288,27 @@ def attach_session(
 
 
 def _hydrate_session(
-    inner: "ShortTermMemory", store: SessionStore, sid: str, lease: SessionLease
-) -> tuple[SessionMemory, str, int]:
+    inner: "ConversationContext", store: SessionStore, sid: str, lease: SessionLease
+) -> tuple[SessionContext, str, int]:
     snapshot = store.latest_compaction(sid)
     after = snapshot.message_seq if snapshot is not None else -1
     tail = _trim_dangling_records(store.message_records(sid, after_seq=after))
-    memory = SessionMemory(inner, store, sid, lease=lease)
+    context = SessionContext(inner, store, sid, lease=lease)
     replayed: list[Message] = []
     turn_index = 0
     if snapshot is not None:
         replayed.extend(snapshot.messages)
-        memory._canonical.update(
+        context._canonical.update(
             zip(snapshot.retained_seqs, snapshot.messages[1:], strict=True)
         )
         turn_index = snapshot.turn_index
     for record in tail:
         replayed.append(record.message)
-        memory._canonical[record.seq] = record.message
+        context._canonical[record.seq] = record.message
         turn_index += record.message.role == "assistant"
     inner.replace(replayed)
     store.heartbeat_session(lease)
-    return memory, sid, turn_index
+    return context, sid, turn_index
 
 
 def open_store(

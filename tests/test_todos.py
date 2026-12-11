@@ -10,9 +10,9 @@ import pytest
 
 from lingcore.agent import Agent
 from lingcore.config import AgentProfile
+from lingcore.context import SummarizingContext, WindowContext
 from lingcore.errors import ConfigError, ToolError
 from lingcore.events import Final, TodoUpdated, ToolResultEvent
-from lingcore.memory import SummarizingMemory, WindowMemory
 from lingcore.message import Message, ToolCall
 from lingcore.sessions import SessionStore, new_session_id
 from lingcore.todos import (
@@ -155,7 +155,7 @@ async def test_todos_persist_and_restore_on_resume(tmp_path: Path):
         llm = FakeLLMClient([_write("c1", ("plan", "completed")), ScriptedTurn("ok")])
         agent = Agent.from_profile(profile, llm=llm, session_store=store)
         await _drain(agent, "go")
-        sid = agent.memory.session_id  # type: ignore[attr-defined]
+        sid = agent.context.session_id  # type: ignore[attr-defined]
         assert [i.content for i in store.latest_todos(sid)] == ["plan"]
 
         await agent.aclose()
@@ -172,7 +172,7 @@ async def test_stop_restores_the_pre_turn_list(tmp_path: Path):
         llm = FakeLLMClient([_write("c1", ("old", "pending")), ScriptedTurn("ok")])
         agent = Agent.from_profile(profile, llm=llm, session_store=store)
         await _drain(agent, "first")
-        sid = agent.memory.session_id  # type: ignore[attr-defined]
+        sid = agent.context.session_id  # type: ignore[attr-defined]
 
         async def hang(command: str) -> bool:
             await asyncio.sleep(10)
@@ -251,8 +251,8 @@ class _Summarizer:
 
 
 async def test_compaction_pins_the_todo_list():
-    window = WindowMemory(max_messages=100, max_tokens=450)
-    memory = SummarizingMemory(
+    window = WindowContext(max_messages=100, max_tokens=450)
+    memory = SummarizingContext(
         window, _Summarizer(), compact_at_ratio=0.5, keep_recent_ratio=0.2
     )
     for i in range(12):
@@ -276,7 +276,7 @@ async def test_compaction_pins_the_todo_list():
 
 
 def test_eviction_repins_the_note_and_keeps_the_prefix_stable():
-    window = WindowMemory(max_messages=1000, max_tokens=400, evict_to_ratio=0.5)
+    window = WindowContext(max_messages=1000, max_tokens=400, evict_to_ratio=0.5)
     previous = window.render("sys")
     evictions = 0
     for i in range(60):
@@ -299,7 +299,7 @@ def test_eviction_repins_the_note_and_keeps_the_prefix_stable():
 
 async def test_evicted_todo_result_stays_visible_to_the_model(tmp_path: Path):
     profile = _profile(tmp_path)
-    profile.memory.max_messages = 4
+    profile.context.max_messages = 4
     llm = FakeLLMClient(
         [
             _write("c1", ("inspect", "completed"), ("fix", "in_progress")),

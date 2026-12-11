@@ -32,8 +32,8 @@ TOTAL_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024
 # never become unloadable over this field.
 FALLBACK_TEXT_MAX_CHARS = 300_000
 # Max characters of a text attachment inlined into the prompt at ingest. Sized
-# so an inlined file (~chars/4 tokens) fits the default ``memory.max_tokens``
-# budget with room for history; raise ``memory.max_tokens`` for heavy text work.
+# so an inlined file (~chars/4 tokens) fits the default ``context.max_tokens``
+# budget with room for history; raise ``context.max_tokens`` for heavy text work.
 TEXT_INLINE_MAX_CHARS = 32_768
 
 # A conservative ``type/subtype`` shape for the free-form media types text and

@@ -37,8 +37,8 @@ async def test_background_run_cancels_when_anchor_is_edited(tmp_path):
     with SessionStore(tmp_path / "sessions.db") as store:
         agent, supervisor = build(tmp_path, store=store)
         agent.background.enabled = True
-        agent.memory.add(Message(role="user", content="original"))
-        agent.memory.add(Message(role="assistant", content="starting"))
+        agent.context.add(Message(role="user", content="original"))
+        agent.context.add(Message(role="assistant", content="starting"))
         handle = supervisor.new_run(background=True)
         started, reaped = asyncio.Event(), asyncio.Event()
 
@@ -104,8 +104,8 @@ async def test_retention_never_prunes_interrupted_runs(tmp_path):
 async def test_fork_can_read_ancestral_runs_but_cannot_mutate(tmp_path):
     with SessionStore(tmp_path / "sessions.db") as store:
         agent, supervisor = build(tmp_path, store=store)
-        agent.memory.add(Message(role="user", content="original"))
-        agent.memory.add(Message(role="assistant", content="finished"))
+        agent.context.add(Message(role="user", content="original"))
+        agent.context.add(Message(role="assistant", content="finished"))
         handle = supervisor.new_run()
         handle.record.status = "completed"
         supervisor.journal.save(handle.record)

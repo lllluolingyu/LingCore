@@ -173,7 +173,7 @@ class Supervisor:
             if request is not None
             else ((user.input_text or user.content) if user else "")
         )
-        anchor = getattr(self.parent.memory, "last_sequence", None)
+        anchor = getattr(self.parent.context, "last_sequence", None)
         record = RunRecord(
             id="r-" + uuid4().hex,
             parent_session_id=self.parent._session_id,

@@ -33,7 +33,7 @@ async def test_stop_during_model_and_busy_commands(tmp_path, monkeypatch):
             assert "running" in sender.sent[-1][1]
         await bridge.handle_message(message("om_stop", "/stop"))
         assert not runtime.agent.turn_pending_finalization
-        assert [(m.role, m.content) for m in runtime.agent.memory.messages] == [
+        assert [(m.role, m.content) for m in runtime.agent.context.messages] == [
             ("user", "hello")
         ]
         assert any("Stopped" in text for _, text in sender.sent)
@@ -86,7 +86,7 @@ async def test_stop_during_final_delivery_preserves_committed_reply(
             "reply",
             "The turn had already completed.",
         ]
-        assert len((await bridge.runtime_for(message())).agent.memory.messages) == 2
+        assert len((await bridge.runtime_for(message())).agent.context.messages) == 2
     finally:
         gate.set()
         await bridge.shutdown()

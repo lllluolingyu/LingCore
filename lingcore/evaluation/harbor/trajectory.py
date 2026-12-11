@@ -31,7 +31,7 @@ def export_trajectory(
             if (
                 record.name
                 in {
-                    "memory.compact",
+                    "context.compact",
                     "turn.rollback",
                     "execution.outcome",
                     "retry.backoff",

@@ -9,10 +9,10 @@ from contextlib import contextmanager
 import pytest
 
 from lingcore.agent import Agent
+from lingcore.context import WindowContext
 from lingcore.errors import SessionError
 from lingcore.events import Error
 from lingcore.llm import LLMChunk
-from lingcore.memory import WindowMemory
 from lingcore.message import Message
 from lingcore.sessions import SessionStore, attach_session, new_session_id
 from tests.fakes import FakeLLMClient, ScriptedTurn
@@ -31,7 +31,7 @@ def worker(path, sid, pipe):
         pipe.send("ready")
         pipe.recv()
         try:
-            memory, _, _ = attach_session(WindowMemory(), store, sid)
+            memory, _, _ = attach_session(WindowContext(), store, sid)
         except SessionError:
             pipe.send("busy")
             return
@@ -117,7 +117,7 @@ def test_takeover_fences_other_process_and_stale_release(tmp_path):
         assert ask(pipe, "attach") == "owned"
         assert ask(pipe, "append") == "ok"
         with pytest.raises(SessionError, match="fork_session"):
-            attach_session(WindowMemory(), store, sid)
+            attach_session(WindowContext(), store, sid)
         for operation in (
             lambda: store.append(sid, Message.user("intruder")),
             lambda: store.truncate_after(sid, -1),
@@ -132,7 +132,7 @@ def test_takeover_fences_other_process_and_stale_release(tmp_path):
         child = store.fork_session(sid)
         assert child.id != sid
         expire(path, sid)
-        memory, _, _ = attach_session(WindowMemory(), store, sid)
+        memory, _, _ = attach_session(WindowContext(), store, sid)
         assert memory.lease.epoch == 2
         memory.add(Message.assistant(content="replacement"))
         before = store.message_records(sid)
@@ -154,7 +154,7 @@ def test_crashed_process_requires_expiry_then_allows_recovery(tmp_path):
         with pytest.raises(SessionError, match="already attached"):
             store.acquire_session(sid)
         expire(path, sid)
-        memory, _, _ = attach_session(WindowMemory(), store, sid)
+        memory, _, _ = attach_session(WindowContext(), store, sid)
         assert [m.content for m in memory.messages] == ["worker"]
         assert memory.lease.epoch == 2
 
@@ -162,7 +162,7 @@ def test_crashed_process_requires_expiry_then_allows_recovery(tmp_path):
 def test_expired_lease_cannot_renew_or_mutate_without_takeover(tmp_path):
     path, sid = tmp_path / "sessions.db", new_session_id()
     with SessionStore(path) as store:
-        memory, _, _ = attach_session(WindowMemory(), store, sid)
+        memory, _, _ = attach_session(WindowContext(), store, sid)
         expire(path, sid)
         with pytest.raises(SessionError, match="lease was lost"):
             store.heartbeat_session(memory.lease)
@@ -204,7 +204,7 @@ async def test_edit_rebuild_fences_old_agent_and_its_late_close(tmp_path):
         )
         async for _ in old.run("question"):
             pass
-        sid = old.memory.session_id
+        sid = old.context.session_id
         store.rewind_to_user_message(sid, 0)
         new = Agent.from_profile(
             profile,
@@ -232,7 +232,7 @@ def test_failed_hydration_releases_lease(tmp_path, monkeypatch):
 
         monkeypatch.setattr(store, "latest_compaction", fail)
         with pytest.raises(RuntimeError):
-            attach_session(WindowMemory(), store, sid)
+            attach_session(WindowContext(), store, sid)
         assert store.acquire_session(sid).epoch == 2
 
 
@@ -309,7 +309,7 @@ async def test_stop_after_takeover_preserves_replacement_messages(tmp_path):
 
         task = asyncio.create_task(drive())
         await asyncio.wait_for(entered.wait(), 5)
-        sid = old.memory.session_id
+        sid = old.context.session_id
         expire(path, sid)
         new = Agent.from_profile(
             profile,

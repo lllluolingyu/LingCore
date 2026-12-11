@@ -114,7 +114,7 @@ async def test_cut_off_batch_runs_no_tools_even_with_complete_json(tmp_path):
         llm, registry, ToolContext(workspace=tmp_path), system_prompt="test"
     ) as agent:
         events = [e async for e in agent.run("go")]
-        assert not agent.memory.messages[-1].tool_calls
+        assert not agent.context.messages[-1].tool_calls
     assert not ran
     assert isinstance(events[-1], Error)
     assert "2 tool call(s) were not run" in events[-1].message
@@ -154,7 +154,7 @@ async def test_stop_during_incomplete_turn_end_keeps_committed_outcome(tmp_path)
         await task
     terminal = agent.finalize_cancelled_turn()
     assert isinstance(terminal, Error) and terminal.finish_reason == "length"
-    assert agent.memory.messages[-1] == Message.assistant(
+    assert agent.context.messages[-1] == Message.assistant(
         "partial", finish_reason="length", finish_detail=terminal.message
     )
     assert terminal.partial_content == "partial"
@@ -187,4 +187,4 @@ async def test_incomplete_reply_is_guarded_before_commit_and_resume(tmp_path, gu
         async with Agent.from_profile(
             profile, llm=FakeLLMClient([]), session_store=store, session_id=sid
         ) as resumed:
-            assert resumed.memory.messages[-1].content == guarded
+            assert resumed.context.messages[-1].content == guarded

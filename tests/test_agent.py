@@ -7,6 +7,7 @@ import base64
 import lingcore.tools.builtin  # noqa: F401  (registers builtins)
 from lingcore.agent import Agent
 from lingcore.composer import StaticComposer
+from lingcore.context import WindowContext
 from lingcore.events import (
     Error,
     Final,
@@ -14,7 +15,6 @@ from lingcore.events import (
     ToolCallStarted,
     ToolResultEvent,
 )
-from lingcore.memory import WindowMemory
 from lingcore.message import Attachment, Message, ToolCall, UserInput
 from lingcore.modality import MediaAdapter
 from lingcore.tools import ToolContext, ToolOutput, ToolRegistry, tool
@@ -123,14 +123,14 @@ async def test_tool_output_attachments_are_hoisted(workspace):
         tools=local_reg,
         tool_ctx=ToolContext(workspace=workspace),
         composer=StaticComposer("sys"),
-        memory=WindowMemory(model="gpt-4o"),
+        context=WindowContext(model="gpt-4o"),
     )
     events = await _drain(agent, "test")
     tool_results = [e for e in events if isinstance(e, ToolResultEvent)]
     assert tool_results[0].result.content == "attached pic"
     assert len(tool_results[0].result.attachments) == 1
 
-    user_msgs = [m for m in agent.memory.messages if m.role == "user"]
+    user_msgs = [m for m in agent.context.messages if m.role == "user"]
     assert len(user_msgs) == 2
     assert user_msgs[1].name == "media"
     assert len(user_msgs[1].attachments) == 1
@@ -171,12 +171,12 @@ async def test_hoist_caps_aggregate_attachments(workspace):
         tools=local_reg,
         tool_ctx=ToolContext(workspace=workspace),
         composer=StaticComposer("sys"),
-        memory=WindowMemory(model="gpt-4o"),
+        context=WindowContext(model="gpt-4o"),
     )
     events = await _drain(agent, "go")
     assert isinstance(events[-1], Final)  # the turn completed
 
-    hoist = [m for m in agent.memory.messages if m.name == "media"][0]
+    hoist = [m for m in agent.context.messages if m.name == "media"][0]
     assert len(hoist.attachments) == MAX_ATTACHMENTS
     assert "1 attachment(s) dropped" in hoist.content
 
@@ -210,11 +210,11 @@ async def test_hoist_caps_aggregate_total_bytes(workspace, monkeypatch):
         tools=local_reg,
         tool_ctx=ToolContext(workspace=workspace),
         composer=StaticComposer("sys"),
-        memory=WindowMemory(model="gpt-4o"),
+        context=WindowContext(model="gpt-4o"),
     )
     events = await _drain(agent, "go")
     assert isinstance(events[-1], Final)
-    hoist = [m for m in agent.memory.messages if m.name == "media"][0]
+    hoist = [m for m in agent.context.messages if m.name == "media"][0]
     assert len(hoist.attachments) == 1
     assert "dropped" in hoist.content
 
@@ -233,7 +233,7 @@ async def test_modality_fallback_prepares_user_attachments(workspace):
     )
     events = await _drain(agent, UserInput(text="read this", attachments=[att]))
     assert isinstance(events[-1], Final)
-    user = [m for m in agent.memory.messages if m.role == "user"][0]
+    user = [m for m in agent.context.messages if m.role == "user"][0]
     assert user.input_text == "read this"
     assert "hidden rent figure" in user.attachments[0].fallback_text
     # The model-facing copy carried it too (FakeLLM records Message objects).
@@ -264,12 +264,12 @@ async def test_modality_fallback_prepares_hoisted_tool_media(workspace):
         tools=local_reg,
         tool_ctx=ToolContext(workspace=workspace),
         composer=StaticComposer("sys"),
-        memory=WindowMemory(model="gpt-4o"),
+        context=WindowContext(model="gpt-4o"),
         media_adapter=adapter,
     )
     events = await _drain(agent, "get the doc")
     assert isinstance(events[-1], Final)
-    hoist = [m for m in agent.memory.messages if m.name == "media"][0]
+    hoist = [m for m in agent.context.messages if m.name == "media"][0]
     assert "quarterly numbers" in hoist.attachments[0].fallback_text
 
 
@@ -279,7 +279,7 @@ async def test_no_adapter_leaves_attachments_untouched(workspace):
     png = base64.b64encode(b"\x89PNG\r\n\x1a\nrest").decode("ascii")
     att = Attachment(kind="image", media_type="image/png", data=png, name="p.png")
     await _drain(agent, UserInput(text="look", attachments=[att]))
-    user = [m for m in agent.memory.messages if m.role == "user"][0]
+    user = [m for m in agent.context.messages if m.role == "user"][0]
     assert user.attachments[0] is att
     assert user.attachments[0].fallback_text is None
 

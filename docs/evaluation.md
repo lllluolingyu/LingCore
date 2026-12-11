@@ -150,6 +150,11 @@ lingcore eval resolve my-eval/suite.yaml --lock my-eval/with-world.lock.json
 lingcore eval validate --lock my-eval/with-world.lock.json
 ```
 
+The same applies to the rename of the profile's `memory:` section to
+`context:`: profile identity records the new field name, so locks resolved
+before it report drift on `context.*`/`memory.*`. Rename the profile section
+and resolve a new lock; do not edit the old one.
+
 Use `--replace` only when intentionally replacing an unused development lock.
 Native evaluations start with isolated execution state: host snapshots in the
 source profile's `.lingcore/world.md` are not copied into the measured prompt or

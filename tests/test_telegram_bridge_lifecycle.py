@@ -118,7 +118,7 @@ async def test_stop_after_checkpoint_finalizes_and_keeps_user_message(
     )
 
     assert runtime.agent.turn_pending_finalization is False
-    assert [(m.role, m.content) for m in runtime.agent.memory.messages] == [
+    assert [(m.role, m.content) for m in runtime.agent.context.messages] == [
         ("user", "long")
     ]
     assert any("stopped by user" in text for _, text in sender.sent)
@@ -155,7 +155,7 @@ async def test_stop_during_final_delivery_waits_for_committed_reply(
     await final_started.wait()
     runtime = await bridge.runtime_for(11, 11, sender)
     assert [
-        (message.role, message.content) for message in runtime.agent.memory.messages
+        (message.role, message.content) for message in runtime.agent.context.messages
     ] == [
         ("user", "question"),
         ("assistant", "authoritative response"),
@@ -176,7 +176,7 @@ async def test_stop_during_final_delivery_waits_for_committed_reply(
     assert "authoritative response" in sender.messages.values()
     assert any("already completed" in text for _, text in sender.sent)
     assert not any("before the agent turn began" in text for _, text in sender.sent)
-    session_id = runtime.agent.memory.session_id
+    session_id = runtime.agent.context.session_id
     assert [
         (message.role, message.content)
         for message in runtime.store.messages(session_id)
@@ -207,7 +207,7 @@ async def test_renderer_failure_falls_back_without_rolling_back_turn(
 
     runtime = await bridge.runtime_for(11, 11, sender)
     assert [
-        (message.role, message.content) for message in runtime.agent.memory.messages
+        (message.role, message.content) for message in runtime.agent.context.messages
     ] == [
         ("user", "question"),
         ("assistant", "complete response"),
@@ -218,7 +218,7 @@ async def test_renderer_failure_falls_back_without_rolling_back_turn(
         sum("Live Telegram updates were interrupted" in text for _, text in sender.sent)
         == 1
     )
-    session_id = runtime.agent.memory.session_id
+    session_id = runtime.agent.context.session_id
     assert [
         (message.role, message.content)
         for message in runtime.store.messages(session_id)
@@ -250,10 +250,10 @@ async def test_corrupt_active_session_self_heals_for_messages_and_new(
 
     eleven = await bridge.runtime_for(11, 11, sender)
     twenty_two = await bridge.runtime_for(22, 22, sender)
-    assert is_session_id(eleven.agent.memory.session_id)
-    assert is_session_id(twenty_two.agent.memory.session_id)
-    assert bridge._state.active_session(11) == eleven.agent.memory.session_id
-    assert bridge._state.active_session(22) == twenty_two.agent.memory.session_id
+    assert is_session_id(eleven.agent.context.session_id)
+    assert is_session_id(twenty_two.agent.context.session_id)
+    assert bridge._state.active_session(11) == eleven.agent.context.session_id
+    assert bridge._state.active_session(22) == twenty_two.agent.context.session_id
     assert any("Started session" in text for _, text in sender.sent)
     assert not any(
         "Could not start your LingCore runtime" in text for _, text in sender.sent

@@ -144,7 +144,7 @@ async def test_tool_limits_abort_batch_without_retry_or_dispatch(
     assert "tool call response was truncated" in events[-1].message
     assert "2 tool call(s) were not run" in events[-1].message
     assert len(requests) == 1
-    partial = agent.memory.messages[-1]
+    partial = agent.context.messages[-1]
     assert partial.finish_reason == client._map_finish_reason(reason)
     assert not partial.tool_calls and partial.anthropic_content is None
     assert seen == [TokenUsage("served-model", 12, 9)]

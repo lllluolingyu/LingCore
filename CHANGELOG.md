@@ -5,6 +5,26 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** short-term conversation context is now named `context`, so
+  "memory" refers only to persistent `memory.md`. The profile section is
+  `context:` (was `memory:`), a role's limits are `context_window:` (was
+  `memory:`), and the module, classes and attribute are `lingcore.context`,
+  `ContextCfg`, `WindowContext`/`SummarizingContext`/`SessionContext` and
+  `Agent.context` (`Agent(context=...)`). The old names are removed, not
+  aliased: a `memory:` profile or role section fails validation, and
+  `lingcore.memory`, `MemoryCfg`, `ShortTermMemory`/`WindowMemory`/
+  `SummarizingMemory`/`SessionMemory` and `Agent.memory` no longer exist.
+- **Breaking:** traces and Harbor ATIF trajectories record compaction as the
+  `context.compact` span (was `memory.compact`). Journals written before the
+  rename no longer contribute compaction events to ATIF projections.
+- Evaluation profile identity now records the `context` field instead of
+  `memory`, so every lock resolved before this change reports profile drift.
+  Keep old locks for historical jobs and resolve a new lock for further runs.
+- LingChat requires a core with this rename and the typed `SessionBusyError`;
+  its fallbacks for older 0.7.x cores are removed.
+
 ## [0.7.0] - 2026-11-15
 
 ### Fixed

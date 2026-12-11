@@ -1,4 +1,4 @@
-"""Tests for WindowMemory (M3) — focus on block-aware trimming."""
+"""Tests for WindowContext (M3) — focus on block-aware trimming and compat aliases."""
 
 from __future__ import annotations
 
@@ -9,22 +9,22 @@ import tiktoken
 import tiktoken.load
 import tiktoken.registry
 
-import lingcore.memory as memory_module
-from lingcore.memory import WindowMemory
+import lingcore.context as context_module
+from lingcore.context import WindowContext
 from lingcore.message import Message, ToolCall, ToolResult
 
 
 def test_render_prepends_system():
-    mem = WindowMemory(model="gpt-4o")
-    mem.add(Message.user("hi"))
-    rendered = mem.render("SYS")
+    ctx = WindowContext(model="gpt-4o")
+    ctx.add(Message.user("hi"))
+    rendered = ctx.render("SYS")
     assert rendered[0].role == "system"
     assert rendered[0].content == "SYS"
     assert rendered[1].content == "hi"
 
 
 def test_anthropic_thinking_counts_opaque_state_without_duplicate_summary():
-    memory = WindowMemory(model="local/offline")
+    ctx = WindowContext(model="local/offline")
     snapshot = [
         {"type": "thinking", "thinking": "a" * 40, "signature": "s" * 80},
         {"type": "redacted_thinking", "data": "r" * 160},
@@ -34,9 +34,9 @@ def test_anthropic_thinking_counts_opaque_state_without_duplicate_summary():
     with_summary = Message.assistant(
         "ok", reasoning_content="a" * 40, anthropic_content=snapshot
     )
-    assert memory._tokens(message) > 70
-    assert memory._tokens(with_summary) == memory._tokens(message)
-    assert memory._tokens(Message.assistant("ok")) < memory._tokens(message)
+    assert ctx._tokens(message) > 70
+    assert ctx._tokens(with_summary) == ctx._tokens(message)
+    assert ctx._tokens(Message.assistant("ok")) < ctx._tokens(message)
 
 
 def test_encoding_is_lazy_and_offline_failure_uses_estimate(monkeypatch):
@@ -46,15 +46,15 @@ def test_encoding_is_lazy_and_offline_failure_uses_estimate(monkeypatch):
         calls.append(model)
         raise OSError("encoding cache unavailable")
 
-    monkeypatch.setattr(memory_module, "_encoding", unavailable)
-    mem = WindowMemory(model="local/offline")
-    mem.add(Message.user("hello"))
+    monkeypatch.setattr(context_module, "_encoding", unavailable)
+    ctx = WindowContext(model="local/offline")
+    ctx.add(Message.user("hello"))
 
     assert calls == []  # construction never resolves/downloads a vocabulary
-    rendered = mem.render("system")
+    rendered = ctx.render("system")
     assert calls == ["local/offline"]
     assert rendered[-1].content == "hello"
-    assert mem._tokens(rendered[-1]) > 0
+    assert ctx._tokens(rendered[-1]) > 0
     assert calls == ["local/offline"]  # failed resolution is not retried
 
 
@@ -73,16 +73,16 @@ def test_cold_encoding_never_downloads(monkeypatch, tmp_path, model, cache_state
             (tmp_path / hashlib.sha1(url.encode()).hexdigest()).write_bytes(b"bad")
 
     def forbidden_download(*args, **kwargs):
-        pytest.fail("memory counting must never download a tokenizer vocabulary")
+        pytest.fail("context counting must never download a tokenizer vocabulary")
 
     monkeypatch.setattr(tiktoken.load, "read_file", forbidden_download)
-    mem = WindowMemory(model=model)
-    mem.add(Message.user("hello"))
+    ctx = WindowContext(model=model)
+    ctx.add(Message.user("hello"))
 
-    assert mem.render("system")[-1].content == "hello"
-    assert mem._text_tokens("hello") == 2
-    assert mem._text_tokens("你好世界") == 3
-    assert mem._text_tokens("") == 0
+    assert ctx.render("system")[-1].content == "hello"
+    assert ctx._text_tokens("hello") == 2
+    assert ctx._text_tokens("你好世界") == 3
+    assert ctx._text_tokens("") == 0
 
 
 def _byte_encoding():
@@ -97,7 +97,7 @@ def _byte_encoding():
 
 def test_cold_encoding_does_not_invoke_constructor(monkeypatch):
     def forbidden_constructor():
-        pytest.fail("memory counting must not initialize tokenizer plugins")
+        pytest.fail("context counting must not initialize tokenizer plugins")
 
     monkeypatch.setattr(tiktoken.registry, "ENCODINGS", {})
     monkeypatch.setattr(
@@ -106,49 +106,49 @@ def test_cold_encoding_does_not_invoke_constructor(monkeypatch):
         {"o200k_base": forbidden_constructor},
     )
 
-    assert WindowMemory(model="gpt-4o")._text_tokens("hello") == 2
+    assert WindowContext(model="gpt-4o")._text_tokens("hello") == 2
 
 
 @pytest.mark.parametrize(
     ("model", "encoding_name"),
     [("gpt-4o", "o200k_base"), ("local/offline", "cl100k_base")],
 )
-def test_memory_reuses_loaded_encoding(monkeypatch, model, encoding_name):
+def test_context_reuses_loaded_encoding(monkeypatch, model, encoding_name):
     monkeypatch.setattr(
         tiktoken.registry, "ENCODINGS", {encoding_name: _byte_encoding()}
     )
-    mem = WindowMemory(model=model)
+    ctx = WindowContext(model=model)
 
-    assert mem._text_tokens("hello") == 5
-    assert mem._text_tokens("你好世界") == 12
+    assert ctx._text_tokens("hello") == 5
+    assert ctx._text_tokens("你好世界") == 12
 
 
 def test_special_token_spelling_is_counted_as_ordinary_text(monkeypatch):
     monkeypatch.setattr(
         tiktoken.registry, "ENCODINGS", {"o200k_base": _byte_encoding()}
     )
-    mem = WindowMemory(model="gpt-4o")
+    ctx = WindowContext(model="gpt-4o")
     literal = "<|endoftext|>"
-    mem.add(Message.user(literal))
-    mem.add(
+    ctx.add(Message.user(literal))
+    ctx.add(
         Message.assistant(
             content=literal,
             tool_calls=[ToolCall(id="c1", name="echo", arguments={"text": literal})],
         )
     )
-    mem.add(
+    ctx.add(
         Message.from_tool_result(ToolResult(call_id="c1", name="echo", content=literal))
     )
 
-    assert mem._text_tokens(literal) == 13
-    assert [message.content for message in mem.render(literal)] == [literal] * 4
+    assert ctx._text_tokens(literal) == 13
+    assert [message.content for message in ctx.render(literal)] == [literal] * 4
 
 
 def test_message_count_cap_keeps_recent():
-    mem = WindowMemory(max_messages=2, model="gpt-4o")
+    ctx = WindowContext(max_messages=2, model="gpt-4o")
     for i in range(5):
-        mem.add(Message.user(f"m{i}"))
-    rendered = mem.render("SYS")
+        ctx.add(Message.user(f"m{i}"))
+    rendered = ctx.render("SYS")
     # system + at most 2 most-recent user blocks
     bodies = [m.content for m in rendered if m.role == "user"]
     assert bodies == ["m3", "m4"]
@@ -156,17 +156,17 @@ def test_message_count_cap_keeps_recent():
 
 def test_tool_block_never_orphaned():
     """A tool result must never be kept without its assistant tool_call."""
-    mem = WindowMemory(max_messages=2, model="gpt-4o")
-    mem.add(Message.user("old"))
+    ctx = WindowContext(max_messages=2, model="gpt-4o")
+    ctx.add(Message.user("old"))
     call = ToolCall(id="c1", name="read_file", arguments={"path": "a"})
-    mem.add(Message.assistant(content="", tool_calls=[call]))
-    mem.add(
+    ctx.add(Message.assistant(content="", tool_calls=[call]))
+    ctx.add(
         Message.from_tool_result(
             ToolResult(call_id="c1", name="read_file", content="x")
         )
     )
 
-    rendered = mem.render("SYS")
+    rendered = ctx.render("SYS")
     # If a tool message is present, the message before it must carry tool_calls.
     for i, m in enumerate(rendered):
         if m.role == "tool":
@@ -175,9 +175,9 @@ def test_tool_block_never_orphaned():
 
 
 def test_keeps_at_least_one_block_even_over_budget():
-    mem = WindowMemory(max_messages=1, max_tokens=1, model="gpt-4o")
-    mem.add(Message.user("a very long message that exceeds the tiny token budget"))
-    rendered = mem.render("SYS")
+    ctx = WindowContext(max_messages=1, max_tokens=1, model="gpt-4o")
+    ctx.add(Message.user("a very long message that exceeds the tiny token budget"))
+    rendered = ctx.render("SYS")
     # system + the single block (we never return an empty conversation)
     assert any(m.role == "user" for m in rendered)
 
@@ -187,13 +187,13 @@ def test_attachment_estimates_flat_and_fallback_text():
 
     from lingcore.message import Attachment
 
-    mem = WindowMemory(model="gpt-4o")
+    ctx = WindowContext(model="gpt-4o")
     png = base64.b64encode(b"\x89PNG\r\n\x1a\nrest").decode("ascii")
     plain = Attachment(kind="image", media_type="image/png", data=png)
     converted = plain.model_copy(update={"fallback_text": "x" * 40_000})
 
-    flat = mem._tokens(Message.user("m", attachments=[plain]))
-    with_text = mem._tokens(Message.user("m", attachments=[converted]))
+    flat = ctx._tokens(Message.user("m", attachments=[plain]))
+    with_text = ctx._tokens(Message.user("m", attachments=[converted]))
     assert flat >= 1_000  # flat per-image estimate
     # A large fallback may be what actually goes on the wire: the estimate
     # must grow with it (40k chars ≈ 10k tokens > the flat 1k).
@@ -203,66 +203,66 @@ def test_attachment_estimates_flat_and_fallback_text():
 # --- prefix-stable (cache-aware) eviction ---------------------------------
 
 
-def _render_bodies(mem, sys="SYS"):
-    return [(m.role, m.content) for m in mem.render(sys) if m.role != "system"]
+def _render_bodies(ctx, sys="SYS"):
+    return [(m.role, m.content) for m in ctx.render(sys) if m.role != "system"]
 
 
 def test_tool_loop_renders_are_append_only():
     """Within a turn (under the cap) each render extends the previous as a
     prefix — the property that makes the tool-call loop cache-hit."""
-    mem = WindowMemory(max_tokens=5_000, model="gpt-4o")  # generous: no eviction
-    mem.add(Message.user("do a task"))
-    prev = _render_bodies(mem)
+    ctx = WindowContext(max_tokens=5_000, model="gpt-4o")  # generous: no eviction
+    ctx.add(Message.user("do a task"))
+    prev = _render_bodies(ctx)
     for i in range(6):
         call = ToolCall(id=f"c{i}", name="read_file", arguments={"path": f"f{i}"})
-        mem.add(Message.assistant(content="", tool_calls=[call]))
-        mem.add(
+        ctx.add(Message.assistant(content="", tool_calls=[call]))
+        ctx.add(
             Message.from_tool_result(
                 ToolResult(call_id=f"c{i}", name="read_file", content=f"contents {i}")
             )
         )
-        cur = _render_bodies(mem)
+        cur = _render_bodies(ctx)
         assert cur[: len(prev)] == prev  # prior request is a prefix of this one
         prev = cur
 
 
 def _count_prefix_shifts(evict_to_ratio):
-    mem = WindowMemory(
+    ctx = WindowContext(
         max_messages=1000, max_tokens=80, evict_to_ratio=evict_to_ratio, model="gpt-4o"
     )
     renders = []
     for i in range(30):
-        mem.add(Message.user(f"message number {i} with a few words"))
-        r = _render_bodies(mem)
+        ctx.add(Message.user(f"message number {i} with a few words"))
+        r = _render_bodies(ctx)
         # hard cap is always respected
         assert (
-            sum(mem._tokens(m) for m in mem.render("SYS") if m.role != "system") <= 80
+            sum(ctx._tokens(m) for m in ctx.render("SYS") if m.role != "system") <= 80
         )
         renders.append(r)
     shifts = sum(1 for a, b in zip(renders, renders[1:]) if b[: len(a)] != a)
-    return shifts, mem
+    return shifts, ctx
 
 
 def test_hysteresis_reduces_prefix_shifts_vs_legacy():
-    shifts_half, mem_half = _count_prefix_shifts(0.5)
+    shifts_half, ctx_half = _count_prefix_shifts(0.5)
     shifts_legacy, _ = _count_prefix_shifts(1.0)
-    assert mem_half._floor > 0  # eviction genuinely happened
+    assert ctx_half._floor > 0  # eviction genuinely happened
     # Chunked eviction shifts the cached prefix far less than slide-every-render.
     assert shifts_half < shifts_legacy
 
 
 def test_floor_is_monotonic():
-    mem = WindowMemory(
+    ctx = WindowContext(
         max_messages=1000, max_tokens=60, evict_to_ratio=0.5, model="gpt-4o"
     )
     for i in range(15):
-        mem.add(Message.user(f"msg {i} with padding words here"))
-        mem.render("SYS")
-    f1 = mem._floor
+        ctx.add(Message.user(f"msg {i} with padding words here"))
+        ctx.render("SYS")
+    f1 = ctx._floor
     assert f1 > 0
-    mem.add(Message.user("x"))  # tiny add must never retreat the floor
-    mem.render("SYS")
-    assert mem._floor >= f1
+    ctx.add(Message.user("x"))  # tiny add must never retreat the floor
+    ctx.render("SYS")
+    assert ctx._floor >= f1
 
 
 def test_evicted_messages_are_physically_pruned():
@@ -270,10 +270,52 @@ def test_evicted_messages_are_physically_pruned():
     # life of the process (bounded memory). Over many turns on a small window,
     # the retained set stays near the window size instead of growing with the
     # whole conversation.
-    mem = WindowMemory(max_messages=6, max_tokens=100_000, model="gpt-4o")
+    ctx = WindowContext(max_messages=6, max_tokens=100_000, model="gpt-4o")
     for i in range(200):
-        mem.add(Message.user(f"message {i}"))
-        mem.render("SYS")
-    assert len(mem.messages) <= 6  # not 200
-    assert mem.messages[-1].content == "message 199"  # newest kept
-    assert mem._floor >= 190  # the rest were counted as evicted
+        ctx.add(Message.user(f"message {i}"))
+        ctx.render("SYS")
+    assert len(ctx.messages) <= 6  # not 200
+    assert ctx.messages[-1].content == "message 199"  # newest kept
+    assert ctx._floor >= 190  # the rest were counted as evicted
+
+
+# --- the memory -> context rename has no compatibility layer -------------
+
+
+def test_legacy_memory_names_are_rejected(tmp_path):
+    import importlib
+
+    from lingcore.agent import Agent
+    from lingcore.config import AgentProfile
+    from lingcore.delegation.roles import Role
+    from lingcore.errors import ConfigError
+    from lingcore.tools import ToolContext, ToolRegistry
+    from tests.fakes import FakeLLMClient
+
+    legacy_yaml = tmp_path / "legacy.yaml"
+    legacy_yaml.write_text("llm:\n  model: test-model\nmemory:\n  max_tokens: 3400\n")
+    with pytest.raises(ConfigError, match="memory"):
+        AgentProfile.load(legacy_yaml)
+    with pytest.raises(ValueError, match="memory"):
+        Role.model_validate({"memory": {"max_tokens": 2000}})
+    with pytest.raises(TypeError):
+        Agent(  # type: ignore[call-arg]
+            llm=FakeLLMClient([]),
+            tools=ToolRegistry(),
+            tool_ctx=ToolContext(workspace=tmp_path),
+            composer="sys",
+            memory=WindowContext(),
+        )
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("lingcore.memory")
+
+
+def test_trace_compaction_span_is_named_context_compact():
+    from lingcore.tracing.models import allow_attributes
+
+    assert allow_attributes(
+        "context.compact", {"input_messages": 8, "output_messages": 2}
+    ) == {
+        "input_messages": 8,
+        "output_messages": 2,
+    }

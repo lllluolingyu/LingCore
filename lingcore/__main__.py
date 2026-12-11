@@ -393,9 +393,9 @@ def _print_saved_session(
 ) -> None:
     if store is None:
         return
-    sid = getattr(agent.memory, "session_id", None)
+    sid = getattr(agent.context, "session_id", None)
     if not isinstance(sid, str):
-        raise RuntimeError("session-backed memory did not expose its id")
+        raise RuntimeError("session-backed context did not expose its id")
     if store.get(sid) is not None:  # row exists only if something was said
         frontend.console.print(
             f"\n[dim]session [/][cyan]{sid[:8]}[/][dim] saved · resume with[/] "
@@ -514,7 +514,7 @@ async def _main_async(args: argparse.Namespace) -> int:
                 if (
                     agent is None
                     or session_id is None
-                    or session_id != getattr(agent.memory, "session_id", None)
+                    or session_id != getattr(agent.context, "session_id", None)
                 ):
                     # Build and acquire the target before retiring the current
                     # agent. Failed switches preserve its lease and frontend state.
@@ -545,7 +545,7 @@ async def _main_async(args: argparse.Namespace) -> int:
                         frontend.attach(tool_options, agent.commands)
                         if store is not None:
                             frontend.set_session(
-                                getattr(agent.memory, "session_id", None)
+                                getattr(agent.context, "session_id", None)
                             )
                         if first:
                             frontend.show_banner(
@@ -556,7 +556,7 @@ async def _main_async(args: argparse.Namespace) -> int:
                         if session_id is not None and store is not None:
                             meta = store.get(session_id)
                             if meta is not None:
-                                frontend.show_resume(meta, agent.memory.messages)
+                                frontend.show_resume(meta, agent.context.messages)
                         elif not first:
                             frontend.console.rule("[dim]new session[/]", style="dim")
                         first = False

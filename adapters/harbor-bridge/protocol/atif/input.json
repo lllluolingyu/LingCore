@@ -94,7 +94,7 @@
       "timestamp": "2026-10-30T00:00:00Z",
       "elapsed_ns": 4,
       "kind": "event",
-      "name": "memory.compact",
+      "name": "context.compact",
       "status": null,
       "attributes": {
         "input_messages": 10,

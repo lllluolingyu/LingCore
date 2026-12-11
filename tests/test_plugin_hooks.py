@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 import lingcore.tools.builtin  # noqa: F401
 from lingcore.agent import Agent
+from lingcore.context import WindowContext
 from lingcore.events import (
     Error,
     Final,
@@ -18,7 +19,6 @@ from lingcore.events import (
     TurnCancelled,
     TurnStatsReported,
 )
-from lingcore.memory import WindowMemory
 from lingcore.message import ToolCall, UserInput
 from lingcore.plugins import (
     PluginHooks,
@@ -64,16 +64,16 @@ def build(
             return args.text
 
     llm = FakeLLMClient(turns or [ScriptedTurn(text="done")])
-    memory = WindowMemory()
+    context = WindowContext()
     sid = None
     if store is not None:
-        memory, sid, _ = attach_session(memory, store, None)
+        context, sid, _ = attach_session(context, store, None)
     agent = Agent(
         llm,
         reg,
         ctx,
         system_prompt="sys",
-        memory=memory,
+        context=context,
         session_store=store,
         session_id=sid,
         hooks=hooks,
@@ -108,7 +108,7 @@ async def test_user_block_leaves_no_memory_or_session(tmp_path):
     with SessionStore(tmp_path / "sessions.db") as store:
         agent, llm = build(tmp_path, [Block], store=store)
         events = await drain(agent)
-        assert agent.memory.messages == []
+        assert agent.context.messages == []
         assert store.list() == []
         assert llm.calls == []
         assert isinstance(events[-2], PluginNotice)
@@ -255,7 +255,7 @@ async def test_after_patch_chain_commits_only_final_content(tmp_path):
     assert (result.call_id, result.name, result.ok) == ("c0", "echo", True)
     assert next(m.content for m in llm.calls[1] if m.role == "tool") == result.content
     assert (
-        next(m.content for m in agent.memory.messages if m.role == "tool")
+        next(m.content for m in agent.context.messages if m.role == "tool")
         == result.content
     )
 
@@ -307,7 +307,7 @@ async def test_start_failure_retried_and_close_reverse_idempotent(tmp_path):
 
     agent, llm = build(tmp_path, [First, Retry])
     events = await drain(agent)
-    assert isinstance(events[-1], Error) and not agent.memory.messages
+    assert isinstance(events[-1], Error) and not agent.context.messages
     assert not llm.calls
     assert any(isinstance(e, PluginNotice) for e in events)
     assert isinstance((await drain(agent))[-1], Final)
@@ -337,7 +337,7 @@ async def test_stop_in_hook_finalizes_without_turn_end(tmp_path):
         with pytest.raises(asyncio.CancelledError):
             await task
         assert isinstance(agent.finalize_cancelled_turn(), TurnCancelled)
-        assert [m.role for m in agent.memory.messages] == ["user"]
+        assert [m.role for m in agent.context.messages] == ["user"]
         assert [m.role for m in store.messages(agent._session_id)] == ["user"]
         assert ended == []
 
@@ -494,7 +494,7 @@ async def test_from_profile_wires_prompt_commands_and_per_agent_instances(
         assert result.content == sid
         assert "Always use the per-agent policy." in llm.calls[0][0].content
         assert (
-            next(m for m in agent.memory.messages if m.role == "user").input_text
+            next(m for m in agent.context.messages if m.role == "user").input_text
             == "/per-agent:hello target"
         )
         agents.append(agent)
@@ -547,7 +547,7 @@ async def test_stop_during_turn_end_keeps_committed_reply(tmp_path):
         assert agent.turn_pending_finalization
         terminal = agent.finalize_cancelled_turn()
         assert terminal == Final("done")
-        assert [m.role for m in agent.memory.messages] == ["user", "assistant"]
+        assert [m.role for m in agent.context.messages] == ["user", "assistant"]
         assert [m.role for m in store.messages(agent._session_id)] == [
             "user",
             "assistant",
@@ -570,7 +570,7 @@ async def test_display_text_passes_the_guardrail_before_storage(tmp_path):
         agent,
         UserInput(text="Review hunter2 now", display_text="/review hunter2"),
     )
-    stored = agent.memory.messages[0]
+    stored = agent.context.messages[0]
     assert stored.input_text == "/review [redacted]"
     assert "hunter2" not in stored.content
 
@@ -639,7 +639,7 @@ async def test_turn_rolled_back_reports_an_abandoned_stream(tmp_path):
             break
     await stream.aclose()
     assert seen == ["abandoned"]
-    assert [m.role for m in agent.memory.messages] == ["user"]
+    assert [m.role for m in agent.context.messages] == ["user"]
 
 
 async def test_failing_turn_rolled_back_hook_never_changes_finalization(tmp_path):

@@ -68,7 +68,7 @@ async def test_accounting_all_model_roles(tmp_path, backend):
     prof = profile(
         tmp_path,
         llm={"model": "m", "backend": backend, "modalities": []},
-        memory={"compaction": {"enabled": True}},
+        context={"compaction": {"enabled": True}},
         tools=["memory"],
         tool_options={"memory": {"auto_compact": True}},
         media_fallback={"image": {"model": "vision", "backend": backend}},
@@ -79,7 +79,7 @@ async def test_accounting_all_model_roles(tmp_path, backend):
 
     for client in [
         agent.llm,
-        agent.memory._summarizer,
+        agent.context._summarizer,
         agent.tool_ctx.options[MEMORY_SUMMARIZER_KEY],
         agent.media_adapter.vision,
     ]:

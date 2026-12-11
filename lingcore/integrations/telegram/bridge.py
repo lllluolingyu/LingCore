@@ -507,7 +507,7 @@ class TelegramBridge:
                     chat_id, "Cannot switch sessions while a turn is running."
                 )
                 return
-            if getattr(runtime.agent.memory, "session_id", None) == session_id:
+            if getattr(runtime.agent.context, "session_id", None) == session_id:
                 await sender.send_message(
                     chat_id, f"Resumed session {session_id[:8]} (already active)."
                 )
@@ -551,7 +551,7 @@ class TelegramBridge:
             return
 
         if runtime.final_delivery:
-            # Final is already committed to memory/SQLite. Cancelling its
+            # Final is already committed to context/SQLite. Cancelling its
             # renderer would leave that durable response partially or wholly
             # unseen, so let authoritative delivery finish.
             await self.confirmations.deny_user(user_id)

@@ -38,7 +38,7 @@ async def test_midstream_failure_recovers(workspace, no_backoff):
 
     # The partial attempt was never committed: exactly one assistant message,
     # carrying only the successful reply.
-    assistants = [m for m in agent.memory.messages if m.role == "assistant"]
+    assistants = [m for m in agent.context.messages if m.role == "assistant"]
     assert [m.content for m in assistants] == ["Hi there!"]
     # The re-request sent the identical conversation (nothing was appended
     # between attempts).
@@ -70,7 +70,7 @@ async def test_midstream_retries_exhausted_ends_with_error(workspace, no_backoff
     assert "after 2 retries" in events[-1].message
     assert not any(isinstance(e, Final) for e in events)
     # The failed turn left no assistant message behind...
-    assert [m.role for m in agent.memory.messages] == ["user"]
+    assert [m.role for m in agent.context.messages] == ["user"]
     assert agent._turn_index == 0
 
     # ...and the loop is still alive: the next turn completes normally.

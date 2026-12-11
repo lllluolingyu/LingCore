@@ -166,7 +166,7 @@ tool_options:
   list_dir:
     max_entries: 200
 
-memory:
+context:
   # Sized for real repositories: a few file reads plus test output must fit
   # without immediately compacting away what the agent just read.
   max_messages: 400

@@ -74,7 +74,7 @@ ATTRIBUTES: dict[str, dict[str, type | tuple[type, ...]]] = {
     "approval.wait": {"decision": str, "policy": str},
     "policy.decision": {"tool.name": str, "decision": str, "policy": str},
     "plugin.hook": {"plugin": str, "hook": str, "decision": str},
-    "memory.compact": {"input_messages": int, "output_messages": int},
+    "context.compact": {"input_messages": int, "output_messages": int},
     "retry.backoff": {
         "attempt": int,
         "delay_seconds": (int, float),

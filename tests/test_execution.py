@@ -47,7 +47,7 @@ async def test_request_and_token_budget_are_terminal(tmp_path, limit):
     assert agent.execution_outcome.status == "budget_exceeded"
     assert agent.execution_outcome.limit_type == next(iter(limit))
     assert len(raw.calls) == 1
-    assert [m.role for m in agent.memory.messages] == ["user"]
+    assert [m.role for m in agent.context.messages] == ["user"]
     await agent.aclose()
 
 
@@ -125,7 +125,7 @@ async def test_deadline_uses_stop_handshake_and_closes_agent(tmp_path):
     result = await run_headless(agent, ["one", "never"])
     assert result.outcome.status == "timed_out"
     assert not agent.turn_pending_finalization and agent._closed
-    assert [m.role for m in agent.memory.messages] == ["user"]
+    assert [m.role for m in agent.context.messages] == ["user"]
     assert result.trace.complete
 
 

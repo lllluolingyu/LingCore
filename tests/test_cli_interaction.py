@@ -50,7 +50,7 @@ async def test_user_input_frontend_drives_agent(tmp_path):
     from lingcore.io.base import run_session
 
     await run_session(agent, frontend)
-    assert agent.memory.messages[0].attachments
+    assert agent.context.messages[0].attachments
 
 
 def test_parse_attachments_any_file_type(tmp_path):
@@ -131,9 +131,9 @@ async def test_run_session_stop_cancels_only_the_turn(tmp_path, monkeypatch):
     assert isinstance(frontend.events[-1], Final)
     assert frontend.events[-1].content == "second answer"
     # The stopped turn kept its user message but none of its tool state.
-    roles = [(m.role, m.content) for m in agent.memory.messages]
+    roles = [(m.role, m.content) for m in agent.context.messages]
     assert roles[0] == ("user", "first")
-    assert all(m.role != "tool" for m in agent.memory.messages)
+    assert all(m.role != "tool" for m in agent.context.messages)
 
 
 def test_cli_slash_commands(monkeypatch):

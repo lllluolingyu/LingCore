@@ -53,7 +53,7 @@ class Role(StrictModel):
     )
     skills: list[str] = Field(default_factory=list)
     max_iters: int = Field(default=40, ge=1, le=1000)
-    memory: dict[str, int] = Field(default_factory=dict)
+    context_window: dict[str, int] = Field(default_factory=dict)
     limits: dict[str, Any] = Field(default_factory=dict)
     confirm: Literal["broker", "deny"] = "broker"
 
@@ -107,10 +107,10 @@ def load_roles(profile: AgentProfile) -> dict[str, Role]:
             role.tools = [tool for tool in role.tools if tool in profile.tools]
         if role.model is not None and role.model not in profile.delegation.models:
             raise ConfigError(f"role {name} names an unknown model alias")
-        if set(role.memory) - {"max_tokens", "max_messages"}:
-            raise ConfigError(f"role {name} has unsupported memory limits")
-        if any(v <= 0 for v in role.memory.values()):
-            raise ConfigError(f"role {name} memory limits must be positive")
+        if set(role.context_window) - {"max_tokens", "max_messages"}:
+            raise ConfigError(f"role {name} has unsupported context window limits")
+        if any(v <= 0 for v in role.context_window.values()):
+            raise ConfigError(f"role {name} context window limits must be positive")
         profile.delegation.limits.narrow(role.limits)
     if profile.delegation.default_role not in roles:
         raise ConfigError("delegation.default_role does not exist")

@@ -40,7 +40,7 @@ async def run(
     # The checkpoint marks an active turn and the identity token owns it.
     # In particular, a cancelled driver task is already ``done`` but its
     # partial state is still live until ``finalize_cancelled_turn`` has
-    # repaired both memory and durable history.
+    # repaired both context and durable history.
     if self._turn_checkpoint is not None:
         yield Error("another turn is already running")
         return
@@ -55,12 +55,12 @@ async def run(
         )
         return
     # Snapshot into locals first. No await separates the lease check from
-    # assignment, while a custom memory/state getter that raises cannot
+    # assignment, while a custom context/state getter that raises cannot
     # leave a half-acquired lease behind.
     # The protocol does not rely on an implementation returning a copy:
     # snapshot explicitly so an append cannot alias and mutate rollback
-    # state in a custom memory implementation.
-    turn_checkpoint = list(self.memory.messages)
+    # state in a custom context implementation.
+    turn_checkpoint = list(self.context.messages)
     turn_index_checkpoint = self._turn_index
     turn_skills_checkpoint = (
         list(self.skill_state.active) if self.skill_state is not None else None

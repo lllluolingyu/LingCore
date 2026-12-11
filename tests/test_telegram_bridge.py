@@ -233,7 +233,7 @@ allow_absolute_state_dir: true
         def encode(self, text, *, disallowed_special=()):
             return list(text)
 
-    monkeypatch.setattr("lingcore.memory._encoding", lambda _: Encoding())
+    monkeypatch.setattr("lingcore.context._encoding", lambda _: Encoding())
     bridge = TelegramBridge(
         profile,
         config,
@@ -246,7 +246,7 @@ allow_absolute_state_dir: true
     assert Path(runtime.profile.sessions.path).is_absolute()
     assert runtime.profile.sessions.allow_absolute_path is True
     # Unrelated profile permissions remain unchanged.
-    assert runtime.profile.memory == profile.memory
+    assert runtime.profile.context == profile.context
     assert runtime.profile.loop == profile.loop
     await bridge.shutdown()
 
@@ -259,18 +259,18 @@ async def test_resume_selection_survives_silent_restart(tmp_path, monkeypatch):
     )
     await _finish(bridge)
     runtime = await bridge.runtime_for(11, 11, sender)
-    first_id = runtime.agent.memory.session_id
+    first_id = runtime.agent.context.session_id
 
     await bridge.handle_message(
         TelegramMessage(2, 11, 11, "private", text="/new"), sender
     )
-    second_id = runtime.agent.memory.session_id
+    second_id = runtime.agent.context.session_id
     assert second_id != first_id
     await bridge.handle_message(
         TelegramMessage(3, 11, 11, "private", text=f"/resume {first_id[:8]}"),
         sender,
     )
-    assert runtime.agent.memory.session_id == first_id
+    assert runtime.agent.context.session_id == first_id
     await bridge.shutdown()
 
     restarted = TelegramBridge(
@@ -279,7 +279,7 @@ async def test_resume_selection_survives_silent_restart(tmp_path, monkeypatch):
         llm_factory=lambda _: FakeLLMClient([ScriptedTurn(text="after")]),
     )
     restored = await restarted.runtime_for(11, 11, sender)
-    assert restored.agent.memory.session_id == first_id
+    assert restored.agent.context.session_id == first_id
     await restarted.shutdown()
 
 
@@ -293,7 +293,7 @@ async def test_resume_active_session_keeps_agent_and_lease(tmp_path, monkeypatch
         await _finish(bridge)
         runtime = await bridge.runtime_for(11, 11, sender)
         agent = runtime.agent
-        session_id = agent.memory.session_id
+        session_id = agent.context.session_id
         await bridge.handle_message(
             TelegramMessage(2, 11, 11, "private", text=f"/resume {session_id[:8]}"),
             sender,

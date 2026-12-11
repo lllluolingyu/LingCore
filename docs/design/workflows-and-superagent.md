@@ -159,10 +159,10 @@ L2b are thin over it.
 
 | Concept | Definition | Rules |
 | --- | --- | --- |
-| **Role** | Operator-authored overlay on the parent profile: persona, tool list, model alias, workspace mode, iteration/memory caps, static skills | Validated at profile load. Its tools must be within the parent's ceiling. Never model-authored |
+| **Role** | Operator-authored overlay on the parent profile: persona, tool list, model alias, workspace mode, iteration/context-window caps, static skills | Validated at profile load. Its tools must be within the parent's ceiling. Never model-authored |
 | **Envelope** | The worker's effective authority: tools, high-risk subset, workspace, budget, confirmation policy, depth | Computed in code from role ∩ (parent snapshot ∪ person-approved extras, §6.2) ∩ requested narrowing |
 | **Brief** | The worker's single user turn: task text + the originating request verbatim + workspace note | Data. Bounded (task ≤ 20k chars, request ≤ 4k with a pointer beyond) |
-| **Worker** | One `Agent` built from the role, run headless under its envelope | Has its own memory, session, plugin instances and usage meter |
+| **Worker** | One `Agent` built from the role, run headless under its envelope | Has its own conversation context, session, plugin instances and usage meter |
 | **Report** | The worker's typed result | `completed / blocked / failed / cancelled / budget_exceeded / timed_out` |
 | **Run** | A set of workers started by one `delegate` or `workflow_run` call | Owns a run budget, a journal and a cancellation scope |
 | **Supervisor** | One per parent `Agent`, owned by its `ToolContext`. In the superagent the parent is the router Agent, which lives as long as the service (§6.2) | Slots, broker, run registry, lifecycle. Closed by `Agent.aclose` |
@@ -189,7 +189,7 @@ workspace: frozen               # shared | frozen | snapshot | scratch
 context: [project_instructions] # also allowed: memory, world (read-only layers)
 skills: [code-review]           # static skills from the parent's catalog
 max_iters: 40
-memory: {max_tokens: 60000}
+context_window: {max_tokens: 60000}
 ```
 
 - A built-in `general` role always exists. It uses the parent persona and the

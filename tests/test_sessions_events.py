@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from lingcore.context import WindowContext
 from lingcore.errors import SessionError
-from lingcore.memory import WindowMemory
 from lingcore.message import Message, ToolCall, ToolResult
 from lingcore.sessions import (
     SessionStore,
@@ -341,7 +341,7 @@ def test_fork_session_copies_valid_prefix_state_and_provenance(
     snapshot = store.latest_compaction(forked.id)
     assert snapshot is not None and snapshot.message_seq == 2
 
-    memory, _, turn = attach_session(WindowMemory(), store, forked.id)
+    memory, _, turn = attach_session(WindowContext(), store, forked.id)
     assert [message.content for message in memory.messages] == [
         "[Earlier conversation, summarized]\nfirst facts",
         "current question",

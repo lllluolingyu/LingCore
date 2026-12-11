@@ -12,10 +12,10 @@ import pytest
 
 from lingcore.agent import Agent
 from lingcore.config import AgentProfile
+from lingcore.context import WindowContext
 from lingcore.errors import LLMStreamError
 from lingcore.events import Error, Final, StreamRetry, ToolCallStarted
 from lingcore.llm_responses import ResponsesLLMClient
-from lingcore.memory import WindowMemory
 from lingcore.message import Attachment, Message, ToolCall
 from lingcore.sessions import SessionStore
 from lingcore.tracing.content import sanitized_content
@@ -344,10 +344,10 @@ async def test_incomplete_drops_all_tools_and_native_state(
     assert not any(isinstance(e, ToolCallStarted) for e in events)
     assert not any(isinstance(e, StreamRetry) for e in events)
     assert len(requests) == 1 and bodies[0].closed
-    assert all(m.responses_content is None for m in agent.memory.messages)
+    assert all(m.responses_content is None for m in agent.context.messages)
     if cutoff == "max_output_tokens":
-        assert agent.memory.messages[-1].content == "partial"
-        assert agent.memory.messages[-1].finish_reason == "length"
+        assert agent.context.messages[-1].content == "partial"
+        assert agent.context.messages[-1].finish_reason == "length"
     await agent.aclose()
 
 
@@ -375,7 +375,7 @@ async def test_truncation_retry_does_not_replay_partial_reasoning(
     assert any(isinstance(e, StreamRetry) for e in events)
     assert isinstance(events[-1], Final)
     assert json.loads(requests[0].content) == json.loads(requests[1].content)
-    assert "abandoned" not in str([m.model_dump() for m in agent.memory.messages])
+    assert "abandoned" not in str([m.model_dump() for m in agent.context.messages])
     assert all(body.closed for body in bodies)
     await agent.aclose()
 
@@ -480,7 +480,7 @@ async def test_stop_removes_committed_native_tool_turn_from_memory_and_session(
         agent.finalize_cancelled_turn()
         persisted = store.messages(agent.tool_ctx.session_id)
         assert [(m.role, m.content) for m in persisted] == [("user", "go")]
-        assert all(m.responses_content is None for m in agent.memory.messages)
+        assert all(m.responses_content is None for m in agent.context.messages)
         assert all(body.closed for body in bodies)
         await agent.aclose()
 
@@ -564,7 +564,7 @@ def test_media_legacy_history_and_opaque_state():
     )
     native.to_responses()[0]["encrypted_content"] = "mutated"
     assert native.responses_content[0]["encrypted_content"] == "opaque" * 100
-    memory = WindowMemory(model="offline")
+    memory = WindowContext(model="offline")
     assert memory._tokens(native) > memory._tokens(Message.assistant("done")) + 100
     data, _ = sanitized_content(native.model_dump(), (), 10000)
     assert b"opaque" not in data and b"responses_content" not in data
