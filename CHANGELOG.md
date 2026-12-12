@@ -5,39 +5,69 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-12
+
 ### Added
 
-- Daily's [agenda](docs/daily-home.md#daily-commands) combines appointments,
-  timing, conflicts, open tasks and authorized linked notes in one tool call.
-  `home_status` reports service activity, delivery configuration and pending failures.
+- Daily's [`agenda_read`](docs/daily-home.md#daily-commands) combines
+  appointments, conflicts, open tasks and authorized linked notes in one
+  call. It flags incomplete coverage and uncertain event times. `home_status`
+  reports service activity, delivery configuration and pending failures.
 - [Tasks](docs/daily-home.md#tasks-and-history) support edits, cancellation,
   priorities, history, calendar links, fixed intervals in days and one-time
   reminders. `schedule` also supports standalone reminders.
 - [Daily profile upgrades](docs/daily-home.md#upgrade-a-daily-copy) can
-  preview and update unchanged template files while preserving local edits.
-  Doctor checks Daily capabilities and configuration.
+  preview changes with `lingcore profile diff daily` and update unchanged
+  template files with `lingcore profile upgrade daily`. Local edits and
+  deletions are preserved. Doctor checks Daily capabilities and configuration.
+- [Command templates](docs/plugins.md#prompt-template-commands) can limit
+  tools per turn with `tools`, declare `required_tools` for scheduled runs
+  and disable scheduling with `schedulable: false`. Frontends that rebuild
+  resolved inputs must preserve `UserInput.command_tools` and `read_only`.
+- `calendar_list(agenda_day=...)` returns a structured view in the user's
+  clock timezone. Both `calendar_update` and `calendar_remove` accept typed
+  occurrence selectors. Replacement calendars can supply an alarm reader
+  through `calendar_alarms`.
 
 ### Changed
 
 - Repeating event removal requires an explicit scope and confirmation.
   Cancel one occurrence using its original start, including after a move.
+  Removing an ordinary event with visible linked notes also requires
+  confirmation. The notes remain available as history.
   Home reads alarms only from the authorized calendar provider.
 - Daily commands limit tool access per turn. Only `/today` and `/plan` among
   the six bundled Daily commands support scheduled runs. Check existing
   command schedules before upgrading the templates.
 - `task_list` returns pagination metadata when a result exceeds the page
   limit. Short lists retain their array format unless paging is requested.
+  Cancelled tasks omit `done`. Reopen a completed task before cancelling it.
 
 ## [0.7.2] - 2026-12-12
 
 ### Added
 
-- [Daily episodes](docs/daily-home.md#saved-episodes) let users save and
-  recall decisions, observations and outcomes across sessions, with
-  optional links to tasks, events, series or individual meetings. Changes
-  require confirmation. Expiry is optional. Interactive `/today` can look up
-  related decisions once and blocks writes. Scheduled agendas exclude
-  episodes. Profiles with episodes default to disabling scheduled journal reads.
+- [Daily episodes](docs/daily-home.md#saved-episodes) preserve decisions,
+  observations and outcomes across sessions. Use `episode_update` to save,
+  correct or forget an episode with confirmation and `episode_read` to
+  recall it. Episodes can expire and link to tasks, events, series or
+  individual meetings.
+- Interactive `/today` allows one lookup of linked episodes and blocks
+  writes. Scheduled agendas exclude episodes. Profiles with episodes
+  disable scheduled journal reads by default.
+- Command authors can set `read_only: true` to restrict a turn to local
+  reads and skip its journal handoff. Frontends pass that setting through
+  `UserInput.read_only`. Turns that use episode tools also skip the handoff.
+- Calendar listings expose original occurrence selectors for linking
+  decisions to individual meetings. A replacement `calendar_list` can
+  provide a `calendar_resolver` to verify links against its own data.
+
+### Changed
+
+- Profiles enabling `episode_update` must also enable `episode_read`.
+  To permit scheduled journal reads explicitly, set
+  `tool_options.journal_read.allow_scheduled` to `true`. Profile validation
+  checks memory settings and rejects unknown journal options.
 
 ### Fixed
 
@@ -48,28 +78,90 @@ Notable user-facing changes to LingCore are documented here. The project uses
   session snapshot within 4 KiB. Snapshots omit metadata and expired entries
   before selecting whole entries. The memory tool can read a single key.
   [Existing profiles keep their configured limits](docs/daily-home.md#memory-settings).
+- Calendar duration edits preserve the original start and floating time
+  form. Moving a meeting preserves the original occurrence identity.
+  Agendas keep appointments visible when a link cannot be verified and
+  omit notes with unverified calendar links, even on a matching task.
 
 ## [0.7.1] - 2026-12-12
 
+### Breaking changes
+
+- Rename the profile's top-level `memory:` section to `context:` and each
+  role's `memory:` section to `context_window:`. The old keys fail validation.
+  Keep persistent memory settings under `tool_options.memory`.
+- In Python, switch from `lingcore.memory` to `lingcore.context`. Replace
+  `MemoryCfg` with `ContextCfg`, `ShortTermMemory` with `ConversationContext`,
+  `WindowMemory` with `WindowContext` and `SummarizingMemory` with
+  `SummarizingContext`. In `lingcore.sessions`, `SessionMemory` becomes
+  `SessionContext`. Use `Agent(context=...)` and `Agent.context`. The old
+  names have no aliases.
+- Traces and Harbor ATIF trajectories now use the `context.compact` span.
+  ATIF projections skip older `memory.compact` events.
+- Evaluation locks created before the rename report profile drift because
+  the profile identity now includes `context` in place of `memory`. Keep old
+  locks for historical jobs and resolve a new lock for further runs.
+- LingChat 0.7.1 requires the renamed API and `SessionBusyError`. Its
+  compatibility code for older 0.7.x cores has been removed.
+
+### Added
+
+- [Sign in with ChatGPT](README.md#sign-in-with-chatgpt-for-open-source-use)
+  is available through `llm.backend: openai-siwc`. Use `lingcore siwc login`
+  to connect an account and `lingcore siwc models` to list available models.
+  Switch registrations with `lingcore siwc accounts --select <client-id>`
+  and disconnect with `lingcore siwc logout`. Doctor checks saved credentials
+  and plan-use consent locally.
+- [Daily home](docs/daily-home.md) connects local sessions and explicitly
+  linked Telegram, Lark and Feishu identities to a shared workspace,
+  calendar, memory and session store per principal. Use `lingcore home serve`
+  to run the service, `lingcore home chat` to join it and
+  `lingcore home inbox` to read local notifications. The console and chat
+  channels support `/fork` to continue a copy of another session.
+- Lark and Feishu support approval cards with **Approve** and **Deny**
+  buttons. If a card cannot show the full request or fails to send,
+  the bot falls back to text with `/approve` and `/deny` commands.
+- Daily adds `task_list` and `task_update` for commitments and due dates,
+  `journal_read` for dated session handoffs and `schedule` for approved,
+  expiring command schedules and file watches. Home delivers calendar
+  alarms, file changes and read-only scheduled replies with quiet hours
+  and retries across restarts.
+- [Worker controls](docs/workflows-and-superagents.md#delegate-independent-tasks)
+  let the parent continue working after `spawn_agent`, collect reports with
+  `wait_agent` and stop a worker with `interrupt_agent`. Unfinished workers
+  started this way stop at the end of the turn. Coding adds a read-only
+  `explorer` role.
+- In persistent sessions, `history_read` retrieves earlier messages and
+  tool results by sequence number on the current branch. Compaction
+  summaries can cite these records.
+- `apply_patch` validates paths and hunks for a group of file additions,
+  updates, moves and deletions before applying edits. The single-file
+  `patch_file` tool still accepts unified diffs.
+- [`browser_flow`](docs/plugins.md#bundled-browser-plugin) batches up to
+  50 actions and assertions. It reports progress on failure and can return
+  a shorter diff against a previous snapshot with `since_snapshot`.
+
 ### Changed
 
-- **Breaking:** short-term conversation context is now named `context`, so
-  "memory" refers only to persistent `memory.md`. The profile section is
-  `context:` (was `memory:`), a role's limits are `context_window:` (was
-  `memory:`), and the module, classes and attribute are `lingcore.context`,
-  `ContextCfg`, `WindowContext`/`SummarizingContext`/`SessionContext` and
-  `Agent.context` (`Agent(context=...)`). The old names are removed, not
-  aliased: a `memory:` profile or role section fails validation, and
-  `lingcore.memory`, `MemoryCfg`, `ShortTermMemory`/`WindowMemory`/
-  `SummarizingMemory`/`SessionMemory` and `Agent.memory` no longer exist.
-- **Breaking:** traces and Harbor ATIF trajectories record compaction as the
-  `context.compact` span (was `memory.compact`). Journals written before the
-  rename no longer contribute compaction events to ATIF projections.
-- Evaluation profile identity now records the `context` field instead of
-  `memory`, so every lock resolved before this change reports profile drift.
-  Keep old locks for historical jobs and resolve a new lock for further runs.
-- LingChat requires a core with this rename and the typed `SessionBusyError`;
-  its fallbacks for older 0.7.x cores are removed.
+- The bundled coding profile now defaults to `openai-siwc` and
+  `gpt-6.2-sol`. Run `lingcore siwc login` before first use. Existing
+  profile copies keep their configured backend.
+- Daily now asks before changing core memory and records entry metadata
+  and optional expiry. A session keeps its initial snapshot on resume.
+  The 0.7.1 template sets both storage and inline limits to 4 KiB.
+  Version 0.7.2 raises the storage limit.
+- Daily output rewriting is opt-in via `LINGCORE_REWRITE_ENABLED=true`.
+  The example environment now defaults to SearXNG. Set `SEARXNG_URL` or
+  select another provider with `LINGCORE_SEARCH_PROVIDER`. The template
+  also drops the default proxy network exemptions for web fetches.
+- With compaction enabled, LingCore checks the prompt, tool schemas and
+  history before each request, including tool follow-ups. By default, each
+  pass uses at most three model calls for summaries
+  (`context.compaction.max_summary_calls`). If compaction fails at a hard
+  limit, LingCore retains the transcript.
+- `llm.max_request_bytes` defaults to 32 MiB. Oversized requests and HTTP
+  413 responses can trigger a retry without older tool images. User
+  attachments, the newest tool-image batch and stored history stay intact.
 - Agent assembly and plugin discovery cache parsed plugin manifests and skill
   front matter by file content, instead of re-parsing every bundled YAML file
   for each Agent.
@@ -78,6 +170,13 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ### Fixed
 
+- The Responses backend assembles interleaved content in output order.
+  When the final output list is empty, it checks completed stream items
+  before executing tools.
+- Small context windows can still compact the retained conversation when
+  the system prompt and tool schemas leave too little room for a summary.
+- Home reserves the service lock at startup. Session clients can catch
+  `SessionBusyError` when another live agent owns the selected session.
 - Opening a new daily state database from two connections at once (the home
   tick and an inbox read on a fresh profile) no longer fails one of them with
   "database is locked"; the second waits while the first switches it to WAL.
@@ -258,6 +357,10 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ### Changed
 
+- The coding and frontend templates now use `gpt-6-astra` by default.
+  Teaching switches to `claude-opus-5-5`, enables automatic compaction
+  and raises its context budget to 64,000 tokens and its turn limit to
+  40 iterations.
 - The `calendar` plugin keeps **one** calendar per profile instead of a new
   `.ics` file per call: `tool_options.calendar.path` (default `calendar.ics`)
   resolves against the profile directory and is confined like `memory.md` (no
@@ -464,6 +567,14 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ### Added
 
+- The native Anthropic Messages backend (`llm.backend: anthropic`) supports
+  prompt caching, thinking settings and replay of signed thinking blocks
+  across tool calls and session resume. Set `llm.prompt_caching: false` for
+  endpoints that reject the default cache markers.
+- `llm.preserve_reasoning` retains provider reasoning separately from reply
+  text for models that need it on later requests.
+- The interactive CLI streams formatted Markdown and adds a multiline
+  editor, input history, slash-command and `@path` completion, and a status bar.
 - `todo_write`, a task-checklist tool for multi-step work. Each call replaces
   the whole list (`content` + `pending`/`in_progress`/`completed`, at most one
   in progress, `tool_options.todo_write.max_items` default 30). The loop emits
@@ -503,6 +614,9 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ### Changed
 
+- The Daily template switches to `deepseek-flash` with native image and
+  file input and reasoning preservation. Its default credential variable
+  is `DEEPSEEK_API_KEY`.
 - `fetch_url` now asks instead of refusing when a target is local or resolves
   to a non-public address, naming the URL and the resolved address; the
   approved address stays pinned, and a denial, a frontend without a
@@ -719,17 +833,21 @@ Notable user-facing changes to LingCore are documented here. The project uses
 - Wheels contain the runtime but not the source repository's writable example
   profiles. An installed CLI therefore requires an explicit external
   `--profile`; source checkouts retain the four examples under `profiles/`.
-- LingChat 0.1 declares `lingcore<0.2.0` and cannot be installed alongside this
-  release. Its dependency bound and cancellation integration need a coordinated
-  companion release before pairing it with LingCore 0.2.
+- LingChat 0.1 requires `lingcore<0.2.0`. Use LingChat 0.2.0 with this
+  release for compatible dependencies and turn cancellation.
 - PDF extraction remains optional through `lingcore[pdf]` because PyMuPDF is
   not part of the Apache-2.0 base dependency set.
 
 ## [0.1.0] - 2026-06-08
 
-- Initial tagged preview of the config-driven async agent runtime.
+- Initial tagged preview of the config-driven async agent runtime, with
+  workspace file tools, search, shell execution, `fetch_url` and unified
+  diffs through `patch_file`.
+- The `v0.1.0` tag still reports `0.0.1` in both the package metadata and
+  `lingcore.__version__`.
 
-[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/lllluolingyu/LingCore/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/lllluolingyu/LingCore/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/lllluolingyu/LingCore/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/lllluolingyu/LingCore/compare/v0.6.1...v0.7.0
