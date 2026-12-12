@@ -1,6 +1,10 @@
 ---
 description: A short, sourced briefing on a topic or question.
 argument_hint: "[topic or question]"
+read_only: true
+tools: [search_web, fetch_url, read_file]
+schedulable: false
+required_tools: [search_web, fetch_url]
 ---
 Give me a briefing on: $ARGUMENTS
 

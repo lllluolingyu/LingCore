@@ -30,6 +30,8 @@ CASES = {
     "sibling": "Include the purpose of the lab inspection and any reason specific to today's occurrence.",
     "detached": "Include any confirmed reason for today's training time.",
     "unresolved": "Include why we need to print the badges.",
+    "single_zh": "请用中文说明展览评审的地点为什么选在那里，并列出今天的安排。",
+    "moved_mixed": "请解释 design review 改时间的原因，以及打印资料时的注意事项。",
 }
 
 
@@ -134,8 +136,10 @@ async def run():
             async with Agent.from_profile(
                 profile, llm=FakeLLMClient([]), confirm=yes
             ) as agent:
-                expected = await seed(agent, case, today)
+                expected = await seed(agent, case.split("_")[0], today)
             profile.tools = [
+                "agenda_read",
+                "home_status",
                 "task_list",
                 "calendar_list",
                 "episode_read",
@@ -154,13 +158,19 @@ async def run():
                         requests += 1
                     if isinstance(event, ToolCallStarted):
                         calls.append(event.call.name)
-                    if (
-                        isinstance(event, ToolResultEvent)
-                        and event.result.name == "episode_read"
-                    ):
+                    if isinstance(event, ToolResultEvent) and event.result.name in {
+                        "episode_read",
+                        "agenda_read",
+                    }:
                         if event.result.ok:
                             page = json.loads(event.result.content)
-                            pages.append({item["id"] for item in page["episodes"]})
+                            if event.result.name == "agenda_read":
+                                page = page.get("context", {})
+                            pages.append(
+                                {item["id"] for item in page["episodes"]}
+                                if "episodes" in page
+                                else None
+                            )
                         else:
                             pages.append(None)
                     if isinstance(event, Final):

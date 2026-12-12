@@ -131,6 +131,14 @@ def _template_root() -> Path:
     raise ConfigError("LingCore profile templates are missing from this installation")
 
 
+def validate_profile_name(profile_name: str) -> None:
+    if not _PROFILE_NAME.fullmatch(profile_name):
+        raise ConfigError(
+            "profile name must start with an ASCII letter or digit and contain "
+            "only letters, digits, '.', '_', or '-'"
+        )
+
+
 def initialize_profile(
     template: str = "coding",
     *,
@@ -150,12 +158,8 @@ def initialize_profile(
             f"unknown profile template {template!r}; "
             f"available: {', '.join(PROFILE_TEMPLATE_FILES)}"
         )
-    profile_name = name or template
-    if not _PROFILE_NAME.fullmatch(profile_name):
-        raise ConfigError(
-            "profile name must start with an ASCII letter or digit and contain "
-            "only letters, digits, '.', '_', or '-'"
-        )
+    profile_name = template if name is None else name
+    validate_profile_name(profile_name)
     if destination is not None and name is not None:
         raise ConfigError(
             "pass either a profile name or an explicit destination, not both"
@@ -183,6 +187,10 @@ def initialize_profile(
                 out = temporary / relative
                 out.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source / relative, out)
+            if template == "daily":
+                from lingcore.profile_upgrade import stamp_new
+
+                stamp_new(temporary, template)
             temporary.replace(target)
         except BaseException:
             shutil.rmtree(temporary, ignore_errors=True)

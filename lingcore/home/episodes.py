@@ -227,17 +227,40 @@ def task_details(
     result = {}
     for key in sorted(set(required) | set(previous)):
         row = db.execute(
-            "SELECT title,due,done FROM tasks WHERE id=?", (key,)
+            "SELECT title,due,done,cancelled,coalesce(revision,1) as revision FROM tasks LEFT JOIN task_meta ON task_id=id WHERE id=?",
+            (key,),
         ).fetchone()
         if row is None:
             if key in required and key not in previous:
                 raise ToolError(f"unknown task {key}")
             result[key] = "unavailable"
             continue
-        status = "done" if row["done"] else "open"
+        status = (
+            "cancelled" if row["cancelled"] else ("done" if row["done"] else "open")
+        )
         due = f", due {row['due']}" if row["due"] else ""
-        result[key] = f"{encode(row['title'])} ({status}{due})"
+        result[key] = (
+            f"{encode(row['title'])} ({status}{due}) · revision {row['revision']}"
+        )
     return result
+
+
+def linked_summaries(
+    db: sqlite3.Connection, uid: str, occurrence: str | None
+) -> list[str]:
+    """Bounded preview of notes that will lose their calendar target."""
+    if not available(db):
+        return []
+    rows = db.execute(
+        f"""SELECT DISTINCT id,summary,created_at FROM episodes JOIN episode_links
+        ON episode_id=id WHERE type='calendar' AND target_id=:uid AND {_ACTIVE}
+        AND (:occurrence IS NULL OR occurrence=:occurrence)
+        ORDER BY created_at DESC LIMIT 6""",
+        {"uid": uid, "occurrence": occurrence, "now": now_utc().timestamp()},
+    ).fetchall()
+    return [encode(row["summary"][:160]) for row in rows[:5]] + (
+        ["more notes omitted"] if len(rows) > 5 else []
+    )
 
 
 def task_counts(db: sqlite3.Connection, ids: list[int]) -> dict[int, int]:

@@ -308,6 +308,14 @@ def from_profile(
             effective_tool_options.setdefault(
                 "_home_workspace", str(profile.workspace_path())
             )
+        if profile.home is not None and "home_status" in profile.tools:
+            from lingcore.home.status import settings_for
+
+            principal = effective_tool_options.get("_home_principal")
+            if principal in profile.home.principals:
+                effective_tool_options["_home_status"] = settings_for(
+                    profile, principal
+                )
         if state_dir is not None:
             from lingcore.paths import PathEscapeError, resolve_confined
 
@@ -407,7 +415,10 @@ def from_profile(
             environment_binding=environment_binding,
         )
         if "schedule" in profile.tools:
+            from lingcore.home.config import scheduled_tools
+
             tool_ctx.options["_home_commands"] = loaded_plugins.commands
+            tool_ctx.options["_home_scheduled_tools"] = scheduled_tools(profile)
         guardrail = build_guardrail(profile.guardrail.policy, profile.guardrail.options)
 
         # --- Dynamic skill state (only when the activate_skill tool is enabled) ---

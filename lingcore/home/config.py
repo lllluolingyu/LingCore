@@ -5,7 +5,14 @@ from __future__ import annotations
 from datetime import date, time
 from typing import TYPE_CHECKING, Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 if TYPE_CHECKING:
     from lingcore.config import AgentProfile
@@ -20,6 +27,11 @@ Identity = Annotated[
 
 class HomeModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class OneTimeReminder(HomeModel):
+    at: AwareDatetime
+    message: str = Field(min_length=1, max_length=500)
 
 
 class PromptSchedule(HomeModel):
@@ -86,6 +98,27 @@ class HomeConfig(HomeModel):
         return self
 
 
+def scheduled_tools(profile: AgentProfile) -> frozenset[str]:
+    available = profile.initial_tool_set() & {
+        "read_file",
+        "list_dir",
+        "search",
+        "calendar_list",
+        "task_list",
+        "journal_read",
+        "agenda_read",
+        "home_status",
+    }
+    if (
+        profile.tool_options.get("journal_read", {}).get(
+            "allow_scheduled", "episode_read" not in profile.tools
+        )
+        is not True
+    ):
+        available -= {"journal_read"}
+    return available
+
+
 def validate_scheduled_commands(profile: AgentProfile) -> None:
     from lingcore.errors import ConfigError
     from lingcore.plugins.commands import discover_commands
@@ -99,9 +132,11 @@ def validate_scheduled_commands(profile: AgentProfile) -> None:
         f"{name}.prompts.{job}: {prompt.command.split()[0]}"
         for name, person in profile.home.principals.items()
         for job, prompt in person.prompts.items()
-        if commands.resolve(prompt.command, reserved=()) is None
+        if (command := commands.match(prompt.command)) is None
+        or not command.permits_schedule(scheduled_tools(profile))
     ]
     if invalid:
         raise ConfigError(
-            "unknown or ambiguous scheduled command in " + ", ".join(invalid)
+            "unknown or ambiguous scheduled command or unavailable scheduled tools in "
+            + ", ".join(invalid)
         )

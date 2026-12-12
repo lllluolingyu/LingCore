@@ -25,6 +25,7 @@ from lingcore.profiles import (
     default_profile_path,
     initialize_profile,
     user_profiles_dir,
+    validate_profile_name,
 )
 from lingcore.sessions import SessionMeta, SessionStore, open_store
 
@@ -127,7 +128,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     args = parser.parse_args(argv)
     if args.command == "profile":
-        parser.error("use profile management as `lingcore profile init|list`")
+        parser.error(
+            "use profile management as `lingcore profile init|list|diff|upgrade`"
+        )
     if args.command == "plugin":
         parser.error("use plugin management as `lingcore plugin list|info|new`")
     if args.command == "siwc":
@@ -171,7 +174,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def _profile_command(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="lingcore profile",
-        description="List templates or initialize a writable agent profile.",
+        description="List templates, initialize a writable profile or update a Daily copy.",
     )
     commands = parser.add_subparsers(dest="profile_command", required=True)
     init = commands.add_parser(
@@ -195,6 +198,18 @@ def _profile_command(argv: list[str]) -> int:
         help="Explicit destination directory instead of the user state dir.",
     )
     commands.add_parser("list", help="List the immutable templates in this wheel.")
+    for action in ("diff", "upgrade"):
+        sub = commands.add_parser(
+            action, help="Check or update unmodified Daily template files."
+        )
+        sub.add_argument("template", choices=["daily"])
+        dest = sub.add_mutually_exclusive_group()
+        dest.add_argument("--name", help="Profile name under user profiles.")
+        dest.add_argument(
+            "-d", "--destination", help="Path to a writable profile copy."
+        )
+        if action == "upgrade":
+            sub.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     if args.profile_command == "list":
         print("Available profile templates:")
@@ -203,6 +218,22 @@ def _profile_command(argv: list[str]) -> int:
         print(f"Writable profiles directory: {user_profiles_dir()}")
         return 0
     try:
+        if args.profile_command in {"diff", "upgrade"}:
+            from lingcore.profile_upgrade import update_profile
+
+            name = args.template if args.name is None else args.name
+            validate_profile_name(name)
+            root = (
+                Path(args.destination).expanduser()
+                if args.destination
+                else user_profiles_dir() / name
+            )
+            apply = args.profile_command == "upgrade" and not args.dry_run
+            plan = update_profile(root, args.template, apply=apply)
+            print(f"{'Applied' if apply else 'Preview'} for {root}")
+            for relative, status in plan.items():
+                print(f"  {status}  {relative}")
+            return 0
         destination = initialize_profile(
             args.template,
             name=args.name,

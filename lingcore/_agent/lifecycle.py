@@ -246,6 +246,7 @@ def _clear_turn_state(self: Agent, lease: object | None = None) -> None:
     self._turn_checkpoint = None
     self._turn_user_message = None
     self._turn_read_only = False
+    self._turn_command_tools = None
     self._turn_used_episodes = False
     self._turn_agenda_episode_read_used = False
     self._turn_index_checkpoint = None

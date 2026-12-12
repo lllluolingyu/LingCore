@@ -15,7 +15,11 @@ async def invoke(agent, name, *, error=None, **args):
         assert not result.ok and error in result.content, result.content
         return result.content
     assert result.ok, result.content
-    if name == "task_update" or name.startswith("calendar_"):
+    if (
+        name == "task_update"
+        or name.startswith("calendar_")
+        or (name == "schedule" and args.get("action") != "list")
+    ):
         return result.content
     if name == "episode_read":
         assert len(result.content.encode()) <= 8192

@@ -630,6 +630,9 @@ def diagnose_profile(
     findings.extend(_shell_sandbox_findings(profile))
     findings.extend(_outer_agent_findings(profile))
     findings.extend(_plugin_findings(profile))
+    from lingcore._doctor_daily import findings as daily_findings
+
+    findings.extend(daily_findings(profile))
     from lingcore._doctor_delegation import findings as delegation_findings
 
     findings.extend(delegation_findings(profile))

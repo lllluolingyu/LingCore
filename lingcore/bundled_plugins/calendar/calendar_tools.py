@@ -31,6 +31,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from lingcore._agent.dispatch import dispatch_authorization
+from lingcore.bundled_plugins.calendar.alarms import due_alarms
 from lingcore.bundled_plugins.calendar.icalendar import Calendar as Calendar
 from lingcore.bundled_plugins.calendar.icalendar import Stored as Stored
 from lingcore.bundled_plugins.calendar.icalendar import _ical_time, _kind, _vevent
@@ -319,6 +320,7 @@ async def calendar_update(args: UpdateArgs, ctx: ToolContext) -> str:
 
 @tool(
     calendar_resolver=CalendarResolver,
+    calendar_alarms=due_alarms,
     description=(
         "List the user's arrangements from their calendar in a date range "
         "(default: about the next three months), sorted, with each event's id. "
@@ -329,6 +331,13 @@ async def calendar_update(args: UpdateArgs, ctx: ToolContext) -> str:
 )
 async def calendar_list(args: ListArgs, ctx: ToolContext) -> str:
     options, zone = parse_calendar_options(ctx.options or {})
+    if args.agenda_day:
+        if args.start or args.end or args.query:
+            raise ToolError("use agenda_day alone")
+        from lingcore.bundled_plugins.calendar.agenda import day_view
+
+        calendar, _ = _load(ctx, options)
+        return day_view(ctx, calendar, zone, args.agenda_day)
     query = (args.query or "").strip().casefold() or None
     first = args.start or datetime.now(zone.tzinfo).date()
     days = _LIST_SPAN_DAYS if query and args.end is None else options.list_days
@@ -402,40 +411,9 @@ async def calendar_list(args: ListArgs, ctx: ToolContext) -> str:
     return "\n".join(lines + notes)
 
 
-@tool(
-    description=(
-        "Remove events from the user's calendar by the ids calendar_list or "
-        "calendar_add showed. A repeating event is removed as a whole series. "
-        "Use calendar_update to change an event atomically."
-    )
-)
+@tool(high_risk=True)
 async def calendar_remove(args: RemoveArgs, ctx: ToolContext) -> str:
-    options, zone = parse_calendar_options(ctx.options or {})
-    wanted = {uid.strip() for uid in args.ids if uid.strip()}
-    if not wanted:
-        raise ToolError("give at least one event id")
+    """Cancel events by ID. Repeating events require explicit scope=series (all meetings) or scope=occurrence with one original selector. Confirm the intended scope with the user."""
+    from lingcore.bundled_plugins.calendar.removal import remove_events
 
-    def remove(calendar: Calendar) -> list[str]:
-        missing = sorted(wanted - calendar.uids())
-        if missing:
-            raise ToolError(
-                "no event with id "
-                + ", ".join(missing)
-                + " (nothing was removed); calendar_list shows the ids"
-            )
-        removed: list[str] = []
-        kept: list[list[str]] = []
-        for component in calendar.components:
-            props = _properties(component) if _kind(component) == "VEVENT" else {}
-            if props.get("UID", ({}, ""))[1].strip() not in wanted:
-                kept.append(component)
-                continue
-            event = _stored(component, zone)
-            if event is not None and not event.is_override:
-                removed.append(_entry(event, event.start, event.end, zone))
-        calendar.components = kept
-        return removed
-
-    removed, _ = await _change(ctx, options, zone, remove)
-    noun = "event" if len(wanted) == 1 else "events"
-    return "\n".join([f"Removed {len(wanted)} {noun} from the calendar:", *removed])
+    return await remove_events(args, ctx)

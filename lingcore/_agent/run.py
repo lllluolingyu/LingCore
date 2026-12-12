@@ -87,6 +87,21 @@ async def run(
     self._turn_used_episodes = False
     self._turn_agenda_episode_read_used = False
     self._turn_read_only = not isinstance(user_input, str) and user_input.read_only
+    self._turn_command_tools = None
+    if not isinstance(user_input, str):
+        self._turn_command_tools = user_input.command_tools
+        # Older frontends reconstruct input when attaching files. Recover
+        # restrictions from the local catalog without granting any tools.
+        if user_input.display_text:
+            command = self.commands.match(user_input.display_text)
+            if command:
+                self._turn_read_only |= command.read_only
+                if command.tools is not None:
+                    self._turn_command_tools = (
+                        command.tools
+                        if self._turn_command_tools is None
+                        else self._turn_command_tools & command.tools
+                    )
     self._turn_cancel_requested = False
     self._turn_committed = None
     self._turn_clock = TurnClock()

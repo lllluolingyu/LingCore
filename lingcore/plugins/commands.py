@@ -19,6 +19,28 @@ _TELEGRAM = re.compile(r"[a-z0-9_]{1,32}\Z")
 _MAX_BYTES = 128_000
 
 
+def read_only_tools(scope: frozenset[str] | None) -> frozenset[str]:
+    """Extra reads require an explicit command tool list, even on a schedule."""
+    local = frozenset(
+        {
+            "calendar_list",
+            "task_list",
+            "episode_read",
+            "memory",
+            "read_file",
+            "list_dir",
+            "search",
+            "journal_read",
+            "history_read",
+        }
+    )
+    if scope is None:
+        return local
+    return scope & (
+        local | {"search_web", "fetch_url", "pdf2md", "agenda_read", "home_status"}
+    )
+
+
 @dataclass(frozen=True)
 class Command:
     name: str
@@ -27,6 +49,21 @@ class Command:
     description: str = ""
     argument_hint: str = ""
     read_only: bool = False
+    tools: frozenset[str] | None = None
+    required_tools: frozenset[str] = frozenset()
+    schedulable: bool = True
+
+    def scheduled_grants(self, available: frozenset[str]) -> frozenset[str] | None:
+        grants = available & read_only_tools(self.tools)
+        if not self.schedulable or not self.required_tools <= grants:
+            return None
+        # Only a nonempty declared list implies some tool is necessary.
+        if self.tools and not grants:
+            return None
+        return grants
+
+    def permits_schedule(self, available: frozenset[str]) -> bool:
+        return self.scheduled_grants(available) is not None
 
     @property
     def qualified_name(self) -> str:
@@ -90,7 +127,7 @@ class CommandCatalog:
             and self.resolve("/" + command.telegram_name, reserved=blocked) is not None
         )
 
-    def resolve(self, raw: str, *, reserved: Iterable[str]) -> UserInput | None:
+    def match(self, raw: str, *, reserved: Iterable[str] = ()) -> Command | None:
         match = re.match(r"^/([^\s]+)(?:\s+([\s\S]*))?$", raw.lstrip())
         if match is None:
             return None
@@ -112,12 +149,18 @@ class CommandCatalog:
                 or (command.telegram_name == name and _TELEGRAM.fullmatch(name))
             ]
             command = candidates[0] if len(candidates) == 1 else None
+        return command
+
+    def resolve(self, raw: str, *, reserved: Iterable[str]) -> UserInput | None:
+        command = self.match(raw, reserved=reserved)
         if command is None:
             return None
+        parts = raw.lstrip().split(None, 1)
         return UserInput(
-            text=command.body.replace("$ARGUMENTS", match[2] or ""),
+            text=command.body.replace("$ARGUMENTS", parts[1] if len(parts) > 1 else ""),
             display_text=raw,
             read_only=command.read_only,
+            command_tools=command.tools,
         )
 
 
@@ -148,10 +191,38 @@ def load_commands(root: Path, namespace: str | None = None) -> CommandCatalog:
                     parsed = yaml.safe_load(parts[0][4:]) or {}
                     if (
                         not isinstance(parsed, dict)
-                        or set(parsed) - {"description", "argument_hint", "read_only"}
+                        or set(parsed)
+                        - {
+                            "description",
+                            "argument_hint",
+                            "read_only",
+                            "tools",
+                            "required_tools",
+                            "schedulable",
+                        }
                         or any(
-                            not isinstance(value, bool if key == "read_only" else str)
-                            for key, value in parsed.items()
+                            not isinstance(parsed[key], str)
+                            for key in ("description", "argument_hint")
+                            if key in parsed
+                        )
+                        or any(
+                            not isinstance(parsed[key], bool)
+                            for key in ("read_only", "schedulable")
+                            if key in parsed
+                        )
+                        or any(
+                            not isinstance(parsed[key], list)
+                            or any(
+                                not isinstance(t, str) or not _NAME.fullmatch(t)
+                                for t in parsed[key]
+                            )
+                            for key in ("tools", "required_tools")
+                            if key in parsed
+                        )
+                        or (
+                            "tools" in parsed
+                            and not set(parsed.get("required_tools", []))
+                            <= set(parsed["tools"])
                         )
                     ):
                         raise ConfigError(f"invalid command metadata in {name!r}")
@@ -165,6 +236,11 @@ def load_commands(root: Path, namespace: str | None = None) -> CommandCatalog:
                         description=metadata.get("description", ""),
                         argument_hint=metadata.get("argument_hint", ""),
                         read_only=metadata.get("read_only", False),
+                        tools=frozenset(metadata["tools"])
+                        if "tools" in metadata
+                        else None,
+                        required_tools=frozenset(metadata.get("required_tools", ())),
+                        schedulable=metadata.get("schedulable", True),
                     )
                 )
     except (OSError, UnicodeError, yaml.YAMLError, PathEscapeError) as exc:

@@ -204,7 +204,7 @@ class UpdateArgs(BaseModel):
     occurrence: str | None = Field(
         default=None,
         description=(
-            "For scope=occurrence, its ORIGINAL start (YYYY-MM-DD for all day, "
+            "For scope=occurrence, its typed selector or ORIGINAL start (YYYY-MM-DD for all day, "
             "otherwise YYYY-MM-DDTHH:MM, with an offset for an ambiguous time). "
             "Keep this original start when editing a previously moved occurrence."
         ),
@@ -223,6 +223,10 @@ class UpdateArgs(BaseModel):
 
 
 class ListArgs(BaseModel):
+    agenda_day: date | None = Field(
+        None,
+        description="Return structured events for this day in the user clock timezone. Use alone.",
+    )
     start: date | None = Field(
         default=None, description="First day to list (YYYY-MM-DD). Default: today."
     )
@@ -244,14 +248,27 @@ class ListArgs(BaseModel):
 
 
 class RemoveArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scope: Literal["event", "series", "occurrence"] | None = None
+    occurrence: str | None = Field(
+        None,
+        description="Original ISO date/time or typed occurrence selector. Only for scope=occurrence.",
+    )
+
     ids: list[str] = Field(
         min_length=1,
         max_length=MAX_EVENTS_PER_CALL,
-        description=(
-            "Event ids as shown by calendar_list or calendar_add. Removing a "
-            "repeating event removes the whole series."
-        ),
+        description=("IDs from calendar_list. Only one ID for an occurrence."),
     )
+
+    @model_validator(mode="after")
+    def check_scope(self) -> RemoveArgs:
+        if self.scope == "occurrence":
+            if len(self.ids) != 1 or not self.occurrence:
+                raise ValueError("provide one ID and its original occurrence")
+        elif self.occurrence is not None:
+            raise ValueError("occurrence requires scope=occurrence")
+        return self
 
 
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")

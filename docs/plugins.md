@@ -486,8 +486,8 @@ tool_options:
 | --- | --- | --- |
 | `calendar_add` | `events` (1-20) | each event as saved with its id, saved events it overlaps, the timezone |
 | `calendar_update` | `id`, `changes`, optional `scope`, `occurrence` | the updated event or occurrence with the same id, plus overlaps and incomplete-coverage warnings |
-| `calendar_list` | optional `start`, `end` (dates, inclusive), `query` | events overlapping the window, sorted, with their ids |
-| `calendar_remove` | `ids` (1-20) | the removed events; a repeating event goes as a whole series |
+| `calendar_list` | optional `start`, `end` (dates, inclusive), `query`, or `agenda_day` alone | sorted events or a structured view for one local day |
+| `calendar_remove` | `ids` (1-20), `scope`, `occurrence` | removed events, a confirmed series or one cancelled occurrence |
 
 Each event has a `title` and a `start`: `YYYY-MM-DD` for an all-day event, or
 a local `YYYY-MM-DDTHH:MM` in the calendar's timezone (an explicit offset is
@@ -531,6 +531,29 @@ range overrides, or whole-series timing/recurrence changes when exceptions
 already exist, the tool refuses the change and keeps the file intact; use an
 individual update where supported or edit the calendar in another app. Metadata
 updates such as title and location can still apply to the whole series.
+
+For `calendar_remove`, use `ids` alone for ordinary events. A repeating
+event requires `scope: "series"` to remove all instances and exceptions,
+or `scope: "occurrence"` with one ID and the original start to cancel a
+single meeting. Both require confirmation. When authorized, the preview
+includes linked episode summaries and also requests confirmation for
+ordinary events with linked episodes. The tool checks for calendar changes
+during approval. A cancelled occurrence remains in the file as an override
+without alarms. Historical episodes remain searchable.
+
+```json
+{"ids": ["3f9a1c2b7d4e@lingcore"], "scope": "occurrence", "occurrence": "2026-10-27T09:00"}
+```
+
+Use `calendar_list(agenda_day="2026-10-27")` for a structured view in the
+clock timezone. The view retains all-day dates and uses exclusive ends.
+It includes timing, conflicts between timed events, saved alarm offsets,
+and coverage information for up to 60 events. When coverage is incomplete
+and the total is unknown, `omitted` is null. For an ordinary event with an
+unknown timezone, `assumed_timezone` identifies the fallback, `timing` is
+`unknown` and `conflict` is null. Home skips alarms without a unique
+event ID and recurrence identity. Regular list windows still use the
+calendar timezone.
 
 - **One file, profile-scoped.** The path resolves against the profile
   directory and is confined like the memory file: a relative path may not
@@ -578,8 +601,9 @@ updates such as title and location can still apply to the whole series.
   what `calendar_remove` takes. When `episode_read` is available,
   `calendar_list` also prints an original occurrence selector for supported
   series. Copy the whole `date:`, `floating:` or `instant:` value into
-  [episode links](daily-home.md#saved-episodes). For `calendar_update`,
-  continue using the original ISO date or date-time without that prefix.
+  [episode links](daily-home.md#saved-episodes). Both `calendar_update`
+  and `calendar_remove` accept the selector or the original ISO date or
+  date-time for an occurrence.
   Skip entries marked `[event unresolved]` or `[occurrence unresolved]`
   when supplying episode targets. Those markers concern only the link.
 
@@ -590,13 +614,21 @@ for each read and each side of approval. Its `prepare(links)` can batch
 lookups. Its `resolve(link)` returns a `Resolution` with the state, display
 label and revision used to detect changes during approval. Without that
 factory, historical references remain unresolved and the episode tools
-never consult the bundled calendar file.
+never consult the bundled calendar file. Task links use the same resolver.
+
+To support home alarm delivery, register `calendar_alarms=reader` on the
+same `calendar_list` tool. The synchronous reader takes `(ctx, since, now,
+*, pending)` and returns a mapping from stable `alarm:` keys to pairs of
+Unix fire time and message. Include alarms due in `(since, now]` and
+revalidate pending keys, which map to their original fire times. Omit
+cancelled keys. Raise on a failed scan so pending alarms wait for retry.
+Home skips alarm discovery if this capability or startup access is absent.
 
 The daily profile enables both plugins. Its `/event` command turns a
 plain-language description into a `calendar_add` call, whose result reports any
-overlap, and `/plan` checks `calendar_list` before planning. `/today` explicitly
-reads the clock's local date as a one-day range and combines appointments with
-relevant saved preferences and commitments. It distinguishes elapsed from
+overlap, and `/plan` checks `calendar_list` before planning. `/today` uses
+`agenda_read` to combine the local day's appointments with authorized
+task and episode reads. It distinguishes elapsed from
 upcoming appointments, flags conflicts or incomplete coverage, and keeps any
 suggested priorities separate from scheduled events. Producing an agenda does
 not create events or enable background reminder delivery.
@@ -870,15 +902,33 @@ available for a command whose bare name is reserved. Command names are
 lowercase, and matching is case-insensitive (`/Review` resolves `review`).
 Frontmatter accepts LF or CRLF line endings.
 
-Set `read_only: true` to restrict the expanded turn to local reads
+Set `read_only: true` without a tool list to restrict the expanded turn to local reads
 already authorized by the profile. The allowed tools are `read_file`,
 `list_dir`, `search`, `history_read`, `journal_read`, `calendar_list`,
 `task_list`, `memory` with action `read`, and a single targeted
 `episode_read` without detached history. The dispatcher enforces the limit
 across parallel calls and later steps. The turn skips the Daily journal
-handoff. Normal transcript persistence still applies. The bundled Daily
-`/today` uses this option. Scheduled commands have a separate, narrower
-set of permissions.
+handoff. Normal transcript persistence still applies.
+
+Use `tools` to narrow a command to a subset of the caller's tools. With
+an explicit list, read-only commands may also request `search_web`,
+`fetch_url`, `pdf2md`, `agenda_read` and `home_status`. The agenda's
+subreads obey the same grants, tool hooks and lookup limit. Scheduled
+commands have a narrower local read policy. Set `schedulable: false`
+to exclude a command, or declare `required_tools` to reject schedules
+when a necessary tool would be unavailable. A nonempty `tools` list
+requires at least one usable tool on a schedule. Omitting the list keeps
+the default local read restrictions. For example, this command
+accepts a schedule only when task reads are available.
+
+```yaml
+---
+read_only: true
+tools: [task_list, calendar_list]
+required_tools: [task_list]
+schedulable: true
+---
+```
 
 Profile-level `<profile>/commands/*.md` provides unqualified commands without
 Python code. The expanded `UserInput.text` passes through guardrails and hooks.

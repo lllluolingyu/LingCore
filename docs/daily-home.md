@@ -40,6 +40,65 @@ WebSocket connection. Stop any standalone bridge for the same bot before
 starting its home transport. The existing standalone CLI and bridges also
 understand principal storage. The scheduler runs in `home serve`.
 
+## Upgrade a Daily copy
+
+Installing LingCore leaves your existing profile in place. After updating
+the package, inspect its template changes and apply them to your copy.
+
+```sh
+lingcore profile diff daily
+lingcore profile upgrade daily --dry-run
+lingcore profile upgrade daily
+lingcore doctor --profile /path/to/your/daily
+```
+
+The first three commands default to the user profile named `daily`. Use
+`--name NAME` for another managed copy or `-d PATH` for a specific directory.
+Both previews list each template file and the proposed action. Upgrade
+compares files with the fingerprints in `.lingcore/template.json`. For
+older copies without that receipt, it recognizes unchanged Daily files
+from 0.7.1 and 0.7.2. It preserves local edits and deletions while adding
+new files introduced since those releases. Review
+conflicts manually, especially the tool list in `config.yaml` and the
+permissions in `commands/*.md`. The command leaves `.env`, calendars,
+memories, databases, sessions and workspace files alone.
+
+Doctor reports startup tools, timezone, home service state, delivery route
+type, PDF support and search configuration. These are local checks. A
+configured provider may still be unreachable. Restart home and open a
+fresh session after changing the profile.
+
+## Daily commands
+
+Each template narrows the tools available during its turn. A command cannot
+grant a tool the profile has disabled.
+
+| Command | Interactive use | Can run on a schedule |
+| --- | --- | --- |
+| `/today` | Local agenda, linked reasons, status and saved context | Yes, with local reads only |
+| `/plan` | Calendar, tasks, context, optional web research | Yes, with calendar and task reads required |
+| `/event` | List and add events, check home status | No |
+| `/brief`, `/compare` | Web research and selected local reads | No |
+| `/summarize` | Read a page, workspace file or attachment | No |
+
+Only `/event` can change the calendar. For edits and cancellations, ask
+in an ordinary message. Specify one occurrence or the entire series.
+Cancelling a moved meeting uses its original start and leaves its siblings
+and saved history intact.
+
+`agenda_read` builds today's view through the authorized calendar, task,
+home and episode tools. Timed appointments use the clock timezone even if
+the calendar has a different timezone. All-day dates stay on their stated
+day. The view reports timing and overlaps for up to 60 events, plus up to
+10 open tasks per group (overdue, today, undated and upcoming). It reports
+truncation and unavailable sources. An imported single event with an
+unknown timezone stays visible using the calendar's zone as an assumption.
+Its timing and conflicts are unverified. For a replacement calendar that
+only supports date ranges, the agenda can show a bounded text listing
+with a coverage warning. Check the individual tools for more.
+Elapsed time cannot establish attendance, and a gap only describes this
+calendar.
+
 ## Link ends and choose delivery
 
 Add the following section to the profile YAML, replacing the example identities
@@ -103,6 +162,30 @@ bring across. Home does not merge divergent histories.
   Switching sessions, stopping the service or crossing midnight retains earlier
   days without a summary model call.
 
+### Tasks and history
+
+Each task keeps its ID through edits, cancellation, completion and reopening.
+The first read of an older store adds the new tables in place. History for
+an existing task starts with the state before its first change after upgrade.
+
+- `task_update` accepts `add`, `edit`, `complete`, `cancel` and `reopen`.
+  Only open tasks can be cancelled. Reopen a completed task first.
+  Cancelled tasks show `status: "cancelled"` and omit the legacy `done` flag.
+  Use the latest `expected_revision` to detect a concurrent edit. Edit only
+  the fields that change. For example, `clear: ["due", "repeat_days"]`
+  removes the due date and repeat interval.
+- Set priority to `high`, `normal` or `low`. With a due date and
+  `repeat_days: 7`, completion moves the same open task forward seven
+  days from its previous due date. Each completion advances one interval.
+  A task reminder fires once, even on a repeating task.
+- The optional `calendar` field uses the same event, series or occurrence
+  reference as an episode. A task change leaves the appointment intact.
+- `task_list` filters by `query`, `priority`, `status`, `through` and
+  `window`. Request `paged: true` for `tasks`, `total`, `offset` and
+  `has_more`. Use `limit` (up to 100) and `offset` to page. Short lists
+  keep their original array format by default. Longer lists automatically
+  include pagination details. Use `history_id` to page through revisions.
+
 ### Saved episodes
 
 Ask Daily to remember a particular decision, observation or outcome. For
@@ -139,10 +222,11 @@ The Daily template enables `episode_read` and `episode_update`. To adopt
 them in an existing profile, add both names to `tools` or just the reader
 for read-only access. Enable `task_list` for task links and `calendar_list`
 for calendar links. The task list's `notes` field counts active linked
-episodes when episode reading is enabled. Existing profiles keep their
-command templates. To adopt the agenda behavior, merge the bundled
-[`today.md`](../profiles/daily/commands/today.md), including its
-`read_only: true` header, and the [Daily workflow](../profiles/daily/workflow.md).
+episodes when episode reading is enabled. To adopt the current agenda in a
+customized profile, also enable `agenda_read` and `home_status` and merge
+the bundled [command](../profiles/daily/commands/today.md) and
+[workflow](../profiles/daily/workflow.md) during the
+[upgrade](#upgrade-a-daily-copy).
 
 - `episode_update` saves up to 512 characters and eight links per
   episode. A correction or deletion requires the current ID and revision.
@@ -179,6 +263,25 @@ fails, a normal edit that fits can still succeed. An edit that would grow
 the file beyond its limit fails without replacing the file.
 
 ## Automation
+
+For a standalone reminder, ask “Remind me to call in 20 minutes.”
+`schedule` with action `once` takes a message and either `after_minutes` or
+an ISO timestamp `at` with a UTC offset. Use `list` and `remove` to cancel
+it before delivery. For a specific task, set `remind_at` with a UTC offset.
+Completing or cancelling the task clears that reminder. Both forms need
+approval and a linked home principal. They survive restarts, respect quiet
+hours and use no model calls at delivery time.
+
+After the service records delivery, the current task list and agenda hide
+the one-time reminder. Task history keeps the original timestamp. Quiet
+hours or a failed send can leave a past reminder visible while it waits.
+
+`home_status` reports the service lock, last scan, route type, quiet hours,
+calendar alarm scanning, active and expired schedule counts, and pending
+notifications. `pending_after_failure` counts pending sends that failed
+at least once. A successful retry clears that count. Check individual
+events for their saved alarms. Neither the lock nor a saved alarm proves
+that the recipient received a notification.
 
 The calendar file supplies reminder times. The service expands supported
 recurrences in the calendar timezone and delivers relative DISPLAY alarms saved

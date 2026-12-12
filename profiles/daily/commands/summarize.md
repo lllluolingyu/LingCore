@@ -1,6 +1,9 @@
 ---
 description: Summarize a web page, a workspace file, or an attachment.
 argument_hint: "[URL, file path, or 'the attachment']"
+read_only: true
+tools: [read_file, list_dir, search, pdf2md, fetch_url]
+schedulable: false
 ---
 Summarize: $ARGUMENTS
 
@@ -13,5 +16,5 @@ Give:
 - the main points as up to seven bullets,
 - any dates, deadlines, amounts, or action items, quoted exactly.
 
-If it mentions dates or appointments I may want to keep, offer to save them
-with `calendar_add`.
+If it mentions an appointment worth saving, suggest using /event in a
+separate message.

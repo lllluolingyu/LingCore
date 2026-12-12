@@ -107,6 +107,7 @@ class UserInput(BaseModel):
     text: str = ""
     display_text: str | None = None
     read_only: bool = Field(default=False, exclude=True)
+    command_tools: frozenset[str] | None = Field(default=None, exclude=True)
     attachments: list[Attachment] = Field(default_factory=list)
 
     @field_validator("attachments")

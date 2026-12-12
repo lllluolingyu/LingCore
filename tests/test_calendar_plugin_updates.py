@@ -403,7 +403,14 @@ async def test_remove_takes_a_whole_series_off_by_id(tmp_path):
         {"title": "Dentist", "start": "2026-10-21T15:00"},
     )
     standup, dentist = ids(added)
-    result = await remove(context, standup)
+    with pytest.raises(ToolError, match="scope"):
+        await remove(context, standup)
+    from tests.support.daily_home import yes
+
+    context.confirm = yes
+    result = await cal.calendar_remove(
+        cal.RemoveArgs(ids=[standup], scope="series"), context
+    )
     assert result.startswith("Removed 1 event from the calendar:")
     assert "Tue 2026-10-20 09:00–10:00 Standup (repeats)" in result
     listing = await listed(context, start=date(2026, 10, 19), end=date(2026, 11, 1))

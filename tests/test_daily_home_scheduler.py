@@ -90,6 +90,8 @@ async def test_scheduled_prompt_and_polled_condition_survive_restart(tmp_path):
     assert all("Window seat" not in m.content for m in llm.calls[0][1:])
     names = {t["function"]["name"] for t in llm.tool_schemas[0]}
     assert names == {
+        "agenda_read",
+        "home_status",
         "calendar_list",
         "task_list",
         "read_file",

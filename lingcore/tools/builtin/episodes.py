@@ -24,7 +24,7 @@ from lingcore.errors import ToolError
 from lingcore.home import episodes as store
 from lingcore.home.episodes import Episode
 from lingcore.home.state import database
-from lingcore.timezones import resolve_zone
+from lingcore.timezones import clock_zone
 from lingcore.tools import ToolContext, tool
 
 
@@ -191,16 +191,7 @@ def _proposal(
         zone_name = old.zone
         day = old.day
     else:
-        clock = ctx.options.get("clock", {})
-        if not isinstance(clock, dict):
-            raise ToolError("tool_options.clock must be a mapping")
-        name = clock.get("timezone")
-        if name is not None and not isinstance(name, str):
-            raise ToolError("tool_options.clock.timezone must be a string")
-        try:
-            zone = resolve_zone(name)
-        except ValueError as exc:
-            raise ToolError(f"invalid tool_options.clock.timezone: {exc}") from None
+        zone = clock_zone(ctx.options)
         zone_name = zone.name
         day = now.astimezone(zone.tzinfo).date().isoformat()
     expires = args.expires.isoformat() if args.expires else None

@@ -23,6 +23,26 @@ CREATE TABLE IF NOT EXISTS outbox(key TEXT PRIMARY KEY, route TEXT NOT NULL, kin
 """
 
 
+# Additive extension for v1 stores. Older clients still see title, due and
+# done. A cancellation is also closed in that view.
+_TASK_TABLES = """
+CREATE TABLE IF NOT EXISTS task_meta(
+    task_id INTEGER PRIMARY KEY REFERENCES tasks(id), revision INTEGER NOT NULL,
+    priority TEXT NOT NULL, cancelled INTEGER NOT NULL, calendar TEXT,
+    remind_at REAL, repeat_days INTEGER
+);
+CREATE INDEX IF NOT EXISTS task_reminders ON task_meta(remind_at) WHERE remind_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS task_history(
+    task_id INTEGER REFERENCES tasks(id), revision INTEGER, changed_at REAL NOT NULL,
+    action TEXT NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(task_id, revision)
+);
+CREATE TABLE IF NOT EXISTS delivery_failures(
+    key TEXT PRIMARY KEY REFERENCES outbox(key) ON DELETE CASCADE,
+    failed_at REAL NOT NULL, attempts INTEGER NOT NULL
+);
+"""
+
+
 # Seconds a connection waits for another writer (the home tick, an inbox read).
 BUSY_TIMEOUT = 5.0
 
@@ -87,10 +107,21 @@ def database(ctx: ToolContext) -> Iterator[sqlite3.Connection]:
                     conn.executescript(
                         "BEGIN IMMEDIATE;\n"
                         + _SCHEMA
+                        + _TASK_TABLES
                         + "\nPRAGMA user_version=1; COMMIT;"
                     )
                 elif version != 1:
                     raise ToolError(f"unsupported daily state schema version {version}")
+                elif (
+                    conn.execute(
+                        "SELECT count(*) FROM sqlite_master WHERE type='table' "
+                        "AND name IN ('task_meta', 'task_history', 'delivery_failures')"
+                    ).fetchone()[0]
+                    != 3
+                ):
+                    conn.executescript(
+                        "BEGIN IMMEDIATE;\n" + _TASK_TABLES + "\nCOMMIT;"
+                    )
                 conn.row_factory = sqlite3.Row
                 with conn:
                     yield conn
@@ -117,9 +148,9 @@ def local_inbox(ctx: ToolContext) -> list[Notification]:
 def record_handoff(ctx: ToolContext, request: str, outcome: str) -> None:
     from datetime import datetime
 
-    from lingcore.timezones import resolve_zone
+    from lingcore.timezones import clock_zone
 
-    zone = resolve_zone(ctx.options.get("clock", {}).get("timezone"))
+    zone = clock_zone(ctx.options)
     with database(ctx) as db:
         db.execute(
             "INSERT OR REPLACE INTO journal VALUES(?,?,?,?)",

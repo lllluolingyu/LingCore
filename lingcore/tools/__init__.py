@@ -33,9 +33,22 @@ from lingcore.errors import ConfigError, ToolError
 from lingcore.message import Attachment
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from lingcore.bundled_plugins.calendar.links import CalendarLinkResolver
     from lingcore.plugins import PluginHooks
     from lingcore.tracing import TraceRecorder
+
+
+class AlarmReader(Protocol):
+    def __call__(
+        self,
+        ctx: ToolContext,
+        since: datetime,
+        now: datetime,
+        *,
+        pending: dict[str, float],
+    ) -> dict[str, tuple[float, str]]: ...
 
 
 @runtime_checkable
@@ -122,6 +135,7 @@ class Tool:
     high_risk: bool = False
     workspace_path_args: tuple[str, ...] = ()
     calendar_resolver: Callable[[ToolContext], CalendarLinkResolver] | None = None
+    calendar_alarms: AlarmReader | None = None
 
     def json_schema(self) -> dict[str, Any]:
         """Render to an OpenAI ``function`` tool spec."""
@@ -193,6 +207,7 @@ def tool(
     high_risk: bool = False,
     workspace_path_args: tuple[str, ...] = (),
     calendar_resolver: Callable[[ToolContext], CalendarLinkResolver] | None = None,
+    calendar_alarms: AlarmReader | None = None,
 ) -> Callable[[ToolFn], Tool]:
     """Decorator: register an async function as a Tool.
 
@@ -231,6 +246,7 @@ def tool(
             high_risk=high_risk,
             workspace_path_args=workspace_path_args,
             calendar_resolver=calendar_resolver,
+            calendar_alarms=calendar_alarms,
         )
         (registry if registry is not None else REGISTRY).register(built)
         return built

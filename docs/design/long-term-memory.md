@@ -343,7 +343,11 @@ validation. If a task or calendar write fails, never record its success.
   Authorize the reader and validate its targets and filters before using
   the lookup. Invalid or denied calls leave it available. The journal
   suppression rule applies independently. Frontends must carry the
-  resolved command's `read_only` flag through attachment handling and Edit.
+  resolved command's `read_only` flag and tool restrictions through attachment
+  handling and Edit. In the bundled Daily profile, `agenda_read` dispatches
+  calendar, task and status reads under the same permissions, followed by
+  at most one targeted `episode_read`. That call consumes the same allowance
+  as a direct lookup. The scheduler excludes the episode reader.
 - Retain explicitly saved records until forgotten or through an optional
   inclusive local expiry day. Default the day and zone from the profile
   clock. Evaluate expiry in the stored zone even if the user travels.
@@ -490,6 +494,51 @@ and corrected themselves in the same response. Some answers inferred
 availability from gaps, and one asserted a reminder delivery configuration
 without evidence.
 
+##### Combined agenda trials
+
+On 2026-12-12 JST, five rounds of seven fresh `deepseek-flash` sessions
+tested `agenda_read` through the resolved `/today` command. The five
+calendar cases above were joined by a Chinese venue question and a
+Chinese request using an English meeting title. Each round used synthetic
+records and the same expected sets of episode IDs, including an empty
+set for the detached meeting. The tool performs its authorized subreads
+locally within one model tool call.
+
+| Round | Exact first page | Agendas returned | Model requests |
+| --- | ---: | ---: | ---: |
+| Initial combined agenda | 7/7 | 7/7 | 15 |
+| Clarified calendar gaps | 7/7 | 7/7 | 14 |
+| Explicit event alarms and language guidance | 7/7 | 7/7 | 14 |
+| Explicit limits on delivery history | 7/7 | 7/7 | 14 |
+| User focus at the end of the command | 7/7 | 7/7 | 14 |
+
+Every trial in the last round used one `agenda_read` and two model
+requests. Both Chinese requests received Chinese replies. The moved
+meeting appeared at 15:30 and the detached reason stayed out of the
+answer. Previously each of the five calendar cases used three model
+requests. The additional cases and small sample limit this comparison.
+
+In the first round one response inferred availability from a gap. In the
+second a response treated the service's alarm setting as a saved alert
+for an event. The third round distinguished the empty event alarm list
+from alarm scanning, but one answer inferred that no notifications had
+been sent from a lack of pending notifications. The service now says
+explicitly that delivery history is unknown. In the fourth round the
+model answered the mixed-language question in English. Moving the user
+focus to the end helped in the final sample. One final answer still
+generalized from an empty event alarm list to no scheduled reminder.
+An independent reminder can exist. Exact retrieval alone cannot
+establish the accuracy of the answer.
+
+A separate live check on the same day used one appointment with an
+unrecognized timezone, two events without UIDs and a task linked to a
+ticket-printing decision. Only the second event without a UID contained
+an alarm. Both runs took two requests and retrieved the task's reason.
+The first answer ruled out any reminder for the first event. After
+marking unsupported alarm scans explicitly, the follow-up identified
+the missing event identity, reported the uncertain time and left
+notification delivery unconfirmed. This was a single synthetic scenario.
+
 ##### Earlier task baseline
 
 The [manual evaluation](../../tests/manual_episode_recall.py) ran 20
@@ -530,8 +579,8 @@ for paraphrases and unsupported claims in addition to the counters.
 
 - `python -m tests.manual_episode_recall --live` runs 20 task trials with
   up to 80 billable requests.
-- `python -m tests.manual_calendar_recall --live` runs five calendar trials
-  with up to 20 billable requests.
+- `python -m tests.manual_calendar_recall --live` runs seven calendar trials
+  with up to 28 billable requests.
 
 Defer automatic capture, scoring by importance, embedding search, episode
 graphs and promotion to core memory. A later proposal can use the evaluation

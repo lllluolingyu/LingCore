@@ -13,6 +13,7 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 WEEKDAYS = (
@@ -96,3 +97,19 @@ def resolve_zone(name: str | None) -> Zone:
     local = datetime.now().astimezone().tzinfo
     assert local is not None
     return Zone(local, format_offset(local.utcoffset(None)), False)
+
+
+def clock_zone(options: dict[str, Any]) -> Zone:
+    """Resolve the user clock for Daily tools with a configuration error the caller can act on."""
+    from lingcore.errors import ToolError
+
+    clock = options.get("clock", {})
+    if not isinstance(clock, dict):
+        raise ToolError("tool_options.clock must be a mapping")
+    name = clock.get("timezone")
+    if name is not None and not isinstance(name, str):
+        raise ToolError("tool_options.clock.timezone must be a string")
+    try:
+        return resolve_zone(name)
+    except ValueError as exc:
+        raise ToolError(f"invalid tool_options.clock.timezone: {exc}") from None

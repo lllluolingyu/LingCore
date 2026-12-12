@@ -73,6 +73,8 @@ tools:
   - search_web
   - fetch_url
   - memory
+  - agenda_read
+  - home_status
   - task_list
   - task_update
   - journal_read

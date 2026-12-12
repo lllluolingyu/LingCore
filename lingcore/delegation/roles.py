@@ -29,7 +29,7 @@ DELEGATION_TOOLS = frozenset(
         "workflow_stop",
     }
 )
-PRIVATE_READERS = frozenset({"episode_read"})
+PRIVATE_READERS = frozenset({"episode_read", "agenda_read", "home_status"})
 STATE_WRITERS = frozenset(
     {
         "memory",

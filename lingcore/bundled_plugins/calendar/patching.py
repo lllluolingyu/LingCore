@@ -132,22 +132,26 @@ def _patched_event(event: Stored, changes: EventChanges, zone: Zone) -> Event:
     )
 
 
-def _patch_component(
-    component: Sequence[str], event: Stored, changes: EventChanges, zone: Zone
-) -> list[str]:
-    fields = changes.model_fields_set
-    updated = _patched_event(event, changes, zone)
+def _revision_fields(component: Sequence[str]) -> dict[str, Sequence[str]]:
     props = _properties(component)
     stamp = _stamp(datetime.now(_UTC))
     try:
         sequence = max(0, int(props.get("SEQUENCE", ({}, "0"))[1])) + 1
     except ValueError:
         sequence = 1
-    patch: dict[str, Sequence[str]] = {
+    return {
         "DTSTAMP": [f"DTSTAMP:{stamp}"],
         "LAST-MODIFIED": [f"LAST-MODIFIED:{stamp}"],
         "SEQUENCE": [f"SEQUENCE:{sequence}"],
     }
+
+
+def _patch_component(
+    component: Sequence[str], event: Stored, changes: EventChanges, zone: Zone
+) -> list[str]:
+    fields = changes.model_fields_set
+    updated = _patched_event(event, changes, zone)
+    patch = _revision_fields(component)
     for field_name, property_name in (
         ("title", "SUMMARY"),
         ("location", "LOCATION"),
@@ -215,7 +219,9 @@ def _patch_component(
 def _occurrence_component(
     master_component: Sequence[str], master: Stored, original: str, zone: Zone
 ) -> tuple[list[str], date | datetime]:
-    start = _parse_when(original, zone, "occurrence")
+    kind, _, value = original.partition(":")
+    typed = kind in {"date", "instant", "floating"}
+    start = _parse_when(value if typed else original, zone, "occurrence")
     if isinstance(start, datetime) != isinstance(master.start, datetime):
         raise ToolError(
             "occurrence must have the same date/date-time form as the series"
@@ -232,6 +238,11 @@ def _occurrence_component(
             "no occurrence at that original start; calendar_list shows the dates"
         )
     begin, end = matches[0]
+    if typed:
+        from lingcore.bundled_plugins.calendar.links import selector
+
+        if original != selector(begin, master.floating):
+            raise ToolError("copy the original selector from calendar_list")
     write_zone = _saved_zone(master, zone)
     patch: dict[str, Sequence[str]] = {
         "DTSTART": [_when("DTSTART", begin, write_zone, floating=master.floating)],

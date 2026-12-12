@@ -5,6 +5,29 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+### Added
+
+- Daily's [agenda](docs/daily-home.md#daily-commands) combines appointments,
+  timing, conflicts, open tasks and authorized linked notes in one tool call.
+  `home_status` reports service activity, delivery configuration and pending failures.
+- [Tasks](docs/daily-home.md#tasks-and-history) support edits, cancellation,
+  priorities, history, calendar links, fixed intervals in days and one-time
+  reminders. `schedule` also supports standalone reminders.
+- [Daily profile upgrades](docs/daily-home.md#upgrade-a-daily-copy) can
+  preview and update unchanged template files while preserving local edits.
+  Doctor checks Daily capabilities and configuration.
+
+### Changed
+
+- Repeating event removal requires an explicit scope and confirmation.
+  Cancel one occurrence using its original start, including after a move.
+  Home reads alarms only from the authorized calendar provider.
+- Daily commands limit tool access per turn. Only `/today` and `/plan` among
+  the six bundled Daily commands support scheduled runs. Check existing
+  command schedules before upgrading the templates.
+- `task_list` returns pagination metadata when a result exceeds the page
+  limit. Short lists retain their array format unless paging is requested.
+
 ## [0.7.2] - 2026-12-12
 
 ### Added

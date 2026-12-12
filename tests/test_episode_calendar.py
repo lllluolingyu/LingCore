@@ -763,6 +763,16 @@ async def test_local_calendar_without_link_support_never_reads_old_ics(
         pytest.fail("replacement calendar read the bundled .ics file")
 
     monkeypatch.setattr(links, "_load", forbidden)
+    from datetime import datetime, timezone
+
+    from lingcore.bundled_plugins.calendar import alarms
+
+    monkeypatch.setattr(alarms, "_load", forbidden)
+    scheduler = Scheduler(profile, yes)
+    assert scheduler.alarm_reader is None
+    assert scheduler.scan(
+        profile, profile.home.principals["owner"], datetime.now(timezone.utc)
+    )
     prompts = []
 
     async def confirm(prompt):

@@ -1,6 +1,7 @@
 """Built-in tools. Importing this package registers them in the global REGISTRY."""
 
 from lingcore.tools.builtin import (  # noqa: F401  (registration side effect)
+    agenda,
     daily,
     delegate,
     episodes,
@@ -21,6 +22,7 @@ from lingcore.tools.builtin import (  # noqa: F401  (registration side effect)
 )
 
 __all__ = [
+    "agenda",
     "episodes",
     "fs",
     "git",

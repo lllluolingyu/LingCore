@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import json
 from html import unescape
-from typing import Literal
 from urllib.parse import urlencode, urlsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from lingcore.bundled_plugins.search.options import API_KEY_ENVS, SearchOptions
 from lingcore.errors import ConfigError, ToolError
 from lingcore.tool_options import parse_network_policy
 from lingcore.tools import ToolContext, tool
@@ -25,17 +25,6 @@ _API_URLS = {
     "exa": "https://api.exa.ai/search",
     "deepseek": "https://api.deepseek.com/v1/tools/search",
 }
-_API_KEY_ENVS = {"exa": "EXA_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
-
-
-class SearchOptions(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    provider: Literal["searxng", "exa", "deepseek"] = "searxng"
-    searxng_url: str = ""
-    api_key_env: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
-    max_bytes: int = Field(default=1_048_576, ge=1024, le=2_097_152, strict=True)
-    timeout: float = Field(default=20, ge=1, le=60)
 
 
 class SearchArgs(BaseModel):
@@ -267,7 +256,7 @@ async def search_web(args: SearchArgs, ctx: ToolContext) -> str:
         base = options.searxng_url or ctx.getenv("SEARXNG_URL", "") or ""
         url = _searxng_endpoint(base, args.query)
     else:
-        key_name = options.api_key_env or _API_KEY_ENVS[options.provider]
+        key_name = options.api_key_env or API_KEY_ENVS[options.provider]
         key_reference = (
             "the variable named by tool_options.search_web.api_key_env"
             if options.api_key_env is not None

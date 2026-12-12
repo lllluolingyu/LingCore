@@ -1,6 +1,10 @@
 ---
 description: Compare options side by side and recommend one.
 argument_hint: "[options and what matters, e.g. 'Kindle vs Kobo for reading in bed']"
+read_only: true
+tools: [search_web, fetch_url, memory, read_file]
+schedulable: false
+required_tools: [search_web, fetch_url]
 ---
 Compare: $ARGUMENTS
 
