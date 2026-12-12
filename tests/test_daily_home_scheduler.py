@@ -92,7 +92,6 @@ async def test_scheduled_prompt_and_polled_condition_survive_restart(tmp_path):
     assert names == {
         "calendar_list",
         "task_list",
-        "journal_read",
         "read_file",
         "list_dir",
         "search",
@@ -117,6 +116,7 @@ async def test_scheduled_command_keeps_configured_read_policy(tmp_path):
         "            return ToolDecision.deny('journal restricted')\n"
     )
     profile.plugins.append("daily-policy")
+    profile.tool_options["journal_read"] = {"allow_scheduled": True}
     call = ToolCall(id="j", name="journal_read", arguments={})
     llm = FakeLLMClient(
         [ScriptedTurn(tool_calls=[call]), ScriptedTurn(text="no access")]

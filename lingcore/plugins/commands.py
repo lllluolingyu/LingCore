@@ -26,6 +26,7 @@ class Command:
     namespace: str | None = None
     description: str = ""
     argument_hint: str = ""
+    read_only: bool = False
 
     @property
     def qualified_name(self) -> str:
@@ -114,7 +115,9 @@ class CommandCatalog:
         if command is None:
             return None
         return UserInput(
-            text=command.body.replace("$ARGUMENTS", match[2] or ""), display_text=raw
+            text=command.body.replace("$ARGUMENTS", match[2] or ""),
+            display_text=raw,
+            read_only=command.read_only,
         )
 
 
@@ -136,7 +139,7 @@ def load_commands(root: Path, namespace: str | None = None) -> CommandCatalog:
                 if len(payload) > _MAX_BYTES:
                     raise ConfigError(f"command {name!r} is too large")
                 content = payload.decode("utf-8").replace("\r\n", "\n")
-                metadata: dict[str, str] = {}
+                metadata = {}
                 body = content
                 if content.startswith("---\n"):
                     parts = content.split("\n---", 1)
@@ -145,13 +148,25 @@ def load_commands(root: Path, namespace: str | None = None) -> CommandCatalog:
                     parsed = yaml.safe_load(parts[0][4:]) or {}
                     if (
                         not isinstance(parsed, dict)
-                        or set(parsed) - {"description", "argument_hint"}
-                        or any(not isinstance(value, str) for value in parsed.values())
+                        or set(parsed) - {"description", "argument_hint", "read_only"}
+                        or any(
+                            not isinstance(value, bool if key == "read_only" else str)
+                            for key, value in parsed.items()
+                        )
                     ):
                         raise ConfigError(f"invalid command metadata in {name!r}")
                     metadata = parsed
                     body = parts[1].removeprefix("\n")
-                catalog.add(Command(Path(name).stem, body, namespace, **metadata))
+                catalog.add(
+                    Command(
+                        Path(name).stem,
+                        body,
+                        namespace,
+                        description=metadata.get("description", ""),
+                        argument_hint=metadata.get("argument_hint", ""),
+                        read_only=metadata.get("read_only", False),
+                    )
+                )
     except (OSError, UnicodeError, yaml.YAMLError, PathEscapeError) as exc:
         raise ConfigError(
             f"cannot load commands from {root.name!r}: {type(exc).__name__}"

@@ -419,7 +419,8 @@ four examples (`lingcore profile list` shows the installed set):
   `gpt-6.2-sol`.
 - `profiles/frontend/` — the coding agent plus the `browser` and `process` plugins for running dev servers and checking web UIs (needs the `lingcore[browser]` extra; see [Frontend development](#frontend-development)).
 - `profiles/daily/` — everyday assistant with web research, workspace notes,
-  tasks and core memory. The [daily home service](docs/daily-home.md) links
+  tasks, core memory and [decisions linked to tasks and calendar events](docs/daily-home.md#saved-episodes).
+  The [daily home service](docs/daily-home.md) links
   private state across ends and delivers reminders, scheduled commands and
   workspace file changes. The bundled [`search` plugin](docs/plugins.md#bundled-search-plugin)
   uses SearXNG by default. Set `SEARXNG_URL` or select DeepSeek or Exa in the

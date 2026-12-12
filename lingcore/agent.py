@@ -257,6 +257,9 @@ class Agent:
         self._turn_skill_approvals_checkpoint: dict[str, frozenset[str]] | None = None
         self._turn_todos_checkpoint: tuple[TodoItem, ...] | None = None
         self._turn_message_seq: int | None = None
+        self._turn_used_episodes = False
+        self._turn_agenda_episode_read_used = False
+        self._turn_read_only = False
         self._turn_cancel_requested = False
         # time.monotonic() when the current turn acquired its lease; plugins
         # use it to tell a rolled-back turn's side effects from earlier ones.

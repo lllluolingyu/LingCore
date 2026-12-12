@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 from lingcore.bundled_plugins.calendar.icalendar import (
@@ -44,16 +44,32 @@ def _shift(start: date | datetime, freq: str, steps: int) -> date | datetime | N
         return None
 
 
+@dataclass(frozen=True)
+class Expansion:
+    spans: list[tuple[date | datetime, date | datetime]]
+    cut: bool
+    # Last rule start examined, even when excluded. RDATEs are independent
+    # of the step budget and cannot establish coverage of intervening dates.
+    through: datetime | None
+
+
 def occurrences(
     event: Stored, zone: Zone, window: tuple[datetime, datetime]
 ) -> tuple[list[tuple[date | datetime, date | datetime]], bool]:
     """Occurrences overlapping ``window``, and whether expansion was cut off."""
+    result = expand_occurrences(event, zone, window)
+    return result.spans, result.cut
+
+
+def expand_occurrences(
+    event: Stored, zone: Zone, window: tuple[datetime, datetime]
+) -> Expansion:
     begin, finish = (_key(value, zone) for value in window)
     length = _length(event.start, event.end)
     # Unknown series are surfaced separately as incomplete coverage, never
     # presented as confirmed occurrences or definite scheduling conflicts.
     if event.recurring and not event.expandable:
-        return [], False
+        return Expansion([], False, None)
     excluded = {_key(value, zone) for value in event.exdates}
     found: dict[datetime, tuple[date | datetime, date | datetime]] = {}
 
@@ -72,10 +88,10 @@ def occurrences(
         ):
             found[key] = (start, end)
 
-    def result(
-        cut: bool = False,
-    ) -> tuple[list[tuple[date | datetime, date | datetime]], bool]:
-        return [found[key] for key in sorted(found)], cut
+    through = None
+
+    def result(cut: bool = False) -> Expansion:
+        return Expansion([found[key] for key in sorted(found)], cut, through)
 
     for extra in event.rdates:
         collect(extra)
@@ -96,14 +112,15 @@ def occurrences(
             # RFC 5545: nonexistent local times are skipped without consuming
             # COUNT, just like an invalid day of the month.
             continue
-        if limit is not None and _key(start, zone) > limit:
+        through = _key(start, zone)
+        if limit is not None and through > limit:
             return result()
         seen += 1
-        if count is not None and seen > count:
-            return result()
-        if _key(start, zone) >= finish:
+        if through >= finish:
             return result()
         collect(start)
+        if seen == count or through == limit:
+            return result()
     return result(True)
 
 

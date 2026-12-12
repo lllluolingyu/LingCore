@@ -5,6 +5,25 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+### Added
+
+- [Daily episodes](docs/daily-home.md#saved-episodes) let users save and
+  recall decisions, observations and outcomes across sessions, with
+  optional links to tasks, events, series or individual meetings. Changes
+  require confirmation. Expiry is optional. Interactive `/today` can look up
+  related decisions once and blocks writes. Scheduled agendas exclude
+  episodes. Profiles with episodes default to disabling scheduled journal reads.
+
+### Fixed
+
+- Persistent memory compaction rejects incomplete responses and changes
+  to the set of keys, preserves metadata, and skips confirmed writes and
+  deletions. Compaction runs outside the inter-process file lock.
+- The Daily template now allows 64 KiB on disk while keeping the framed
+  session snapshot within 4 KiB. Snapshots omit metadata and expired entries
+  before selecting whole entries. The memory tool can read a single key.
+  [Existing profiles keep their configured limits](docs/daily-home.md#memory-settings).
+
 ## [0.7.1] - 2026-12-12
 
 ### Changed

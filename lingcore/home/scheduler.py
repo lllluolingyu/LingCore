@@ -308,6 +308,12 @@ class Scheduler:
             raise _ScheduledCommandError("unknown scheduled command")
         safe = profile.model_copy(deep=True)
         safe.tools = sorted(READ_ONLY & profile.initial_tool_set())
+        # A follow-up may repeat a recalled episode in an ordinary handoff.
+        allow_journal = profile.tool_options.get("journal_read", {}).get(
+            "allow_scheduled", "episode_read" not in profile.tools
+        )
+        if allow_journal is not True and "journal_read" in safe.tools:
+            safe.tools.remove("journal_read")
         safe.initial_tools = safe.tools
         safe.skills, safe.skill_gated_tools = [], []
         safe.superagent = None

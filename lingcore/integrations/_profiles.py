@@ -17,7 +17,16 @@ _PER_USER_FILES = (
     (
         "daily_state",
         ".lingcore/daily.sqlite3",
-        frozenset({"task_list", "task_update", "journal_read", "schedule"}),
+        frozenset(
+            {
+                "task_list",
+                "task_update",
+                "journal_read",
+                "schedule",
+                "episode_read",
+                "episode_update",
+            }
+        ),
     ),
     ("memory", "memory.md", frozenset({"memory"})),
     ("world", ".lingcore/world.md", frozenset({"world"})),

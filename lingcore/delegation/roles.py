@@ -29,11 +29,13 @@ DELEGATION_TOOLS = frozenset(
         "workflow_stop",
     }
 )
+PRIVATE_READERS = frozenset({"episode_read"})
 STATE_WRITERS = frozenset(
     {
         "memory",
         "schedule",
         "task_update",
+        "episode_update",
         "world",
         "calendar_add",
         "calendar_update",
@@ -69,7 +71,9 @@ def load_roles(profile: AgentProfile) -> dict[str, Role]:
         "general": Role(
             description="General-purpose worker",
             tools=[
-                t for t in profile.tools if t not in DELEGATION_TOOLS | STATE_WRITERS
+                t
+                for t in profile.tools
+                if t not in DELEGATION_TOOLS | STATE_WRITERS | PRIVATE_READERS
             ],
             max_iters=profile.loop.max_iters,
         )

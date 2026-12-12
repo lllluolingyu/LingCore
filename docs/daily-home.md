@@ -84,19 +84,99 @@ bring across. Home does not merge divergent histories.
 
 ## What persists
 
-- Core memory holds up to 4096 UTF-8 bytes in the daily template. Writes show
-  the proposed entry for confirmation and record its kind, update date, source
+- The Daily template stores up to 64 KiB in `memory.md`. Writes show the
+  proposed entry for confirmation and record its kind, update date, source
   session and optional expiry. Legacy Markdown entries remain readable.
-  The first prompt pins a framed snapshot in session metadata. Resume uses the
-  same snapshot. New sessions omit expired entries. The memory tool can read
-  the current file explicitly. An oversized legacy file stays intact and
-  readable while you transfer long notes to the workspace.
+- The first prompt pins a snapshot of up to 4 KiB, including the data framing
+  and JSON escaping. Resume keeps the same snapshot. New snapshots skip
+  expired entries and omit metadata. When space is tight, newer entries get
+  priority, with later file positions breaking ties. Entries appear whole or
+  are omitted. The `memory` tool's `read` action accepts an optional `key` and
+  reads the current file, including metadata and expired entries. Expired
+  entries still occupy disk space until removed.
 - Keep reference material in workspace notes and search it on demand. Use
   `task_update` and `task_list` for commitments, due dates and completion state.
-- `journal_read` reads dated handoffs. Each completed interactive turn refreshes
-  that session's handoff for the local day with a bounded request and reply.
+- `journal_read` reads dated handoffs. An ordinary completed interactive turn
+  refreshes that session's handoff for the local day with a bounded request
+  and reply. Read-only commands and turns that call either episode tool
+  skip this step, even if the call fails.
   Switching sessions, stopping the service or crossing midnight retains earlier
   days without a summary model call.
+
+### Saved episodes
+
+Ask Daily to remember a particular decision, observation or outcome. For
+example, “Add a task to book a hotel. Remember that we chose Shinjuku for
+the direct train.” Daily can save the task first and then show a separate
+approval for the reason. A declined episode leaves the task intact.
+Completing or reopening the task preserves its history.
+
+In a new chat, ask “Why Shinjuku?” or “What did we decide about the hotel?”
+Daily can search saved summaries by keyword, date, task or calendar entry.
+The search matches literal terms in the same script. Linking the task or
+event makes it possible to find a reason even when the question uses a
+different language. Episode text stays out of the core memory snapshot.
+
+For a recurring meeting, specify whether the decision applies to one
+meeting or the entire series. Moving a single meeting preserves its link
+to the original occurrence. Changing a whole series can leave old notes
+detached. You can still search for them and confirm a new link. A calendar
+change and a saved decision each commit separately. If the second save
+fails, retry just the decision.
+
+You can correct a saved reason or change its expiry even when the linked
+meeting has been removed or the calendar cannot be read. Daily keeps the
+historical link unless you explicitly change it.
+
+Interactive `/today` checks the live agenda and can make one combined
+lookup for relevant appointments and tasks. It keeps listed appointments
+on the agenda even if their memory links cannot be verified. It omits
+notes with any unverified meeting link and reports missing context.
+Without calendar access it can still recall task-only notes. It cannot update
+tasks, events or memories. Scheduled agendas have no episode access.
+
+The Daily template enables `episode_read` and `episode_update`. To adopt
+them in an existing profile, add both names to `tools` or just the reader
+for read-only access. Enable `task_list` for task links and `calendar_list`
+for calendar links. The task list's `notes` field counts active linked
+episodes when episode reading is enabled. Existing profiles keep their
+command templates. To adopt the agenda behavior, merge the bundled
+[`today.md`](../profiles/daily/commands/today.md), including its
+`read_only: true` header, and the [Daily workflow](../profiles/daily/workflow.md).
+
+- `episode_update` saves up to 512 characters and eight links per
+  episode. A correction or deletion requires the current ID and revision.
+  Every change needs confirmation. Saving the same entry with different
+  retention requires a correction. An omitted expiry on a correction
+  preserves it. Explicit null clears it.
+- `episode_read` returns up to five records per page within 8 KiB. A lookup
+  by ID includes source details when available. Source references do not
+  grant access to transcripts.
+
+Each principal's approved episodes live in its Daily SQLite database.
+Linked chats and groups share that principal's records. An expiry date
+includes the entire day in the original zone. Expired entries disappear
+from reads and the next successful change removes them. Forgetting an
+episode removes its links too. Tasks, calendar entries, prior messages,
+journal entries, traces and backups remain.
+
+### Memory settings
+
+Existing profile copies retain their configured limits. To adopt the new
+Daily limits, set `tool_options.memory.max_bytes` to `65536` and leave
+`tool_options.memory.inline_bytes` at `4096`. Restart the service and start a
+new session to see the new snapshot. No file conversion is needed. Files
+larger than the greater of 64 KiB and `max_bytes` require manual shortening
+or archiving before the tool can read them.
+
+Optional `tool_options.memory.auto_compact` applies only to profiles with
+`confirm_writes` disabled. Daily keeps confirmation enabled. For profiles
+that opt in, a `remember` or `modify` above `compact_at_ratio × max_bytes`
+(default ratio 0.8) can ask the model to shorten entry bodies. The model
+can change wording and lose detail. LingCore requires a complete, smaller
+result with the same keys and restores metadata locally. If condensation
+fails, a normal edit that fits can still succeed. An edit that would grow
+the file beyond its limit fails without replacing the file.
 
 ## Automation
 
@@ -109,8 +189,14 @@ after the initial observation produce notifications. Changes that happen and
 revert between polls are invisible.
 
 Scheduled commands expand a profile command template into a separate,
-read-only turn. It can use the enabled calendar, task and journal listing tools
-and can search and read workspace files. Each invocation has a 90-second limit,
+read-only turn. It can use enabled calendar and task listing tools and
+search and read workspace files. Episode tools are unavailable. In profiles
+with episode access, scheduled journal reads default to off because a
+later reply can repeat a private detail in a handoff. To allow this, set
+`tool_options.journal_read.allow_scheduled` to `true`. Profiles without
+episodes keep their previous default. The journal tool must also be enabled.
+
+Each invocation has a 90-second limit,
 eight model requests and 24 tool calls. Quiet hours defer generation and
 delivery. The `schedule` tool can create command schedules or file conditions
 with an expiry date and explicit approval. Its list/remove operations apply to

@@ -172,7 +172,7 @@ def _patch_component(
             start=updated.start.astimezone(write_zone.tzinfo),
             end=updated.end.astimezone(write_zone.tzinfo),
         )
-    if fields & {"start", "end", "duration_minutes", "repeat"}:
+    if "start" in fields or adding_repeat:
         # The placeholder only selects TZID-based recurrence serialization.
         # Keep the saved rule verbatim unless repeat was explicitly changed.
         recurring = updated.repeat or (
@@ -186,23 +186,23 @@ def _patch_component(
             write_zone,
             datetime.now(_UTC),
         )
-        if fields & {"start", "end", "duration_minutes"} or adding_repeat:
-            for name in ("DTSTART", "DTEND"):
-                patch[name] = [line for line in generated if _split(line)[0] == name]
-            if event.duration is not None and not fields & {"end", "duration_minutes"}:
-                patch["DTEND"] = []  # retain the nominal DURATION when moving start
-            else:
-                patch["DURATION"] = []
-            if "start" in fields or adding_repeat:
-                for name in ("RDATE", "EXDATE"):
-                    patch[name] = [
-                        line for line in generated if _split(line)[0] == name
-                    ]
-        if "repeat" in fields:
-            patch["RRULE"] = (
-                [rule] if (rule := _rrule(updated, write_zone)) is not None else []
-            )
-            patch["EXRULE"] = []
+        for name in ("DTSTART", "DTEND", "RDATE", "EXDATE"):
+            patch[name] = [line for line in generated if _split(line)[0] == name]
+        if event.duration is not None and not fields & {"end", "duration_minutes"}:
+            patch["DTEND"] = []  # retain the nominal DURATION when moving start
+        else:
+            patch["DURATION"] = []
+    elif fields & {"end", "duration_minutes"}:
+        # Preserve DTSTART verbatim and match its time form in the new end.
+        patch["DTEND"] = [
+            _when("DTEND", updated.end, write_zone, floating=event.floating)
+        ]
+        patch["DURATION"] = []
+    if "repeat" in fields:
+        patch["RRULE"] = (
+            [rule] if (rule := _rrule(updated, write_zone)) is not None else []
+        )
+        patch["EXRULE"] = []
     return _rewrite_component(
         component,
         patch,
@@ -234,13 +234,15 @@ def _occurrence_component(
     begin, end = matches[0]
     write_zone = _saved_zone(master, zone)
     patch: dict[str, Sequence[str]] = {
-        "DTSTART": [_when("DTSTART", begin, write_zone)],
-        "RECURRENCE-ID": [_when("RECURRENCE-ID", begin, write_zone)],
+        "DTSTART": [_when("DTSTART", begin, write_zone, floating=master.floating)],
+        "RECURRENCE-ID": [
+            _when("RECURRENCE-ID", begin, write_zone, floating=master.floating)
+        ],
         "RRULE": [],
         "RDATE": [],
         "EXDATE": [],
         "EXRULE": [],
     }
     if master.duration is None:
-        patch["DTEND"] = [_when("DTEND", end, write_zone)]
+        patch["DTEND"] = [_when("DTEND", end, write_zone, floating=master.floating)]
     return _rewrite_component(master_component, patch), begin

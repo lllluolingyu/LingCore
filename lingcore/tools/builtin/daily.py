@@ -9,8 +9,10 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from lingcore._agent.dispatch import dispatch_authorization
 from lingcore.errors import ToolError
 from lingcore.home.config import FileCondition, PromptSchedule
+from lingcore.home.episodes import task_counts
 from lingcore.home.state import database
 from lingcore.timezones import resolve_zone
 from lingcore.tools import ToolContext, tool
@@ -28,7 +30,7 @@ class Tasks(Args):
 
 @tool()
 async def task_list(args: Tasks, ctx: ToolContext) -> str:
-    """List up to 100 saved tasks, ordered by due date. Undated tasks are included."""
+    """List up to 100 saved tasks by due date, including undated tasks. Open status alone cannot establish whether a real-world action happened."""
     with database(ctx) as db:
         rows = db.execute(
             "SELECT * FROM tasks WHERE (done=0 OR ?) AND (due IS NULL OR ? IS NULL OR due<=?) ORDER BY done,due IS NULL,due,id LIMIT 100 OFFSET ?",
@@ -39,7 +41,17 @@ async def task_list(args: Tasks, ctx: ToolContext) -> str:
                 args.offset,
             ),
         )
-        return json.dumps([dict(row) for row in rows], ensure_ascii=False)
+        tasks = [dict(row) for row in rows]
+        if "episode_read" in (dispatch_authorization.get() or ()):
+            try:
+                counts = task_counts(db, [task["id"] for task in tasks])
+            except ToolError:
+                # A newer episode schema must not make live tasks unavailable.
+                counts = {}
+            for task in tasks:
+                if count := counts.get(task["id"]):
+                    task["notes"] = count
+        return json.dumps(tasks, ensure_ascii=False)
 
 
 class TaskChange(Args):

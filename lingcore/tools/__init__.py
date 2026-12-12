@@ -33,6 +33,7 @@ from lingcore.errors import ConfigError, ToolError
 from lingcore.message import Attachment
 
 if TYPE_CHECKING:
+    from lingcore.bundled_plugins.calendar.links import CalendarLinkResolver
     from lingcore.plugins import PluginHooks
     from lingcore.tracing import TraceRecorder
 
@@ -120,6 +121,7 @@ class Tool:
     # the core permission model having to know the tool's name.
     high_risk: bool = False
     workspace_path_args: tuple[str, ...] = ()
+    calendar_resolver: Callable[[ToolContext], CalendarLinkResolver] | None = None
 
     def json_schema(self) -> dict[str, Any]:
         """Render to an OpenAI ``function`` tool spec."""
@@ -190,6 +192,7 @@ def tool(
     *,
     high_risk: bool = False,
     workspace_path_args: tuple[str, ...] = (),
+    calendar_resolver: Callable[[ToolContext], CalendarLinkResolver] | None = None,
 ) -> Callable[[ToolFn], Tool]:
     """Decorator: register an async function as a Tool.
 
@@ -197,6 +200,8 @@ def tool(
     that model becomes the argument schema advertised to the LLM.
     ``high_risk=True`` marks a tool whose grant should require confirmation
     when a skill requests it (see ``Tool.high_risk``).
+    A ``calendar_list`` provider can supply a fresh per-read link resolver
+    through ``calendar_resolver``. Other providers leave links unverified.
     """
 
     def decorator(fn: ToolFn) -> Tool:
@@ -225,6 +230,7 @@ def tool(
             fn=fn,
             high_risk=high_risk,
             workspace_path_args=workspace_path_args,
+            calendar_resolver=calendar_resolver,
         )
         (registry if registry is not None else REGISTRY).register(built)
         return built

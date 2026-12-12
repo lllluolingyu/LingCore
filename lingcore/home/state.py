@@ -80,6 +80,7 @@ def database(ctx: ToolContext) -> Iterator[sqlite3.Connection]:
                 pass
             directory.ensure_anchored()
             with closing(sqlite3.connect(target, timeout=BUSY_TIMEOUT)) as conn:
+                conn.execute("PRAGMA foreign_keys=ON")
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
                 if version == 0:
                     _enable_wal(conn)

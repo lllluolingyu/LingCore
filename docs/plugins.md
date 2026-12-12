@@ -513,6 +513,8 @@ An explicit `end` or `duration_minutes` replaces the length. `location`,
 `reminders: []` clears alarms; omitted fields retain their saved values.
 Imported properties and nested components are kept unless explicitly replaced.
 Updates retain `UID`, increment `SEQUENCE` and record `LAST-MODIFIED`.
+Changing only the length preserves the original `DTSTART`. A floating
+meeting keeps its wall time and occurrence links across timezone changes.
 
 For a repeating event, `scope` is required: `series` updates the whole series;
 `occurrence` also needs that instance's **original** start. An individual move
@@ -573,7 +575,22 @@ updates such as title and location can still apply to the whole series.
   untrusted file content, and the result says so.
 - **Ids.** Events the plugin adds get a short `UID` such as
   `3f9a1c2b7d4e@lingcore`; listings show every event's `UID` as its id, which is
-  what `calendar_remove` takes.
+  what `calendar_remove` takes. When `episode_read` is available,
+  `calendar_list` also prints an original occurrence selector for supported
+  series. Copy the whole `date:`, `floating:` or `instant:` value into
+  [episode links](daily-home.md#saved-episodes). For `calendar_update`,
+  continue using the original ISO date or date-time without that prefix.
+  Skip entries marked `[event unresolved]` or `[occurrence unresolved]`
+  when supplying episode targets. Those markers concern only the link.
+
+A replacement `calendar_list` can opt into episode links with
+`@tool(calendar_resolver=Factory)`. The factory takes the current
+`ToolContext` and returns a fresh [CalendarLinkResolver](../lingcore/bundled_plugins/calendar/links.py)
+for each read and each side of approval. Its `prepare(links)` can batch
+lookups. Its `resolve(link)` returns a `Resolution` with the state, display
+label and revision used to detect changes during approval. Without that
+factory, historical references remain unresolved and the episode tools
+never consult the bundled calendar file.
 
 The daily profile enables both plugins. Its `/event` command turns a
 plain-language description into a `calendar_add` call, whose result reports any
@@ -852,6 +869,16 @@ unambiguous aliases appear in its command menu. Frontend commands such as
 available for a command whose bare name is reserved. Command names are
 lowercase, and matching is case-insensitive (`/Review` resolves `review`).
 Frontmatter accepts LF or CRLF line endings.
+
+Set `read_only: true` to restrict the expanded turn to local reads
+already authorized by the profile. The allowed tools are `read_file`,
+`list_dir`, `search`, `history_read`, `journal_read`, `calendar_list`,
+`task_list`, `memory` with action `read`, and a single targeted
+`episode_read` without detached history. The dispatcher enforces the limit
+across parallel calls and later steps. The turn skips the Daily journal
+handoff. Normal transcript persistence still applies. The bundled Daily
+`/today` uses this option. Scheduled commands have a separate, narrower
+set of permissions.
 
 Profile-level `<profile>/commands/*.md` provides unqualified commands without
 Python code. The expanded `UserInput.text` passes through guardrails and hooks.

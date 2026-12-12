@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
@@ -21,8 +22,18 @@ dispatch_tool_name: ContextVar[str | None] = ContextVar(
 )
 dispatch_execution: ContextVar[bool] = ContextVar("dispatch_execution", default=False)
 
+dispatch_source_seq: ContextVar[int | None] = ContextVar(
+    "dispatch_source_seq", default=None
+)
+dispatch_agenda_lookup: ContextVar[Callable[[], None] | None] = ContextVar(
+    "dispatch_agenda_lookup", default=None
+)
+
 dispatch_authorization: ContextVar[frozenset[str] | None] = ContextVar(
     "dispatch_authorization", default=None
+)
+dispatch_calendar_reader: ContextVar[Tool | None] = ContextVar(
+    "dispatch_calendar_reader", default=None
 )
 
 if TYPE_CHECKING:
@@ -38,10 +49,21 @@ def _effective_tool_schemas(self: Agent) -> list[dict[str, Any]]:
     Tools in the ceiling but neither initial nor granted by an active skill
     are NOT advertised — progressive disclosure (invariant 11).
     """
+    authorized = self._authorized_tool_names()
+
+    def schema_for(name: str) -> dict[str, Any]:
+        schema = self.tools.get(name).json_schema()
+        if name == "task_list" and "episode_read" in authorized:
+            schema["function"]["description"] += (
+                " 'notes' counts linked episodes. Read them with "
+                'episode_read(targets=[{"type":"task","id":"1"}]) using actual IDs.'
+            )
+        return schema
+
     base = [
-        self.tools.get(name).json_schema()
+        schema_for(name)
         for name in self.tools.names()
-        if name in self.initial_tools
+        if name in self.initial_tools and name in authorized
     ]
     if self.skill_state is None:
         return base
@@ -63,10 +85,10 @@ def _effective_tool_schemas(self: Agent) -> list[dict[str, Any]]:
     if not self.skill_state.active:
         return base
     seen = {s["function"]["name"] for s in base}
-    extra_names = self.skill_state.active_effective_tools() - seen
+    extra_names = authorized - seen
     for name in sorted(extra_names):
         if name in self.tools.names():
-            base.append(self.tools.get(name).json_schema())
+            base.append(schema_for(name))
     return base
 
 
@@ -76,12 +98,35 @@ async def _dispatch(self: Agent, calls: list[ToolCall]) -> list[ToolResult]:
     # one call must affect only the next loop iteration, never sibling calls
     # whose schemas were computed under the previous state.
     authorized = self._authorized_tool_names()
+    # A profile-local plugin may replace the bundled calendar. Capture the
+    # authorized provider from this agent's registry alongside its grants.
+    calendar_reader = (
+        self.tools.get("calendar_list") if "calendar_list" in authorized else None
+    )
     producing_request_id = self.request_ledger.last_request_id
+    # Even a rejected call can carry private text. Suppress the journal
+    # independently of the single valid lookup allowed on an agenda turn.
+    if any(call.name in {"episode_read", "episode_update"} for call in calls):
+        self._turn_used_episodes = True
+
+    def reserve_lookup() -> None:
+        # The reader calls this after checking its filters and grants.
+        # No await separates the check and reservation for parallel calls.
+        if self._turn_agenda_episode_read_used:
+            raise ToolError("this command allows one episode lookup")
+        self._turn_agenda_episode_read_used = True
 
     async def run_one(call: ToolCall) -> ToolResult:
         phase = dispatch_execution.set(False)
         call_name = dispatch_tool_name.set(call.name)
         authority = dispatch_authorization.set(authorized)
+        reader = dispatch_calendar_reader.set(calendar_reader)
+        source = dispatch_source_seq.set(self._turn_message_seq)
+        lookup = dispatch_agenda_lookup.set(
+            reserve_lookup
+            if self._turn_read_only and call.name == "episode_read"
+            else None
+        )
         progress_call = invocation.set((self.tool_ctx, call.id))
         try:
             return await execute(call)
@@ -89,6 +134,9 @@ async def _dispatch(self: Agent, calls: list[ToolCall]) -> list[ToolResult]:
             dispatch_execution.reset(phase)
             dispatch_tool_name.reset(call_name)
             invocation.reset(progress_call)
+            dispatch_source_seq.reset(source)
+            dispatch_agenda_lookup.reset(lookup)
+            dispatch_calendar_reader.reset(reader)
             dispatch_authorization.reset(authority)
 
     async def execute(call: ToolCall) -> ToolResult:
@@ -110,6 +158,20 @@ async def _dispatch(self: Agent, calls: list[ToolCall]) -> list[ToolResult]:
                         "submit the call again with valid arguments"
                     )
                 args = tool.validate_args(call.arguments)
+                if self._turn_read_only:
+                    if (
+                        call.name == "memory"
+                        and getattr(args, "action", None) != "read"
+                    ):
+                        raise ToolError("this command can only read memory")
+                    if call.name == "episode_read" and (
+                        getattr(args, "targets", None) is None
+                        or getattr(args, "include_detached", False)
+                        or getattr(args, "cursor", None) is not None
+                    ):
+                        raise ToolError(
+                            "this command requires one page of live episode targets"
+                        )
             except Exception as e:
                 dispatch.close(
                     "denied",
@@ -240,7 +302,24 @@ def _authorized_tool_names(self: Agent) -> frozenset[str]:
     authorized = self.initial_tools
     if self.skill_state is not None:
         authorized |= self.skill_state.active_effective_tools()
-    return authorized & frozenset(self.tools.names())
+    authorized &= frozenset(self.tools.names())
+    if self._turn_read_only:
+        authorized &= {
+            "calendar_list",
+            "task_list",
+            "episode_read",
+            "memory",
+            "read_file",
+            "list_dir",
+            "search",
+            "journal_read",
+            "history_read",
+        }
+        if self._turn_agenda_episode_read_used:
+            authorized -= {"episode_read"}
+    if "episode_read" not in authorized:
+        authorized -= {"episode_update"}
+    return authorized
 
 
 def _resolve_tool(

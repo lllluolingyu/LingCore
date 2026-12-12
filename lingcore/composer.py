@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
-from lingcore.core_memory import memory_block
+from lingcore.core_memory import DEFAULT_MEMORY_BYTES, memory_block
 from lingcore.paths import PathEscapeError, confined_directory
 from lingcore.world import WorldFile
 
@@ -129,12 +129,13 @@ class LayeredComposer:
     # Opt-in profile environment state, refreshed after the world tool writes.
     world: WorldFile | None = None
 
-    inline_memory_bytes: int = 65536
+    inline_memory_bytes: int = DEFAULT_MEMORY_BYTES
     freeze_memory: bool = False
     saved_snapshot: Callable[[str], str] | None = None
     memory_profile_dir: Path | None = None
     memory_timezone: str | None = None
     inherited_memory: str | None = None
+    memory_read_bytes: int = DEFAULT_MEMORY_BYTES
     _snapshot: str | None = field(default=None, init=False)
 
     def read_core_memory(self) -> str:
@@ -151,6 +152,7 @@ class LayeredComposer:
             self.inline_memory_bytes,
             profile_dir=self.memory_profile_dir,
             timezone=self.memory_timezone,
+            read_limit=self.memory_read_bytes,
         )
         if self.freeze_memory:
             self._snapshot = (

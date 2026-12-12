@@ -94,7 +94,8 @@ def _records(
         yield from media_records
 
 
-async def _read_note(client: Any, request: list[Message], max_chars: int) -> str:
+async def read_summary(client: Any, request: list[Message], max_chars: int) -> str:
+    """Read a complete, bounded, tool-free summary for context or persistent memory."""
     from lingcore.tracing.requests import closing_stream
 
     parts: list[str] = []
@@ -213,7 +214,7 @@ async def summarize_history(
             if sum(map(tokens, request)) + note_tokens > max_tokens:
                 raise CompactionError("The summary request exceeds the context window.")
             calls += 1
-            result = await _read_note(client, request, max_chars)
+            result = await read_summary(client, request, max_chars)
             if (
                 result
                 and tokens(Message.user(result)) - tokens(Message.user(""))

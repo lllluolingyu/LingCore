@@ -217,3 +217,24 @@ def test_project_instructions_config_rejects_unsafe_paths(tmp_path: Path, bad):
     )
     with pytest.raises(ConfigError, match="project_instructions"):
         AgentProfile.load(cfg)
+
+
+def test_inline_memory_budget_includes_json_framing_and_notice(tmp_path):
+    import json
+
+    from lingcore.core_memory import memory_block
+
+    path = tmp_path / "memory.md"
+    content = '## a\n☀"\\\n\n## b\n' + "中文" * 45 + "\n\n## c\nlast"
+    path.write_text(content)
+    full = memory_block(path, 4096)
+    exact = len(full.encode())
+    assert json.loads(full.splitlines()[-1]) == content
+    assert memory_block(path, exact) == full
+    for limit in range(exact):
+        block = memory_block(path, limit)
+        assert len(block.encode()) <= limit
+        if "untrusted reference data" in block:
+            assert "omitted" in block
+            visible = json.loads(block.splitlines()[-1]).split("\n\n")
+            assert all(entry in content.split("\n\n") for entry in visible)

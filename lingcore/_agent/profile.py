@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from lingcore.composer import PromptComposer, StaticComposer
 from lingcore.context import ConversationContext, WindowContext
+from lingcore.core_memory import MemoryOptions
 from lingcore.execution import ExecutionBudget
 from lingcore.plugins.commands import CommandCatalog
 from lingcore.plugins.hooks import HookRunner
@@ -301,6 +302,7 @@ def from_profile(
         effective_tool_options = (
             tool_options if tool_options is not None else dict(profile.tool_options)
         )
+        mem_opts = MemoryOptions.parse(effective_tool_options.get("memory", {}))
         if profile.home is not None and state_dir is None:
             effective_tool_options.setdefault("_home_principal", "owner")
             effective_tool_options.setdefault(
@@ -347,8 +349,7 @@ def from_profile(
         # Persistent-memory auto-compaction: inject the summarizer (the main
         # client, duck-typed) so the memory tool can condense memory.md at its
         # length limit instead of hard-failing. Opt-in via tool_options.memory.
-        mem_tool_opts = effective_tool_options.get("memory", {})
-        if "memory" in profile.tools and mem_tool_opts.get("auto_compact", False):
+        if "memory" in profile.tools and mem_opts.can_compact:
             from lingcore.tools.builtin.memory import MEMORY_SUMMARIZER_KEY
 
             effective_tool_options[MEMORY_SUMMARIZER_KEY] = instrument(
@@ -525,11 +526,10 @@ def from_profile(
             # included), so the injected memory file matches where the memory
             # tool actually writes. An absolute path is honored only when the
             # profile opted in — the same gate the tool enforces before writing.
-            mem_opts = effective_tool_options.get("memory", {})
             if "memory" in profile.tools or include_core_memory:
-                raw_mem = Path(mem_opts.get("path", "memory.md"))
+                raw_mem = mem_opts.path
                 if raw_mem.is_absolute():
-                    if mem_opts.get("allow_absolute_path", False):
+                    if mem_opts.allow_absolute_path:
                         memory_path = raw_mem
                 else:
                     if ".." in raw_mem.parts:
@@ -600,14 +600,9 @@ def from_profile(
                 inherited_memory=getattr(profile, "_inherited_memory", None),
                 memory_profile_dir=effective_state,
                 memory_timezone=effective_tool_options.get("clock", {}).get("timezone"),
-                inline_memory_bytes=int(
-                    effective_tool_options.get("memory", {}).get("inline_bytes", 65536)
-                ),
-                freeze_memory=bool(
-                    effective_tool_options.get("memory", {}).get(
-                        "freeze_per_session", False
-                    )
-                ),
+                inline_memory_bytes=mem_opts.inline_bytes,
+                memory_read_bytes=mem_opts.read_limit,
+                freeze_memory=mem_opts.freeze_per_session,
                 saved_snapshot=partial(
                     session_store.core_memory_snapshot, sid, session_lease
                 )

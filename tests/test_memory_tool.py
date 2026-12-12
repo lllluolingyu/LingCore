@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from lingcore.errors import ToolError
+from lingcore.errors import ConfigError, ToolError
+from lingcore.message import ToolCall
 from lingcore.tools import ToolContext
 from lingcore.tools.builtin.memory import (
     _PACKAGE_DIR,
@@ -186,7 +187,8 @@ def _ctx_summ(tmp_path, summarizer, mem_opts=None):
 
 async def test_compact_memory_condenses():
     summ = FakeLLMClient([ScriptedTurn(text="## a\nshort\n\n## b\nalso short")])
-    out = await _compact_memory(summ, "## a\n" + "x" * 1000, max_bytes=10_000)
+    original = "## a\n" + "x" * 1000 + "\n\n## b\n" + "y" * 500
+    out = await _compact_memory(summ, original, max_bytes=10_000)
     assert out is not None and "## a" in out and "## b" in out
 
 
@@ -216,7 +218,7 @@ class _SlowSummarizer:
         await asyncio.sleep(0.02)
         prompt = messages[-1].content
         _, _, content = prompt.partition("format:\n\n")
-        yield SimpleNamespace(text_delta=content)
+        yield SimpleNamespace(text_delta=content, tool_calls=None, finish_reason="stop")
 
 
 async def test_parallel_remembers_are_serialized(tmp_path):
@@ -238,21 +240,20 @@ async def test_parallel_remembers_are_serialized(tmp_path):
 
 
 async def test_auto_compact_shrinks_oversized_write(tmp_path):
-    summ = FakeLLMClient([ScriptedTurn(text="## kept\ncondensed note")])
+    summ = FakeLLMClient([ScriptedTurn(text="## a\nshort\n\n## b\ncondensed note")])
     ctx = _ctx_summ(
         tmp_path,
         summ,
         {"max_bytes": 200, "compact_at_ratio": 0.5, "auto_compact": True},
     )
     await memory(memory.args_model(action="remember", key="a", content="x" * 40), ctx)
-    # This second write crosses compact_at (0.5 × 200 = 100) → compaction fires
-    # and rescues a write that would otherwise have approached the cap.
+    # Together these entries exceed the hard cap before condensation.
     out = await memory(
-        memory.args_model(action="remember", key="b", content="y" * 120), ctx
+        memory.args_model(action="remember", key="b", content="y" * 180), ctx
     )
     assert "auto-compacted" in out
     result = await memory(memory.args_model(action="read"), ctx)
-    assert "condensed note" in result
+    assert result == "## a\nshort\n\n## b\ncondensed note\n"
     assert len(result.encode()) <= 200
 
 
@@ -306,3 +307,167 @@ def test_from_profile_no_summarizer_by_default(tmp_path):
     )
     agent = Agent.from_profile(AgentProfile.load(root), llm=FakeLLMClient([]))
     assert MEMORY_SUMMARIZER_KEY not in agent.tool_ctx.options
+
+
+@pytest.mark.parametrize(
+    "turn",
+    [
+        ScriptedTurn(text="## a\nx", finish_reason="length"),
+        ScriptedTurn(text="## a\nx", finish_reason="model_context_window_exceeded"),
+        ScriptedTurn(text="## a\nx", finish_reason=""),
+        ScriptedTurn(
+            text="## a\nx", tool_calls=[ToolCall(id="1", name="memory", arguments={})]
+        ),
+        ScriptedTurn(text="## a\nx\n## a\ny"),
+        ScriptedTurn(text="## a\nx\n## b\ny"),
+        ScriptedTurn(text="## renamed\nx"),
+        ScriptedTurn(text="## a\n"),
+        ScriptedTurn(text="preamble\n## a\nx"),
+        ScriptedTurn(text="## a\n<!-- entry {} -->\nx"),
+        ScriptedTurn(text="## a\n" + "x" * 100),
+        ScriptedTurn(text="## a\n" + "y" * 101),
+    ],
+)
+async def test_compaction_rejects_unsafe_rewrites(turn):
+    original = "## a\n" + "x" * 100 + "\n"
+    assert await _compact_memory(FakeLLMClient([turn]), original, 1000) is None
+
+
+@pytest.mark.parametrize("fits", [True, False])
+async def test_incomplete_compaction_never_replaces_saved_entries(tmp_path, fits):
+    path = tmp_path / "memory.md"
+    original = "## a\noriginal value\n"
+    path.write_text(original)
+    summ = FakeLLMClient(
+        [ScriptedTurn(text="## a\nx\n## b\ny", finish_reason="length")]
+    )
+    ctx = _ctx_summ(
+        tmp_path, summ, {"max_bytes": 80, "compact_at_ratio": 0, "auto_compact": True}
+    )
+    value = "z" * (30 if fits else 90)
+    args = memory.args_model(action="remember", key="b", content=value)
+    if fits:
+        assert "auto-compacted" not in await memory(args, ctx)
+        assert path.read_text() == original + "\n## b\n" + value + "\n"
+    else:
+        with pytest.raises(ToolError, match="max_bytes"):
+            await memory(args, ctx)
+        assert path.read_text() == original
+    assert len(summ.calls) == 1
+
+
+async def test_condensation_keeps_original_metadata_and_order(tmp_path):
+    summ = FakeLLMClient([ScriptedTurn(text="## b\nshort\n\n## a\nold")])
+    ctx = _ctx_summ(
+        tmp_path, summ, {"metadata": True, "auto_compact": True, "compact_at_ratio": 0}
+    )
+    ctx.session_id = "private-session"
+    path = tmp_path / "memory.md"
+    stamp = (
+        '<!-- entry {"expires": "2000-01-01", "kind": "fact", "source": "prior"} -->'
+    )
+    path.write_text(f"## a\n{stamp}\nold long entry\n")
+    result = await memory(
+        memory.args_model(
+            action="remember", key="b", kind="preference", content="longer entry"
+        ),
+        ctx,
+    )
+    assert "auto-compacted" in result
+    current = path.read_text()
+    assert current.startswith(f"## a\n{stamp}\nold\n\n## b\n")
+    assert (
+        '"source": "private-session"' in current and '"kind": "preference"' in current
+    )
+    assert "<!-- entry" not in summ.calls[0][-1].content
+    await memory(memory.args_model(action="forget", key="b"), ctx)
+    assert len(summ.calls) == 1 and path.read_text() == f"## a\n{stamp}\nold\n"
+
+
+@pytest.mark.parametrize("same_key", [True, False])
+async def test_compaction_discards_stale_result_after_external_edit(tmp_path, same_key):
+    path = tmp_path / "memory.md"
+    path.write_text("## a\nold entry\n")
+
+    class ConcurrentEdit:
+        async def stream(self, messages, tools=None):
+            path.write_text("## a\nnew external entry\n")
+            yield SimpleNamespace(
+                text_delta="## a\nold" if same_key else "## a\nold\n## b\ny",
+                finish_reason="stop",
+                tool_calls=None,
+            )
+
+    ctx = _ctx_summ(
+        tmp_path, ConcurrentEdit(), {"auto_compact": True, "compact_at_ratio": 0}
+    )
+    if same_key:
+        with pytest.raises(ToolError, match="changed during update"):
+            await memory(
+                memory.args_model(action="modify", key="a", content="my edit"), ctx
+            )
+        assert path.read_text() == "## a\nnew external entry\n"
+        return
+    out = await memory(memory.args_model(action="remember", key="b", content="y"), ctx)
+    assert "compacted" not in out
+    assert path.read_text() == "## a\nnew external entry\n\n## b\ny\n"
+
+
+async def test_approval_does_not_authorize_compaction(tmp_path):
+    summ = FakeLLMClient([ScriptedTurn(text="## a\nx\n## b\ny")])
+    ctx = _ctx_summ(
+        tmp_path,
+        summ,
+        {
+            "auto_compact": True,
+            "max_bytes": 80,
+            "compact_at_ratio": 0,
+            "confirm_writes": True,
+        },
+    )
+    prompts = []
+
+    async def confirm(prompt):
+        prompts.append(prompt)
+        return True
+
+    ctx.confirm = confirm
+    path = tmp_path / "memory.md"
+    path.write_text("## a\noriginal entry\n")
+    await memory(memory.args_model(action="remember", key="b", content="approved"), ctx)
+    with pytest.raises(ToolError, match="max_bytes"):
+        await memory(
+            memory.args_model(action="modify", key="b", content="z" * 100), ctx
+        )
+    assert not summ.calls and len(prompts) == 1
+    assert path.read_text() == "## a\noriginal entry\n\n## b\napproved\n"
+
+
+async def test_memory_options_apply_to_profile_overrides_and_direct_calls(tmp_path):
+    from lingcore.agent import Agent
+    from lingcore.config import AgentProfile
+
+    (tmp_path / "config.yaml").write_text(
+        "llm: {model: m}\ntools: [memory]\ntool_options: {memory: {auto_compact: true}}\n"
+    )
+    profile = AgentProfile.load(tmp_path)
+    for opts in (
+        {"auto_compact": "false"},
+        {"auto_compact": True, "confirm_writes": True},
+    ):
+        async with Agent.from_profile(
+            profile, llm=FakeLLMClient([]), tool_options={"memory": opts}
+        ) as agent:
+            assert MEMORY_SUMMARIZER_KEY not in agent.tool_ctx.options
+    for opts in (
+        {"max_bytes": 0},
+        {"inline_bytes": -1},
+        {"compact_at_ratio": 1.01},
+        {"auto_compact": "invalid"},
+    ):
+        with pytest.raises(ConfigError, match="tool_options.memory"):
+            Agent.from_profile(
+                profile, llm=FakeLLMClient([]), tool_options={"memory": opts}
+            )
+        with pytest.raises(ToolError, match="tool_options.memory"):
+            await memory(memory.args_model(action="read"), _ctx(tmp_path, opts))

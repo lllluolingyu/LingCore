@@ -32,6 +32,7 @@ from pydantic import (
     model_validator,
 )
 
+from lingcore.core_memory import MemoryOptions
 from lingcore.delegation.config import DelegationConfig, WorkflowConfig
 from lingcore.errors import ConfigError
 from lingcore.home.config import HomeConfig
@@ -575,6 +576,19 @@ class AgentProfile(BaseModel):
     @model_validator(mode="after")
     def _initial_tools_within_ceiling(self) -> "AgentProfile":
         """Validate tool authorization and typed built-in options."""
+        if "episode_update" in self.tools and "episode_read" not in self.tools:
+            raise ValueError("episode_update requires episode_read")
+        if "journal_read" in self.tool_options:
+            opts = self.tool_options["journal_read"]
+            if not isinstance(opts, dict) or not isinstance(
+                opts.get("allow_scheduled", False), bool
+            ):
+                raise ValueError(
+                    "tool_options.journal_read.allow_scheduled must be a boolean"
+                )
+            for key in opts:
+                if key != "allow_scheduled":
+                    raise ValueError(f"unknown tool_options.journal_read option: {key}")
         if self.initial_tools is not None:
             extra = [t for t in self.initial_tools if t not in self.tools]
             if extra:
@@ -602,6 +616,8 @@ class AgentProfile(BaseModel):
             parse_shell_options(self.tool_options["run_shell"])
         if "search" in self.tool_options:
             parse_search_options(self.tool_options["search"])
+        if "memory" in self.tool_options:
+            MemoryOptions.parse(self.tool_options["memory"])
         if "todo_write" in self.tool_options:
             parse_todo_max_items(self.tool_options["todo_write"])
         if "fetch_url" in self.tool_options:

@@ -3,6 +3,7 @@
 from lingcore.tools.builtin import (  # noqa: F401  (registration side effect)
     daily,
     delegate,
+    episodes,
     fs,
     git,
     history,
@@ -20,6 +21,7 @@ from lingcore.tools.builtin import (  # noqa: F401  (registration side effect)
 )
 
 __all__ = [
+    "episodes",
     "fs",
     "git",
     "knowledge",

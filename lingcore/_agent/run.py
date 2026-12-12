@@ -84,6 +84,9 @@ async def run(
     self._turn_skill_approvals_checkpoint = turn_skill_approvals_checkpoint
     self._turn_todos_checkpoint = turn_todos_checkpoint
     self._turn_message_seq = None
+    self._turn_used_episodes = False
+    self._turn_agenda_episode_read_used = False
+    self._turn_read_only = not isinstance(user_input, str) and user_input.read_only
     self._turn_cancel_requested = False
     self._turn_committed = None
     self._turn_clock = TurnClock()

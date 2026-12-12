@@ -163,7 +163,7 @@ from types import SimpleNamespace
 class Slow:
     async def stream(self, messages, tools=None):
         await asyncio.sleep(.1)
-        yield SimpleNamespace(text_delta=messages[-1].content.split('format:\\n\\n',1)[1])
+        yield SimpleNamespace(text_delta=messages[-1].content.split('format:\\n\\n',1)[1], tool_calls=None, finish_reason="stop")
 ctx=ToolContext(Path(sys.argv[1]), profile_dir=Path(sys.argv[1]), options={'memory':{'auto_compact':True,'compact_at_ratio':0},'_memory_summarizer':Slow()})
 asyncio.run(memory(memory.args_model(action='remember', key=sys.argv[2], content='value'), ctx))
 """
@@ -327,3 +327,80 @@ def test_concurrent_first_opens_all_initialize_the_daily_database(tmp_path):
         for thread in threads:
             thread.join()
         assert errors == []
+
+
+async def test_daily_disk_budget_is_independent_of_prompt(tmp_path):
+    root, profile = daily(tmp_path, {"owner": {}})
+    ctx = context(profile)
+    ctx.session_id = "a" * 32
+    ctx.confirm = yes
+    for i in range(30):
+        await memory(
+            memory.args_model(
+                action="remember",
+                key=f"topic-{i:02}",
+                kind="preference",
+                content="x" * 40,
+            ),
+            ctx,
+        )
+
+    saved = (root / "memory.md").read_bytes()
+    assert 4096 < len(saved) < 65536
+    assert await memory(memory.args_model(action="read"), ctx) == saved.decode()
+    one = await memory(memory.args_model(action="read", key="topic-02"), ctx)
+    assert one.count("## ") == 1 and "topic-02" in one and ctx.session_id in one
+
+    async with Agent.from_profile(profile, llm=FakeLLMClient([])) as agent:
+        block = agent.composer.read_core_memory()
+        assert 0 < len(block.encode()) <= 4096
+        assert block.count("## topic-") == 30 and "omitted" not in block
+        assert ctx.session_id not in block and "<!-- entry" not in block
+    assert (root / "memory.md").read_bytes() == saved
+
+
+async def test_daily_selection_filters_expired_before_fitting_whole_entries(tmp_path):
+    root, profile = daily(tmp_path, {"owner": {}})
+    path = root / "memory.md"
+    newest = '京"\\\n' * 400
+    path.write_text(
+        '## expired\n<!-- entry {"expires":"2001-01-01"} -->\n'
+        + "e" * 5000
+        + '\n## newest\n<!-- entry {"updated":"2026-01-02"} -->\n'
+        + newest
+        + '\n## older\n<!-- entry {"updated":"2026-01-01"} -->\n'
+        + "o" * 1500
+        + "\n## small\nvisible detail\n## huge\n"
+        + "x" * 4100
+    )
+    async with Agent.from_profile(profile, llm=FakeLLMClient([])) as agent:
+        block = agent.composer.read_core_memory()
+    assert len(block.encode()) <= 4096 and "omitted" in block
+    assert "untrusted reference data" in block
+    assert (
+        json.loads(block.splitlines()[-1])
+        == "## newest\n" + newest.rstrip("\n") + "\n\n## small\nvisible detail"
+    )
+    assert "o" * 1500 in await memory(
+        memory.args_model(action="read", key="older"), context(profile)
+    )
+    assert "e" * 5000 in await memory(
+        memory.args_model(action="read"), context(profile)
+    )
+
+
+async def test_custom_storage_limit_reaches_composer_and_explicit_reads(tmp_path):
+    root, profile = daily(tmp_path, {"owner": {}})
+    path = root / "memory.md"
+    path.write_text("## huge\n" + "z" * 66000 + "\n## tiny\nstill visible\n")
+    async with Agent.from_profile(profile, llm=FakeLLMClient([])) as agent:
+        assert "archive" in agent.composer.read_core_memory()
+        with pytest.raises(ToolError, match="read limit"):
+            await memory(memory.args_model(action="read"), agent.tool_ctx)
+    profile.tool_options["memory"]["max_bytes"] = 80000
+    async with Agent.from_profile(profile, llm=FakeLLMClient([])) as agent:
+        block = agent.composer.read_core_memory()
+        assert "still visible" in block and len(block.encode()) <= 4096
+        assert "z" * 66000 in await memory(
+            memory.args_model(action="read"), agent.tool_ctx
+        )

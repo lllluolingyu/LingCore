@@ -245,6 +245,9 @@ def _clear_turn_state(self: Agent, lease: object | None = None) -> None:
     self._turn_lease = None
     self._turn_checkpoint = None
     self._turn_user_message = None
+    self._turn_read_only = False
+    self._turn_used_episodes = False
+    self._turn_agenda_episode_read_used = False
     self._turn_index_checkpoint = None
     self._turn_skills_checkpoint = None
     self._turn_skill_approvals_checkpoint = None
@@ -317,6 +320,8 @@ async def _turn_end(
         if (
             isinstance(terminal, Final)
             and not self._headless
+            and not self._turn_used_episodes
+            and not self._turn_read_only
             and "journal_read" in self.tools.names()
             and self.tool_ctx.session_id
             and self._turn_user_message

@@ -63,10 +63,14 @@ def _stamp(value: datetime) -> str:
     return f"{value.astimezone(_UTC):%Y%m%dT%H%M%SZ}"
 
 
-def _when(name: str, value: date | datetime, zone: Zone) -> str:
+def _when(
+    name: str, value: date | datetime, zone: Zone, *, floating: bool = False
+) -> str:
     if not isinstance(value, datetime):
         return f"{name};VALUE=DATE:{value:%Y%m%d}"
     local = value.astimezone(zone.tzinfo)
+    if floating:
+        return f"{name}:{local:%Y%m%dT%H%M%S}"
     # RFC 5545 interprets an ambiguous TZID time as its first occurrence.
     # UTC is needed to preserve an explicitly chosen second occurrence.
     if zone.iana and not (local.fold and _ambiguous(local)):
@@ -329,6 +333,11 @@ class Stored:
     duration: str | None
     recurrence_id: date | datetime | None
     range_override: bool
+    # _ical_time attaches the viewing zone to floating values. Keep the
+    # original form for identities that must survive a change of zone.
+    floating: bool = False
+    recurrence_floating: bool = False
+    uncertain_identity: bool = False
 
     @property
     def recurring(self) -> bool:
@@ -356,6 +365,10 @@ def _properties(component: Sequence[str]) -> dict[str, tuple[dict[str, str], str
     for name, params, value in _property_items(component):
         props.setdefault(name, (params, value))
     return props
+
+
+def _floating(params: dict[str, str], value: str) -> bool:
+    return "T" in value and "TZID" not in params and not value.strip().endswith("Z")
 
 
 def _stored(component: Sequence[str], zone: Zone) -> Stored | None:
@@ -395,13 +408,20 @@ def _stored(component: Sequence[str], zone: Zone) -> Stored | None:
         except (ValueError, OverflowError):
             expandable = False
     dates: dict[str, list[date | datetime]] = {"RDATE": [], "EXDATE": []}
+    floating = _floating(*props["DTSTART"])
+    uncertain = "EXRULE" in props
     for name, params, value in _property_items(component):
+        if name in {"DTSTART", "DTEND", "RECURRENCE-ID", "RDATE", "EXDATE"}:
+            if "TZID" in params and _tz(params["TZID"]) is None:
+                uncertain = True
         if name not in dates:
             continue
         try:
             if params.get("VALUE", "DATE-TIME") not in {"DATE", "DATE-TIME"}:
                 raise ValueError("unsupported recurrence date type")
             for text in value.split(","):
+                if _floating(params, text) != floating:
+                    uncertain = True
                 when = _ical_time(text, params, zone)
                 if isinstance(when, datetime) != isinstance(start, datetime):
                     raise ValueError("recurrence date type differs from DTSTART")
@@ -435,6 +455,9 @@ def _stored(component: Sequence[str], zone: Zone) -> Stored | None:
         duration=duration,
         recurrence_id=recurrence_id,
         range_override="RANGE" in props.get("RECURRENCE-ID", ({}, ""))[0],
+        floating=floating,
+        recurrence_floating=_floating(*props.get("RECURRENCE-ID", ({}, ""))),
+        uncertain_identity=uncertain,
     )
 
 

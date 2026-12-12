@@ -76,6 +76,8 @@ tools:
   - task_list
   - task_update
   - journal_read
+  - episode_read
+  - episode_update
   - schedule
   - calendar_add
   - calendar_update
@@ -105,7 +107,9 @@ tool_options:
     offload_over_chars: 8000
   memory:
     path: memory.md
-    max_bytes: 4096
+    # Storage includes audit metadata. Only whole, active entries go into
+    # the smaller session snapshot, including its framing and JSON escapes.
+    max_bytes: 65536
     inline_bytes: 4096
     freeze_per_session: true
     confirm_writes: true
