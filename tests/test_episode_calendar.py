@@ -349,7 +349,6 @@ async def test_agenda_one_batched_read_blocks_writes_and_scheduled_recall(tmp_pa
             assert "episode_read" not in {
                 t["function"]["name"] for t in llm.tool_schemas[-1]
             }
-            assert not await invoke(a, "journal_read")
             assert (await invoke(a, "task_list"))[0]["done"] == 0
             await invoke(a, "task_update", action="complete", id=1)
     scheduled = FakeLLMClient(
@@ -661,8 +660,7 @@ async def test_rejected_calls_do_not_consume_agenda_lookup(tmp_path, parallel):
         assert "give id alone" in results[4].content
         assert "distinct" in results[5].content
         assert "Only once" in results[6].content
-        assert not agent._turn_used_episodes
-        assert not agent._turn_agenda_episode_read_used
+        assert not agent._turn_used_groups
         assert not agent._turn_read_only
         for i, schemas in enumerate(llm.tool_schemas):
             desc = {

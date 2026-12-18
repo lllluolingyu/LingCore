@@ -159,6 +159,15 @@ class SessionContext:
     def render(self, system_prompt: str) -> list[Message]:
         return self._inner.render(system_prompt)
 
+    def recall_sessions(
+        self, session_id: str | None, start_seq: int | None, offset: int
+    ) -> str:
+        from lingcore._sessions.recall import recall_sessions
+
+        return recall_sessions(
+            self._store, self._session_id, session_id, start_seq, offset
+        )
+
     def read_history(self, start_seq: int, offset: int) -> str:
         """Page visible text on this branch, without returning native replay or media bytes."""
         from lingcore.compaction import _render_transcript

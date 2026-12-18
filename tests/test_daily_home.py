@@ -12,7 +12,7 @@ from lingcore.home.state import database
 from lingcore.integrations._profiles import linked_profile
 from lingcore.message import ToolCall
 from lingcore.sessions import SessionStore
-from lingcore.tools.builtin.daily import journal_read, task_list, task_update
+from lingcore.tools.builtin.daily import task_list, task_update
 from lingcore.tools.builtin.memory import memory
 from tests.fakes import FakeLLMClient, ScriptedTurn
 from tests.support.daily_home import UTC, daily, yes
@@ -43,20 +43,78 @@ async def test_snapshot_survives_resume_and_new_session_sees_new_core(tmp_path):
         )
         assert (await turn(first))[1] == prompt
         assert "green" in (await turn())[1]
-    journal = json.loads(await journal_read(journal_read.args_model(), ctx))
-    assert len(journal) == 2 and journal[0]["request"] == "help plan"
+    assert not (root / ".lingcore" / "daily.sqlite3").exists()
+
+
+@pytest.mark.parametrize(
+    ("size", "notice"), [(66000, "file read limit"), (5000, "omitted")]
+)
+async def test_notice_only_memory_recovers_in_session_and_on_resume(
+    tmp_path, size, notice
+):
+    root, profile = daily(tmp_path, {"owner": {}})
+    path = root / "memory.md"
+    path.write_text("## seat\n" + "x" * size)
+    with SessionStore(root / "sessions.db") as store:
+        async with Agent.from_profile(
+            profile, session_store=store, llm=FakeLLMClient([ScriptedTurn(text="ok")])
+        ) as agent:
+            [event async for event in agent.run("hello")]
+            sid = agent.tool_ctx.session_id
+            warning = agent.composer.read_core_memory()
+            assert notice in warning
+            fork = store.fork_session(sid)
+            # Also exercise a notice already pinned by a previous run.
+            with store._conn as db:
+                db.execute(
+                    "UPDATE sessions SET meta=json_set(meta,'$.core_memory',json(?)) WHERE id=?",
+                    (json.dumps({"text": warning, "identities": []}), fork.id),
+                )
+            path.write_text("## seat\nwindow")
+            assert "window" in agent.composer.read_core_memory()
+        async with Agent.from_profile(
+            profile, session_store=store, session_id=fork.id, llm=FakeLLMClient([])
+        ) as resumed:
+            assert "window" in resumed.composer.read_core_memory()
+
+
+@pytest.mark.parametrize("failure", [b"\xff", b"x" * 66000], ids=["encoding", "size"])
+async def test_failed_read_preserves_last_verified_snapshot(tmp_path, failure):
+    root, profile = daily(tmp_path, {"owner": {}})
+    path = root / "memory.md"
+    path.write_text("## seat\nwindow")
+    with SessionStore(root / "sessions.db") as store:
+        async with Agent.from_profile(
+            profile, session_store=store, llm=FakeLLMClient([ScriptedTurn(text="ok")])
+        ) as agent:
+            [event async for event in agent.run("hello")]
+            sid = agent.tool_ctx.session_id
+            frozen = agent.composer.read_core_memory()
+            assert "window" in frozen
+            path.write_bytes(failure)
+            assert "window" not in agent.composer.read_core_memory()
+            fork = store.fork_session(sid)
+            path.write_text("## seat\naisle")
+            assert agent.composer.read_core_memory() == frozen
+        async with Agent.from_profile(
+            profile, session_store=store, session_id=fork.id, llm=FakeLLMClient([])
+        ) as resumed:
+            assert resumed.composer.read_core_memory() == frozen
+            path.write_bytes(failure)
+            assert "window" not in resumed.composer.read_core_memory()
+            path.write_text("## color\nblue")
+            assert "blue" in resumed.composer.read_core_memory()
+            assert "window" not in resumed.composer.read_core_memory()
 
 
 @pytest.mark.parametrize("memory_tool", [False, True])
-async def test_worker_uses_resumed_parent_memory_and_skips_handoff(
-    tmp_path, memory_tool
-):
+async def test_worker_uses_resumed_parent_memory(tmp_path, memory_tool):
     root, profile = daily(tmp_path, {"owner": {}})
     profile.tools.append("delegate")
     (root / "roles").mkdir()
     (root / "roles" / "helper.yaml").write_text(
         "context: [memory]\ntools: "
-        + ("[journal_read, memory]" if memory_tool else "[journal_read]")
+        + ("[history_read, memory]" if memory_tool else "[history_read]")
     )
     core = root / "memory.md"
     core.write_text("## Trip\nWindow seat\n")
@@ -88,12 +146,6 @@ async def test_worker_uses_resumed_parent_memory_and_skips_handoff(
         for model in (worker, llm):
             prompt = model.calls[0][0].content
             assert prompt.count("Window seat") == 1 and "Aisle seat" not in prompt
-    journal = json.loads(
-        await journal_read(journal_read.args_model(), context(profile))
-    )
-    assert [(row["request"], row["outcome"]) for row in journal] == [
-        ("plan trip", "finished")
-    ]
 
 
 async def test_memory_validation_denial_and_legacy_reads(tmp_path):
@@ -132,24 +184,6 @@ async def test_shared_tasks_and_group_consent(tmp_path):
     assert linked_profile(p, "lark:alice") is None
 
 
-async def test_unavailable_journal_preserves_committed_reply(tmp_path, monkeypatch):
-    import sqlite3
-
-    from lingcore.events import Final
-
-    def unavailable(*args):
-        raise sqlite3.OperationalError("read-only database")
-
-    monkeypatch.setattr("lingcore.home.state.record_handoff", unavailable)
-    root, p = daily(tmp_path, {"owner": {}})
-    with SessionStore(root / "sessions.db") as store:
-        async with Agent.from_profile(
-            p, session_store=store, llm=FakeLLMClient([ScriptedTurn(text="reply")])
-        ) as agent:
-            result = [e async for e in agent.run("hello")]
-            assert isinstance(result[-1], Final) and result[-1].content == "reply"
-
-
 async def test_memory_writers_in_separate_processes_keep_both_updates(tmp_path):
     import asyncio
     import sys
@@ -159,12 +193,7 @@ import asyncio, sys
 from pathlib import Path
 from lingcore.tools import ToolContext
 from lingcore.tools.builtin.memory import memory
-from types import SimpleNamespace
-class Slow:
-    async def stream(self, messages, tools=None):
-        await asyncio.sleep(.1)
-        yield SimpleNamespace(text_delta=messages[-1].content.split('format:\\n\\n',1)[1], tool_calls=None, finish_reason="stop")
-ctx=ToolContext(Path(sys.argv[1]), profile_dir=Path(sys.argv[1]), options={'memory':{'auto_compact':True,'compact_at_ratio':0},'_memory_summarizer':Slow()})
+ctx=ToolContext(Path(sys.argv[1]), profile_dir=Path(sys.argv[1]))
 asyncio.run(memory(memory.args_model(action='remember', key=sys.argv[2], content='value'), ctx))
 """
     jobs = await asyncio.gather(
@@ -220,14 +249,14 @@ async def test_parallel_approved_memory_writes_and_external_conflict(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("zone", "hour", "expected", "expires"),
+    ("zone", "hour", "expected"),
     [
-        ("America/Los_Angeles", 3, "2026-12-01", "2026-12-01"),
-        ("Asia/Tokyo", 18, "2026-12-03", "2026-12-02"),
+        ("America/Los_Angeles", 3, "2026-12-01"),
+        ("Asia/Tokyo", 18, "2026-12-03"),
     ],
 )
 async def test_core_memory_dates_follow_profile_zone(
-    tmp_path, monkeypatch, zone, hour, expected, expires
+    tmp_path, monkeypatch, zone, hour, expected
 ):
     from lingcore import core_memory
 
@@ -242,9 +271,7 @@ async def test_core_memory_dates_follow_profile_zone(
     ctx = context(profile)
     ctx.confirm = yes
     await memory(
-        memory.args_model(
-            action="remember", key="night", content="window seat", expires=expires
-        ),
+        memory.args_model(action="remember", key="night", content="window seat"),
         ctx,
     )
     assert f'"updated": "{expected}"' in (root / "memory.md").read_text()
@@ -252,7 +279,7 @@ async def test_core_memory_dates_follow_profile_zone(
     await Scheduler(profile, yes, llm_factory=lambda: llm).render_prompt(
         profile, "/today"
     )
-    assert ("window seat" in llm.calls[0][0].content) == (expected <= expires)
+    assert "window seat" in llm.calls[0][0].content
 
 
 async def test_daily_storage_confines_below_profile_and_reports_corrupt_files(
@@ -339,17 +366,17 @@ async def test_daily_disk_budget_is_independent_of_prompt(tmp_path):
             memory.args_model(
                 action="remember",
                 key=f"topic-{i:02}",
-                kind="preference",
                 content="x" * 40,
             ),
             ctx,
         )
 
     saved = (root / "memory.md").read_bytes()
-    assert 4096 < len(saved) < 65536
-    assert await memory(memory.args_model(action="read"), ctx) == saved.decode()
+    assert 4096 < len(saved) < 8192
+    page = json.loads(await memory(memory.args_model(action="read"), ctx))
+    assert page["next_offset"] == 10 and len(page["entries"]) == 10
     one = await memory(memory.args_model(action="read", key="topic-02"), ctx)
-    assert one.count("## ") == 1 and "topic-02" in one and ctx.session_id in one
+    assert one.count("## ") == 1 and "topic-02" in one and ctx.session_id not in one
 
     async with Agent.from_profile(profile, llm=FakeLLMClient([])) as agent:
         block = agent.composer.read_core_memory()
@@ -384,9 +411,11 @@ async def test_daily_selection_filters_expired_before_fitting_whole_entries(tmp_
     assert "o" * 1500 in await memory(
         memory.args_model(action="read", key="older"), context(profile)
     )
-    assert "e" * 5000 in await memory(
+    assert "expired" not in await memory(
         memory.args_model(action="read"), context(profile)
     )
+    with pytest.raises(ToolError, match="not found"):
+        await memory(memory.args_model(action="read", key="expired"), context(profile))
 
 
 async def test_custom_storage_limit_reaches_composer_and_explicit_reads(tmp_path):
@@ -401,6 +430,7 @@ async def test_custom_storage_limit_reaches_composer_and_explicit_reads(tmp_path
     async with Agent.from_profile(profile, llm=FakeLLMClient([])) as agent:
         block = agent.composer.read_core_memory()
         assert "still visible" in block and len(block.encode()) <= 4096
-        assert "z" * 66000 in await memory(
-            memory.args_model(action="read"), agent.tool_ctx
+        page = await memory(
+            memory.args_model(action="read", key="huge"), agent.tool_ctx
         )
+        assert "z" * 4000 in page and "offset=4000" in page

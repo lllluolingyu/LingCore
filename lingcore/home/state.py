@@ -1,4 +1,4 @@
-"""Principal-local tasks, journal, schedule checkpoints and notification outbox."""
+"""Principal-local tasks, schedule checkpoints and notification outbox."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from lingcore.tools import ToolContext
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, title TEXT NOT NULL, due TEXT, done INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS journal(day TEXT, session TEXT, request TEXT, outcome TEXT, PRIMARY KEY(day, session));
 CREATE TABLE IF NOT EXISTS checkpoint(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, kind TEXT NOT NULL, definition TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS outbox(key TEXT PRIMARY KEY, route TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL, delivered REAL);
@@ -143,21 +142,3 @@ def local_inbox(ctx: ToolContext) -> list[Notification]:
                 "SELECT created,body FROM outbox WHERE route='local' AND delivered IS NOT NULL ORDER BY created DESC,key LIMIT 100"
             )
         ]
-
-
-def record_handoff(ctx: ToolContext, request: str, outcome: str) -> None:
-    from datetime import datetime
-
-    from lingcore.timezones import clock_zone
-
-    zone = clock_zone(ctx.options)
-    with database(ctx) as db:
-        db.execute(
-            "INSERT OR REPLACE INTO journal VALUES(?,?,?,?)",
-            (
-                datetime.now(zone.tzinfo).date().isoformat(),
-                ctx.session_id,
-                request[:500],
-                outcome[:1000],
-            ),
-        )

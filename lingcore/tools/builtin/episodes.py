@@ -9,9 +9,9 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lingcore._agent.dispatch import (
-    dispatch_agenda_lookup,
+    authorized_provider,
     dispatch_authorization,
-    dispatch_calendar_reader,
+    dispatch_context,
     dispatch_source_seq,
 )
 from lingcore.bundled_plugins.calendar.links import (
@@ -25,7 +25,7 @@ from lingcore.home import episodes as store
 from lingcore.home.episodes import Episode
 from lingcore.home.state import database
 from lingcore.timezones import clock_zone
-from lingcore.tools import ToolContext, tool
+from lingcore.tools import ToolContext, ToolPolicy, tool
 
 
 class TaskLink(BaseModel):
@@ -68,6 +68,21 @@ class ReadArgs(BaseModel):
         description="Only for one series target. Include notes from confirmed missing occurrences.",
     )
     cursor: str | None = Field(None, min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def id_only(self) -> Self:
+        if self.id and any(
+            value is not None
+            for value in (
+                self.query,
+                self.targets,
+                self.from_day,
+                self.through_day,
+                self.cursor,
+            )
+        ):
+            raise ValueError("give id alone")
+        return self
 
 
 class UpdateArgs(BaseModel):
@@ -124,13 +139,28 @@ def _permissions(write: bool = False) -> frozenset[str]:
 
 
 def _calendar_resolver(ctx: ToolContext) -> CalendarLinkResolver:
-    reader = dispatch_calendar_reader.get()
+    reader = authorized_provider("calendar_list")
     if reader is None or reader.calendar_resolver is None:
         return UnavailableCalendar()
     return reader.calendar_resolver(ctx)
 
 
-@tool()
+class TargetLookup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    targets: list[Link] = Field(max_length=100)
+    query: str | None = Field(None, max_length=512)
+    from_day: date | None = None
+    through_day: date | None = None
+
+
+@tool(
+    policy=ToolPolicy(
+        read_only_args=TargetLookup,
+        read_only_description="Read one page of linked notes once for the given task or calendar targets.",
+        read_only_error="this command requires one page of live episode targets",
+        read_only_group="episode",
+    )
+)
 async def episode_read(args: ReadArgs, ctx: ToolContext) -> str:
     """Read saved reasons and task_list notes. Prefer targets=[{"type":"task","id":"42"},{"type":"calendar","id":"uid","scope":"event"}] with no query for known IDs. For one meeting use scope=occurrence with its typed original selector to include series context. Otherwise search a few distinctive literal terms. Dates filter the episode day. Repeat filters with cursor or give id alone."""
     allowed = _permissions()
@@ -139,25 +169,15 @@ async def episode_read(args: ReadArgs, ctx: ToolContext) -> str:
         tasks or len(calendar) != 1 or calendar[0].scope != "series"
     ):
         raise ToolError("include_detached requires a single series target")
-    if args.id and any(
-        v is not None
-        for v in (
-            args.query,
-            args.targets,
-            args.from_day,
-            args.through_day,
-            args.cursor,
-        )
-    ):
-        raise ToolError("give id alone")
     if args.from_day and args.through_day and args.from_day > args.through_day:
         raise ToolError("from_day must not follow through_day")
     if args.query is not None and not args.query.strip():
         raise ToolError("give a nonempty query or omit it")
-    reserve_lookup = dispatch_agenda_lookup.get()
-    if reserve_lookup is not None:
+    batch = dispatch_context.get()
+    agenda = bool(batch and (batch.read_only or batch.parent == "agenda_read"))
+    if batch and agenda:
         store.search_terms(args.query or "")
-        reserve_lookup()
+        batch.reserve()
     with database(ctx) as db:
         db.execute("BEGIN")
         return store.read(
@@ -166,7 +186,7 @@ async def episode_read(args: ReadArgs, ctx: ToolContext) -> str:
             resolver=_calendar_resolver(ctx) if "calendar_list" in allowed else None,
             calendar=calendar,
             include_detached=args.include_detached,
-            agenda=reserve_lookup is not None,
+            agenda=agenda,
             key=args.id,
             query=args.query or "",
             first=args.from_day,
@@ -268,7 +288,7 @@ def _preview(
     return "\n".join(lines)
 
 
-@tool(high_risk=True)
+@tool(high_risk=True, policy=ToolPolicy(requires=frozenset({"episode_read"})))
 async def episode_update(args: UpdateArgs, ctx: ToolContext) -> str:
     """Save a dated decision, observation or outcome only on request. Save needs kind and summary. Link existing tasks or calendar IDs using event, series or occurrence scope for calendar links. Copy the typed occurrence selector from calendar_list. Correct or forget by id and expected_revision. Every change requires confirmation."""
     allowed = _permissions(write=True)
@@ -307,7 +327,7 @@ async def episode_update(args: UpdateArgs, ctx: ToolContext) -> str:
         lines.extend(["Proposed record", _preview(proposed, tasks, calendar)])
     else:
         lines.append(
-            "Remove the episode and links. Tasks, events, transcripts, journal entries, traces and backups remain."
+            "Remove the episode and links. Tasks, events, transcripts, traces and backups remain."
         )
     if ctx.confirm is None or not await ctx.confirm("\n".join(lines)):
         raise ToolError("episode update declined")

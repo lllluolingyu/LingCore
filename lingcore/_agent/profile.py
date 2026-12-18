@@ -13,6 +13,7 @@ from lingcore.plugins.commands import CommandCatalog
 from lingcore.plugins.hooks import HookRunner
 from lingcore.session_leases import SessionLease
 from lingcore.todos import TodoState
+from lingcore.tool_options import runtime_options
 from lingcore.tools import Tool, ToolContext, ToolRegistry
 from lingcore.tracing import TraceRecorder
 from lingcore.tracing.requests import InstrumentedClient, RequestLedger
@@ -61,9 +62,6 @@ def from_profile(
     like ``llm``). ``rewrite_llm`` similarly overrides the experimental
     ``output_rewrite.llm`` client when rewriting is enabled.
     """
-    from pathlib import Path
-
-    import lingcore.tools.builtin  # noqa: F401  (registration side effect)
     from lingcore.agent import UsageMeter, build_guardrail
     from lingcore.composer import LayeredComposer
     from lingcore.config import LLMCfg
@@ -73,8 +71,8 @@ def from_profile(
     from lingcore.output_rewrite import OutputRewriter
     from lingcore.tools import REGISTRY
 
-    # One meter per agent: the main client doubles as the compaction and
-    # memory summarizer, so every request it makes is accounted here.
+    # One meter per agent: the main client doubles as the conversation
+    # summarizer, so every request it makes is accounted here.
     usage_meter = UsageMeter()
 
     def make_client(cfg: LLMCfg, *, usage_sink: UsageSink | None = None) -> _LLMLike:
@@ -294,53 +292,10 @@ def from_profile(
                 rewrite_cfg,
             )
 
-        # One effective tool_options dict drives BOTH the ToolContext the tools
-        # see and the auto-compaction injection below — reading the override for
-        # one and the profile for the other would let a caller's override be
-        # silently inverted (profile off + override on wouldn't compact; the
-        # reverse would compact anyway).
-        effective_tool_options = (
-            tool_options if tool_options is not None else dict(profile.tool_options)
+        effective_tool_options = runtime_options(
+            profile, tool_options, loaded_plugins.commands, state_dir
         )
         mem_opts = MemoryOptions.parse(effective_tool_options.get("memory", {}))
-        if profile.home is not None and state_dir is None:
-            effective_tool_options.setdefault("_home_principal", "owner")
-            effective_tool_options.setdefault(
-                "_home_workspace", str(profile.workspace_path())
-            )
-        if profile.home is not None and "home_status" in profile.tools:
-            from lingcore.home.status import settings_for
-
-            principal = effective_tool_options.get("_home_principal")
-            if principal in profile.home.principals:
-                effective_tool_options["_home_status"] = settings_for(
-                    profile, principal
-                )
-        if state_dir is not None:
-            from lingcore.paths import PathEscapeError, resolve_confined
-
-            for key, default in (
-                ("memory", "memory.md"),
-                ("daily_state", ".lingcore/daily.sqlite3"),
-                ("calendar", "calendar.ics"),
-                ("world", ".lingcore/world.md"),
-            ):
-                options = effective_tool_options.get(key, {})
-                raw = Path(options.get("path", default))
-                if raw.is_absolute() and not options.get("allow_absolute_path", False):
-                    raise ConfigError(
-                        f"absolute {key} path requires allow_absolute_path"
-                    )
-                try:
-                    resolved = resolve_confined(state_dir, raw)
-                except PathEscapeError:
-                    raise ConfigError(
-                        f"{key} path escapes the explicit state directory"
-                    ) from None
-                if not resolved.is_relative_to(state_dir):
-                    raise ConfigError(
-                        f"{key} path escapes the explicit state directory"
-                    )
         owns_store = (
             state_dir is not None and session_store is None and profile.sessions.enabled
         )
@@ -354,15 +309,6 @@ def from_profile(
             and not session_store.db_path.resolve().is_relative_to(state_dir)
         ):
             raise ConfigError("session store escapes the explicit state directory")
-        # Persistent-memory auto-compaction: inject the summarizer (the main
-        # client, duck-typed) so the memory tool can condense memory.md at its
-        # length limit instead of hard-failing. Opt-in via tool_options.memory.
-        if "memory" in profile.tools and mem_opts.can_compact:
-            from lingcore.tools.builtin.memory import MEMORY_SUMMARIZER_KEY
-
-            effective_tool_options[MEMORY_SUMMARIZER_KEY] = instrument(
-                raw_client, profile.llm, "memory_condensation"
-            )
         window = WindowContext(
             max_messages=profile.context.max_messages,
             max_tokens=profile.context.max_tokens,
@@ -412,13 +358,11 @@ def from_profile(
             profile_dir=effective_state,
             environment=dict(getattr(profile, "_profile_env", {})),
             session_id=sid,
+            recall_sessions=getattr(context, "recall_sessions", None)
+            if not hasattr(profile, "_worker_context")
+            else None,
             environment_binding=environment_binding,
         )
-        if "schedule" in profile.tools:
-            from lingcore.home.config import scheduled_tools
-
-            tool_ctx.options["_home_commands"] = loaded_plugins.commands
-            tool_ctx.options["_home_scheduled_tools"] = scheduled_tools(profile)
         guardrail = build_guardrail(profile.guardrail.policy, profile.guardrail.options)
 
         # --- Dynamic skill state (only when the activate_skill tool is enabled) ---
@@ -532,20 +476,10 @@ def from_profile(
                 for inc in profile.persona.include
                 if (source_dir / inc).is_file()
             ]
-        if effective_state is not None:
-            # Read memory settings from the *effective* options (caller overrides
-            # included), so the injected memory file matches where the memory
-            # tool actually writes. An absolute path is honored only when the
-            # profile opted in — the same gate the tool enforces before writing.
-            if "memory" in profile.tools or include_core_memory:
-                raw_mem = mem_opts.path
-                if raw_mem.is_absolute():
-                    if mem_opts.allow_absolute_path:
-                        memory_path = raw_mem
-                else:
-                    if ".." in raw_mem.parts:
-                        raise ConfigError("memory path escapes profile directory")
-                    memory_path = effective_state.resolve() / raw_mem
+        if effective_state is not None and (
+            "memory" in profile.tools or include_core_memory
+        ):
+            memory_path = mem_opts.prompt_path(effective_state)
 
         worker_layers = getattr(profile, "_worker_layers", None)
         if worker_layers is not None:

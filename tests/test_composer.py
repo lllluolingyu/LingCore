@@ -48,6 +48,30 @@ async def test_layered_composer_absent_memory_ignored(tmp_path: Path):
     assert await c.compose(_ctx()) == "base"
 
 
+def test_unreadable_memory_is_retried_but_empty_file_freezes(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from lingcore import core_memory
+    from lingcore.paths import PathEscapeError
+
+    path = tmp_path / "memory.md"
+    path.write_text("## color\nblue")
+    composer = LayeredComposer(layers=[], memory_path=path, freeze_memory=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            core_memory,
+            "read_entries",
+            Mock(side_effect=[OSError(), PathEscapeError()]),
+        )
+        assert composer.read_core_memory() == ""
+        assert composer.read_core_memory() == ""
+    assert "blue" in composer.read_core_memory()
+    path.write_text("")
+    assert composer.read_core_memory() == ""
+    path.write_text("## color\nred")
+    assert composer.read_core_memory() == ""
+
+
 async def test_layered_composer_injects_active_skill():
     c = LayeredComposer(
         layers=["base"],

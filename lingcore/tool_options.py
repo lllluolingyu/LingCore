@@ -1,4 +1,4 @@
-"""Side-effect-free parsing for built-in tool option mappings.
+"""Parsing and runtime binding for built-in tool options.
 
 This module lives above ``lingcore.tools.builtin`` so profile loading and
 offline diagnostics can validate options without importing and registering the
@@ -11,9 +11,56 @@ import ipaddress
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lingcore.errors import ConfigError
+
+if TYPE_CHECKING:
+    from lingcore.config import AgentProfile
+    from lingcore.plugins.commands import CommandCatalog
+
+# Confinement and chat-channel routing must agree about every state file.
+# Daily state is always scoped because the home service can use it without tools.
+PROFILE_STATE_FILES = (
+    ("daily_state", ".lingcore/daily.sqlite3", frozenset[str]()),
+    ("memory", "memory.md", frozenset({"memory"})),
+    ("world", ".lingcore/world.md", frozenset({"world"})),
+    (
+        "calendar",
+        "calendar.ics",
+        frozenset(
+            {"calendar_add", "calendar_update", "calendar_list", "calendar_remove"}
+        ),
+    ),
+)
+
+
+def runtime_options(
+    profile: AgentProfile,
+    overrides: dict[str, Any] | None,
+    commands: CommandCatalog,
+    state_dir: Path | None,
+) -> dict[str, Any]:
+    """Bind host-owned options to this agent's effective tool settings."""
+    from lingcore.home.config import bind_home_options
+    from lingcore.paths import PathEscapeError, resolve_confined
+
+    options = overrides if overrides is not None else dict(profile.tool_options)
+    if state_dir is not None:
+        for key, default, _ in PROFILE_STATE_FILES:
+            settings = options.get(key, {})
+            raw = Path(settings.get("path", default))
+            if raw.is_absolute() and not settings.get("allow_absolute_path", False):
+                raise ConfigError(f"absolute {key} path requires allow_absolute_path")
+            try:
+                resolve_confined(state_dir, raw)
+            except PathEscapeError:
+                raise ConfigError(
+                    f"{key} path escapes the explicit state directory"
+                ) from None
+    bind_home_options(profile, options, commands, isolated=state_dir is not None)
+    return options
+
 
 SEARCH_OPTION_PATH = "tool_options.search"
 SEARCH_DEFAULT_EXCLUDE_DIRS = (

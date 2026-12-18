@@ -149,7 +149,6 @@ def resolve_suite(
                         "artifact_path",
                     )
     # Discover/load only the explicitly engaged code, then validate bindings.
-    import lingcore.tools.builtin  # noqa: F401
     from lingcore.plugins.loader import load_plugins
     from lingcore.tools import REGISTRY
 

@@ -578,17 +578,10 @@ class AgentProfile(BaseModel):
         """Validate tool authorization and typed built-in options."""
         if "episode_update" in self.tools and "episode_read" not in self.tools:
             raise ValueError("episode_update requires episode_read")
-        if "journal_read" in self.tool_options:
-            opts = self.tool_options["journal_read"]
-            if not isinstance(opts, dict) or not isinstance(
-                opts.get("allow_scheduled", False), bool
-            ):
-                raise ValueError(
-                    "tool_options.journal_read.allow_scheduled must be a boolean"
-                )
-            for key in opts:
-                if key != "allow_scheduled":
-                    raise ValueError(f"unknown tool_options.journal_read option: {key}")
+        if "journal_read" in self.tool_options or "journal_read" in self.tools:
+            raise ValueError(
+                "journal_read was removed. Use daily_recall for interactive session history."
+            )
         if self.initial_tools is not None:
             extra = [t for t in self.initial_tools if t not in self.tools]
             if extra:

@@ -78,7 +78,7 @@ by pointing at a different `base_url`.
   can omit older tool images from the outgoing request. User attachments, the
   newest tool-image batch, and the stored transcript keep their original data.
   An opt-in `llm.send_prompt_cache_key` pins a session's requests to the same
-  cache node. The persistent `memory.md` has its own optional size-based compaction.
+  cache node. Daily keeps a [bounded snapshot of lasting preferences](docs/daily-home.md#memory-settings).
   Token counting reuses an encoding already loaded in the process, or uses a
   deterministic UTF-8 byte estimate. Rendering never downloads tokenizer data;
   a disk cache alone does not enable exact token counting.
@@ -420,6 +420,7 @@ four examples (`lingcore profile list` shows the installed set):
 - `profiles/frontend/` — the coding agent plus the `browser` and `process` plugins for running dev servers and checking web UIs (needs the `lingcore[browser]` extra; see [Frontend development](#frontend-development)).
 - `profiles/daily/` — everyday assistant with web research, workspace notes,
   recurring tasks, core memory and [decisions linked to tasks and calendar events](docs/daily-home.md#saved-episodes).
+  [`daily_recall`](docs/daily-home.md#earlier-conversations) reads earlier conversations on demand.
   [`/today`](docs/daily-home.md#daily-commands) combines local appointments,
   overlaps, deadlines and relevant decisions. Run `lingcore profile diff daily`
   to [preview changes to an existing copy](docs/daily-home.md#upgrade-a-daily-copy).

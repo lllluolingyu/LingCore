@@ -21,6 +21,7 @@ from lingcore._sessions.models import (
     is_session_id,
 )
 from lingcore._sessions.runs import RUN_DDL, detach_locked
+from lingcore.core_memory import MemorySnapshot
 from lingcore.errors import SessionError
 from lingcore.message import Message
 from lingcore.session_leases import LEASE_DDL, SessionLease, SessionLeases
@@ -137,16 +138,41 @@ class SessionDatabase:
         return lease
 
     def core_memory_snapshot(
-        self, session_id: str, lease: SessionLease, content: str
-    ) -> str:
-        """Pin the first composed core to the session that owns this lease."""
+        self,
+        session_id: str,
+        lease: SessionLease,
+        content: MemorySnapshot,
+        live: frozenset[str],
+        limit: int,
+    ) -> MemorySnapshot:
+        """Keep the pinned prefix until one of its entries is removed."""
         with self._write(session_id, lease):
             row = self._conn.execute(
-                "UPDATE sessions SET meta=json_insert(meta,'$.core_memory',?) WHERE id=? "
-                "RETURNING json_extract(meta,'$.core_memory')",
-                (content, session_id),
+                "SELECT json_extract(meta,'$.core_memory') FROM sessions WHERE id=?",
+                (session_id,),
             ).fetchone()
-        return str(row[0]) if row else content
+            if row and row[0]:
+                try:
+                    saved = MemorySnapshot.model_validate_json(row[0])
+                except ValueError:
+                    pass
+                else:
+                    if saved.valid_for(live, limit):
+                        return saved
+            if live and not content.identities:
+                # Nothing fit, possibly not even the notice. Discard a stale
+                # prefix without pinning this temporary rendering.
+                if row and row[0]:
+                    self._conn.execute(
+                        "UPDATE sessions SET meta=json_remove(meta,'$.core_memory') WHERE id=?",
+                        (session_id,),
+                    )
+                return content
+            self._conn.execute(
+                "UPDATE sessions SET meta=json_set(meta,'$.core_memory',json(?)) WHERE id=?",
+                (content.model_dump_json(), session_id),
+            )
+        return content
 
     def heartbeat_session(self, lease: SessionLease) -> None:
         """Validate ownership, including expiry, and renew its heartbeat."""

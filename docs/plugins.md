@@ -904,11 +904,20 @@ Frontmatter accepts LF or CRLF line endings.
 
 Set `read_only: true` without a tool list to restrict the expanded turn to local reads
 already authorized by the profile. The allowed tools are `read_file`,
-`list_dir`, `search`, `history_read`, `journal_read`, `calendar_list`,
+`list_dir`, `search`, `history_read`, `calendar_list`,
 `task_list`, `memory` with action `read`, and a single targeted
 `episode_read` without detached history. The dispatcher enforces the limit
-across parallel calls and later steps. The turn skips the Daily journal
-handoff. Normal transcript persistence still applies.
+across parallel calls and later steps. Normal transcript persistence still
+applies. The [Daily plugin's cross-session reader](daily-home.md#earlier-conversations)
+is unavailable during read-only commands.
+
+A tool can declare a `ToolPolicy` through `@tool(policy=...)`. Its
+`read_only_args` model supplies the narrower schema and validates calls
+before plugin hooks. The ordinary model still validates all calls.
+`requires` limits visibility to batches containing the prerequisite tools.
+`subtools` permits one level of nested dispatch within existing grants.
+A `read_only_group` lets a reader reserve a shared allowance after its
+own checks. These declarations never expand the command allowlist.
 
 Use `tools` to narrow a command to a subset of the caller's tools. With
 an explicit list, read-only commands may also request `search_web`,

@@ -1,0 +1,8 @@
+name: daily
+version: 1.0.0
+api: 1
+description: Recall earlier conversations in the current principal's session store.
+module: recall.py
+provides: [daily_recall]
+skills: null
+commands: null

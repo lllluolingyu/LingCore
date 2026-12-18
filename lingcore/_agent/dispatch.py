@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from lingcore.errors import (
@@ -26,19 +27,31 @@ dispatch_execution: ContextVar[bool] = ContextVar("dispatch_execution", default=
 dispatch_source_seq: ContextVar[int | None] = ContextVar(
     "dispatch_source_seq", default=None
 )
-dispatch_agenda_lookup: ContextVar[Callable[[], None] | None] = ContextVar(
-    "dispatch_agenda_lookup", default=None
-)
-
-dispatch_agenda_reads: ContextVar[
-    Callable[[list[ToolCall]], Awaitable[list[ToolResult]]] | None
-] = ContextVar("dispatch_agenda_reads", default=None)
 dispatch_authorization: ContextVar[frozenset[str] | None] = ContextVar(
     "dispatch_authorization", default=None
 )
-dispatch_calendar_reader: ContextVar[Tool | None] = ContextVar(
-    "dispatch_calendar_reader", default=None
+
+
+@dataclass(frozen=True)
+class DispatchContext:
+    """Only the current request's providers and explicitly declared subcalls."""
+
+    provider: Callable[[str], Tool | None]
+    subcalls: Callable[[list[ToolCall]], Awaitable[list[ToolResult]]] | None
+    parent: str | None
+    read_only: bool
+    reserve: Callable[[], None]
+
+
+dispatch_context: ContextVar[DispatchContext | None] = ContextVar(
+    "dispatch_context", default=None
 )
+
+
+def authorized_provider(name: str) -> Tool | None:
+    batch = dispatch_context.get()
+    return batch.provider(name) if batch else None
+
 
 if TYPE_CHECKING:
     from lingcore.agent import Agent
@@ -56,26 +69,9 @@ def _effective_tool_schemas(self: Agent) -> list[dict[str, Any]]:
     authorized = self._authorized_tool_names()
 
     def schema_for(name: str) -> dict[str, Any]:
-        schema = self.tools.get(name).json_schema()
-        if self._turn_read_only and name == "memory":
-            fn = schema["function"]
-            fields = fn["parameters"].get("properties", {})
-            if "action" in fields and "read" in fields["action"].get("enum", ()):
-                fn["description"] = (
-                    "Read saved preferences. Give an optional key for a single entry."
-                )
-                fn["parameters"]["properties"] = {
-                    key: value
-                    for key, value in fields.items()
-                    if key in {"action", "key"}
-                }
-                fields["action"]["enum"] = ["read"]
-        if name == "task_list" and "episode_read" in authorized:
-            schema["function"]["description"] += (
-                " 'notes' counts linked episodes. Read them with "
-                'episode_read(targets=[{"type":"task","id":"1"}]) using actual IDs.'
-            )
-        return schema
+        return self.tools.get(name).schema_for(
+            read_only=self._turn_read_only, authorized=authorized
+        )
 
     base = [
         schema_for(name)
@@ -110,60 +106,57 @@ def _effective_tool_schemas(self: Agent) -> list[dict[str, Any]]:
 
 
 async def _dispatch(
-    self: Agent, calls: list[ToolCall], *, agenda_grants: frozenset[str] | None = None
+    self: Agent,
+    calls: list[ToolCall],
+    *,
+    parent: str | None = None,
+    grants: frozenset[str] | None = None,
 ) -> list[ToolResult]:
     # Authorization is a property of the model request that produced this
     # batch. Snapshot it before any tool runs: activate_skill/deactivation in
     # one call must affect only the next loop iteration, never sibling calls
     # whose schemas were computed under the previous state.
     authorized = self._authorized_tool_names()
-    if agenda_grants is not None:
-        authorized &= agenda_grants & {
-            "calendar_list",
-            "task_list",
-            "home_status",
-            "episode_read",
-        }
-    # A profile-local plugin may replace the bundled calendar. Capture the
-    # authorized provider from this agent's registry alongside its grants.
-    calendar_reader = (
-        self.tools.get("calendar_list") if "calendar_list" in authorized else None
-    )
+    if grants is not None:
+        authorized = _with_dependencies(self, authorized & grants)
     producing_request_id = self.request_ledger.last_request_id
-    # Even a rejected call can carry private text. Suppress the journal
-    # independently of the single valid lookup allowed on an agenda turn.
-    if any(call.name in {"episode_read", "episode_update"} for call in calls):
-        self._turn_used_episodes = True
 
-    def reserve_lookup() -> None:
-        # The reader calls this after checking its filters and grants.
-        # No await separates the check and reservation for parallel calls.
-        if not self._turn_read_only:
-            return
-        if self._turn_agenda_episode_read_used:
-            raise ToolError("this command allows one episode lookup")
-        self._turn_agenda_episode_read_used = True
-
-    async def agenda_reads(batch: list[ToolCall]) -> list[ToolResult]:
-        # Reuse dispatch so subreads obey the caller's grants, tool hooks,
-        # validation and scheduled budgets. The child set excludes recursion.
-        return await _dispatch(self, batch, agenda_grants=authorized)
+    def provider(name: str) -> Tool | None:
+        return self.tools.get(name) if name in authorized else None
 
     async def run_one(call: ToolCall) -> ToolResult:
+        current = provider(call.name)
+        policy = current.policy if current else None
+
+        def reserve() -> None:
+            # Readers reserve after validation and plugin approval. No await
+            # separates checking and consuming a parallel batch's allowance.
+            group = policy.read_only_group if policy else None
+            if not self._turn_read_only or not group:
+                return
+            if group in self._turn_used_groups:
+                raise ToolError(f"this command allows one {group} lookup")
+            self._turn_used_groups.add(group)
+
+        async def subcalls(batch: list[ToolCall]) -> list[ToolResult]:
+            assert policy is not None
+            return await _dispatch(
+                self, batch, parent=call.name, grants=authorized & policy.subtools
+            )
+
+        context = dispatch_context.set(
+            DispatchContext(
+                provider,
+                subcalls if parent is None and policy and policy.subtools else None,
+                parent,
+                self._turn_read_only,
+                reserve,
+            )
+        )
         phase = dispatch_execution.set(False)
         call_name = dispatch_tool_name.set(call.name)
         authority = dispatch_authorization.set(authorized)
-        reads = dispatch_agenda_reads.set(
-            agenda_reads if call.name == "agenda_read" else None
-        )
-        reader = dispatch_calendar_reader.set(calendar_reader)
         source = dispatch_source_seq.set(self._turn_message_seq)
-        lookup = dispatch_agenda_lookup.set(
-            reserve_lookup
-            if (self._turn_read_only or agenda_grants is not None)
-            and call.name == "episode_read"
-            else None
-        )
         progress_call = invocation.set((self.tool_ctx, call.id))
         try:
             return await execute(call)
@@ -172,9 +165,7 @@ async def _dispatch(
             dispatch_tool_name.reset(call_name)
             invocation.reset(progress_call)
             dispatch_source_seq.reset(source)
-            dispatch_agenda_lookup.reset(lookup)
-            dispatch_agenda_reads.reset(reads)
-            dispatch_calendar_reader.reset(reader)
+            dispatch_context.reset(context)
             dispatch_authorization.reset(authority)
 
     async def execute(call: ToolCall) -> ToolResult:
@@ -197,19 +188,7 @@ async def _dispatch(
                     )
                 args = tool.validate_args(call.arguments)
                 if self._turn_read_only:
-                    if (
-                        call.name == "memory"
-                        and getattr(args, "action", None) != "read"
-                    ):
-                        raise ToolError("this command can only read memory")
-                    if call.name == "episode_read" and (
-                        getattr(args, "targets", None) is None
-                        or getattr(args, "include_detached", False)
-                        or getattr(args, "cursor", None) is not None
-                    ):
-                        raise ToolError(
-                            "this command requires one page of live episode targets"
-                        )
+                    tool.policy.validate_read_only(call.arguments)
             except Exception as e:
                 dispatch.close(
                     "denied",
@@ -345,11 +324,22 @@ def _authorized_tool_names(self: Agent) -> frozenset[str]:
         authorized &= self._turn_command_tools
     if self._turn_read_only:
         authorized &= read_only_tools(self._turn_command_tools)
-        if self._turn_agenda_episode_read_used:
-            authorized -= {"episode_read", "agenda_read"}
-    if "episode_read" not in authorized:
-        authorized -= {"episode_update"}
-    return authorized
+        authorized = frozenset(
+            name
+            for name in authorized
+            if self.tools.get(name).policy.read_only_group not in self._turn_used_groups
+        )
+    return _with_dependencies(self, authorized)
+
+
+def _with_dependencies(self: Agent, names: frozenset[str]) -> frozenset[str]:
+    while True:
+        valid = frozenset(
+            name for name in names if self.tools.get(name).policy.requires <= names
+        )
+        if valid == names:
+            return valid
+        names = valid
 
 
 def _resolve_tool(

@@ -34,6 +34,10 @@ class LoadedPlugins:
 def load_plugins(
     profile: AgentProfile, discovered: dict[str, DiscoveredPlugin] | None = None
 ) -> LoadedPlugins:
+    # A plugin may import a built-in helper. Register built-ins before taking
+    # the module's registration baseline, even when the scheduler starts first.
+    import lingcore.tools.builtin  # noqa: F401
+
     source_dir: Path | None = getattr(profile, "_source_dir", None)
     problems: dict[str, str] = {}
     found = (

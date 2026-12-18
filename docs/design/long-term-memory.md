@@ -45,18 +45,14 @@ schedule one.
 | Why did we choose this? What happened? | Selected, dated episodes in the principal's Daily database | `episode_read` |
 | What's still open? | Durable [Daily tasks](../../lingcore/tools/builtin/daily.py) | `task_list` and `task_update` |
 | When is it happening? | [Local calendar](../../lingcore/bundled_plugins/calendar/storage.py) | Calendar tools, including recurrence expansion |
-| Where did we leave off that day? | Latest [journal handoff](../../lingcore/home/state.py) per session and day | `journal_read` |
+| Where did we leave off? | Earlier conversations and summary excerpts in the same session store | [`daily_recall`](../../lingcore/bundled_plugins/daily/recall.py) |
 | What exactly was said in this conversation? | Branch transcript in `sessions.db` | [`history_read`](../../lingcore/tools/builtin/history.py) |
 | What's the agent doing on this turn? | [Working checklist](../../lingcore/todos.py) | `todo_write` in profiles that use it |
 
-Keep longer material in workspace notes. Keep the journal's existing
-replacement behavior. A final “thanks” can displace the previous handoff,
-but must leave saved episodes alone. A turn that calls an episode tool
-records no handoff. Later turns can still repeat that text. Scheduled
-access to the journal therefore defaults off in episode-enabled profiles
-(see [Visibility and retention](#visibility-and-retention)). A source
-reference provides provenance without granting access to a different
-transcript.
+Keep longer material in workspace notes. Earlier conversation recall uses
+the [session store](../../lingcore/_sessions/recall.py) on demand. A final
+“thanks” leaves earlier exchanges available. A source reference alone
+grants no access to a transcript. See the [scope and retention rules](../daily-home.md#earlier-conversations).
 
 ## First release decisions
 
@@ -73,9 +69,8 @@ transcript.
   lookup after reading the live plan. Ordinary turns incur no extra model
   call. No background summarizer, automatic promotion or embedding service.
 - **Enable deliberately.** The Daily template includes separate read and
-  write tools. Existing profiles keep their tool
-  lists. No changes to the meaning of `memory`, `journal_read`, or the
-  conversation `context` configuration.
+  write tools. Permission to read older conversations is separate from
+  permission to read episodes or the current conversation.
 
 ### Choosing what to save
 
@@ -328,21 +323,13 @@ validation. If a task or calendar write fails, never record its success.
   episode tools. The default general worker role excludes delegation tools,
   `STATE_WRITERS` (including `episode_update`) and `PRIVATE_READERS`
   (including `episode_read`).
-- Skip the journal handoff on any turn dispatching an episode tool, even
-  on failure. Keep the previous handoff. This limits direct copies only.
-  Later replies can repeat a saved detail without invoking a tool.
-  `tool_options.journal_read.allow_scheduled` controls scheduled journal
-  access. Default it to false when the profile includes episode tools and
-  preserve the previous default otherwise. Explicit true permits scheduled
-  journal access within the existing tool grant. Test a later restatement
-  and the opt-in path. This policy cannot erase copies elsewhere.
+- Keep cross-session recall out of read-only commands and worker contexts.
   Interactive [`/today`](../../profiles/daily/commands/today.md) uses
   [read-only command dispatch](../plugins.md#prompt-template-commands).
   A turn allows one targeted episode lookup without detached history,
-  blocks writes and skips the journal handoff even if no episodes are read.
+  and blocks writes.
   Authorize the reader and validate its targets and filters before using
-  the lookup. Invalid or denied calls leave it available. The journal
-  suppression rule applies independently. Frontends must carry the
+  the lookup. Invalid or denied calls leave it available. Frontends carry the
   resolved command's `read_only` flag and tool restrictions through attachment
   handling and Edit. In the bundled Daily profile, `agenda_read` dispatches
   calendar, task and status reads under the same permissions, followed by
@@ -355,7 +342,7 @@ validation. If a task or calendar write fails, never record its success.
   rows and links during the next successful episode mutation. Leave reads
   free of cleanup writes. No automatic copying into core memory.
 - Forget removes the episode and its searchable copies. It leaves tasks,
-  events, journal handoffs, prior transcript messages, traces and backups
+  events, prior transcript messages, traces and backups
   intact. Explain this scope to the user. Conversely, deleting a session
   leaves a separately approved episode with an unavailable source.
 
@@ -363,9 +350,9 @@ validation. If a task or calendar write fails, never record its success.
 
 | Phase | Deliverable | Required proof |
 | --- | --- | --- |
-| **1. Decisions and tasks** | Add `lingcore/home/episodes.py`, additive episode tables, scoped read/write tools, task links, the `task_list` notes count, handoff suppression and explicit Daily workflow guidance. | Save a reason for task 42, finish the day with “thanks”, start a new session and find the reason. Complete and reopen the task. Verify only live status changes. Test duplicate saves across calls and sessions, concurrent corrections, denial, expiry, forget, isolation, keyword and multilingual search, a store created by an earlier release, and scheduled journal denial after a later restatement, retention conflicts, write-only denial and schema rollback. Also run the scenario with the Daily template's default model: seed the store, ask in a fresh session, and report how often the model calls `episode_read`. A scripted client alone does not satisfy this proof. |
+| **1. Decisions and tasks** | Add `lingcore/home/episodes.py`, additive episode tables, scoped read/write tools, task links, the `task_list` notes count and explicit Daily workflow guidance. | Save a reason for task 42, finish the day with “thanks”, start a new session and find the reason. Complete and reopen the task. Verify only live status changes. Test duplicate saves across calls and sessions, concurrent corrections, denial, expiry, forget, isolation, keyword and multilingual search, a store created by an earlier release, scheduled recall denial, retention conflicts, write-only denial and schema rollback. Also run the scenario with the Daily template's default model: seed the store, ask in a fresh session, and report how often the model calls `episode_read`. A scripted client alone does not satisfy this proof. |
 | **2. Calendar and planning** | Add a typed calendar resolver, occurrence links and one optional batched lookup in interactive `/today`. | Move one meeting across a daylight-saving transition. Its reason follows only that occurrence. Test all-day events, floating times across zone changes, DST folds, series edits, a series start-time change that detaches occurrence notes, external removal, partial saves, absent read grants and scheduled delivery without episode exposure. |
-| **3. Evaluate recall** | Measure first-page hits on representative questions, stale-state claims, output size, latency and added model requests. | Compare linked lookup and literal search against handoffs alone, with and without the `task_list` notes count. Include similar trip names, queries in a different script from the saved summary, corrections, empty results and inaccessible records. Require zero cross-principal results and zero invented state changes in fixtures. |
+| **3. Evaluate recall** | Measure first-page hits on representative questions, stale-state claims, output size, latency and added model requests. | Compare linked lookup and literal search, with and without the `task_list` notes count. Include similar trip names, queries in a different script from the saved summary, corrections, empty results and inaccessible records. Require zero cross-principal results and zero invented state changes in fixtures. |
 
 Use synthetic records only in the live evaluation. Run ten fresh sessions
 per condition with and without task counts, using the same question set.
@@ -399,8 +386,12 @@ and literal search for now.
 
 #### Offline comparison
 
-Run `python -m pytest -q -s tests/test_episode_recall.py` for the
-[42 scripted trials](../../tests/test_episode_recall.py). Each strategy
+The table records the 42 scripted trials from the earlier journal design.
+The [current comparison](../../tests/test_episode_recall.py) runs the 28
+literal and linked trials with `python -m pytest -q -s tests/test_episode_recall.py`.
+[Session tests](../../tests/test_daily_recall.py) cover the replacement
+for the handoff, including a final “thanks”, Edit, Stop and deletion.
+Each strategy in the original study
 uses a fresh agent and the same live task list. Five questions have a
 known answer. Two additional cases check empty results and another
 principal's records. Median tool bytes and elapsed time include all seven
@@ -588,10 +579,10 @@ to identify which missed questions warrant more complexity. If automatic
 capture is added, separate verified tool outcomes from user-reported reasons
 and provide an explicit retention and consent policy.
 
-## Core memory work outside this proposal
+## Core memory
 
-This work is independent of the episode schema. Preserve omitted kind and
-expiry on `modify`, make clearing expiry explicit, clarify what `forget`
-leaves in pinned snapshots and forks, and separate implicit prompt
-inclusion and journal recording from tool registration. Existing pinned
-sessions keep their original snapshots. Episodes never rewrite them.
+The [current memory policy](../daily-home.md#memory-settings) reserves
+core memory for lasting facts and preferences. Entry identities let the
+composer check a frozen snapshot against the current file. Removing a
+selected entry invalidates that snapshot before reuse. Dated decisions
+and expiry belong to the episode tools.

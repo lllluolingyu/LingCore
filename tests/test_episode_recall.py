@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from lingcore.agent import Agent
 from lingcore.events import Final, ToolResultEvent
-from lingcore.home.state import database, record_handoff
+from lingcore.home.state import database
 from lingcore.integrations._profiles import linked_profile
 from lingcore.sessions import SessionStore
 from tests.fakes import FakeLLMClient, ScriptedTurn
@@ -96,8 +96,6 @@ async def seed(profile, root):
                         await save(agent, case.reason, links=[task(i)])
                 if case.done:
                     await invoke(agent, "task_update", action="complete", id=i)
-            record_handoff(agent.tool_ctx, "Why this area?", CASES[2].reason)
-            record_handoff(agent.tool_ctx, "Thanks", "You're welcome.")
             await invoke(
                 agent, "episode_read", id=secret["id"], error="no active episode"
             )
@@ -115,9 +113,7 @@ async def trial(profile, case, index, strategy, counts):
     # The literal question is known at the first step. A linked lookup
     # depends on task_list, so it costs a further round trip.
     first = [call("task_list", include_done=True)]
-    if strategy == "handoff":
-        first.append(call("journal_read"))
-    elif strategy == "literal":
+    if strategy == "literal":
         first.append(call("episode_read", query=case.terms))
     turns = [ScriptedTurn(tool_calls=first)]
     if strategy == "linked":
@@ -147,16 +143,12 @@ async def trial(profile, case, index, strategy, counts):
     assert live.get("notes", 0) == int(counts and case.reason is not None)
     response = results[1].content
     assert "OtherPrincipal" not in response and "slow train" not in response
-    if strategy == "handoff":
-        assert json.loads(response)[0]["request"] == "Thanks"
-        summaries = [row["outcome"] for row in json.loads(response)]
-    else:
-        assert len(response.encode()) <= 8192
-        summaries = [row["summary"] for row in json.loads(response)["episodes"]]
-        if not case.reason:
-            assert not summaries
-        if strategy == "linked" and case.reason:
-            assert summaries == [case.reason]
+    assert len(response.encode()) <= 8192
+    summaries = [row["summary"] for row in json.loads(response)["episodes"]]
+    if not case.reason:
+        assert not summaries
+    if strategy == "linked" and case.reason:
+        assert summaries == [case.reason]
     hit = case.reason is not None and case.reason in summaries
     return hit, sum(len(r.content.encode()) for r in results), elapsed, len(llm.calls)
 
@@ -171,8 +163,8 @@ async def test_compare_first_page_recall(tmp_path):
     )
     p.output_rewrite.enabled = False
     await seed(p, root)
-    p.tools = ["task_list", "episode_read", "journal_read"]
-    for strategy, expected in (("handoff", 0), ("literal", 4), ("linked", 5)):
+    p.tools = ["task_list", "episode_read"]
+    for strategy, expected in (("literal", 4), ("linked", 5)):
         for counts in (False, True):
             rows = [
                 await trial(p, case, i, strategy, counts)

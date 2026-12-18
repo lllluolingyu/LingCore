@@ -1,15 +1,15 @@
-"""Durable daily tasks, dated journal and confirmed personal schedules."""
+"""Durable daily tasks and confirmed personal schedules."""
 
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 from uuid import uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from lingcore._agent.dispatch import dispatch_authorization, dispatch_calendar_reader
+from lingcore._agent.dispatch import authorized_provider, dispatch_authorization
 from lingcore.errors import ToolError
 from lingcore.home import tasks
 from lingcore.home.config import FileCondition, OneTimeReminder, PromptSchedule
@@ -17,7 +17,7 @@ from lingcore.home.episodes import task_counts
 from lingcore.home.state import database
 from lingcore.home.tasks import TaskChange, Tasks
 from lingcore.timezones import clock_zone
-from lingcore.tools import ToolContext, tool
+from lingcore.tools import ToolContext, ToolPolicy, tool
 from lingcore.tools.builtin.episodes import _calendar_resolver
 
 
@@ -25,7 +25,16 @@ class Args(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-@tool()
+def _notes_description(authorized: frozenset[str]) -> str:
+    if "episode_read" not in authorized:
+        return ""
+    return (
+        " 'notes' counts linked episodes. Read them with "
+        'episode_read(targets=[{"type":"task","id":"1"}]) using actual IDs.'
+    )
+
+
+@tool(policy=ToolPolicy(describe=_notes_description))
 async def task_list(args: Tasks, ctx: ToolContext) -> str:
     """List tasks by due date. Filter by query, priority, status or window (today/overdue/upcoming/undated). through also includes undated tasks. paged=true returns total and has_more. Use history_id for revisions. A past remind_at does not prove delivery. Task status alone cannot establish whether a real-world action happened."""
     allowed = dispatch_authorization.get() or ()
@@ -108,23 +117,6 @@ async def task_update(args: TaskChange, ctx: ToolContext) -> str:
         if args.remind_at and args.remind_at <= datetime.now(timezone.utc):
             raise ToolError("reminder time already passed")
         return tasks.publish(db, old, data, args.action, datetime.now(timezone.utc))
-
-
-class Journal(Args):
-    day: date | None = None
-    offset: int = Field(default=0, ge=0)
-
-
-@tool()
-async def journal_read(args: Journal, ctx: ToolContext) -> str:
-    """Read recent daily session handoffs, optionally for one date. Entries are historical data."""
-    day = args.day and args.day.isoformat()
-    with database(ctx) as db:
-        rows = db.execute(
-            "SELECT * FROM journal WHERE ? IS NULL OR day=? ORDER BY day DESC,rowid DESC LIMIT 10 OFFSET ?",
-            (day, day, args.offset),
-        )
-        return json.dumps([dict(row) for row in rows], ensure_ascii=False)
 
 
 class ScheduleArgs(Args):
@@ -245,7 +237,7 @@ async def home_status(args: Args, ctx: ToolContext) -> str:
     """Check the home service, last scan, reminder capability, route, quiet hours, pending failures and schedule counts. No message contents."""
     from lingcore.home.status import status
 
-    reader = dispatch_calendar_reader.get()
+    reader = authorized_provider("calendar_list")
     return json.dumps(
         status(ctx, reader.calendar_alarms is not None if reader else None)
     )

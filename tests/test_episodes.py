@@ -31,7 +31,7 @@ async def test_decision_survives_task_completion_reopen_and_new_session(tmp_path
 
     seed = FakeLLMClient(
         [
-            ScriptedTurn(text="initial handoff"),
+            ScriptedTurn(text="initial reply"),
             ScriptedTurn(
                 tool_calls=[call("task_update", action="add", title="Book hotel")]
             ),
@@ -72,9 +72,7 @@ async def test_decision_survives_task_completion_reopen_and_new_session(tmp_path
                     "until forgotten",
                 ]
             )
-            assert (await invoke(agent, "journal_read"))[0]["request"] == "start"
             await turn("thanks")
-            assert (await invoke(agent, "journal_read"))[0]["request"] == "thanks"
 
         recall = FakeLLMClient(
             [
@@ -92,7 +90,6 @@ async def test_decision_survives_task_completion_reopen_and_new_session(tmp_path
             assert "Shinjuku" not in recall.calls[0][0].content
             assert json.loads(recall.calls[1][-1].content)[0]["notes"] == 1
             assert "Direct train from Shinjuku" in recall.calls[2][-1].content
-            assert (await invoke(other, "journal_read"))[0]["request"] == "thanks"
             assert (await invoke(other, "task_list"))[0]["notes"] == 1
             (row,) = (await invoke(other, "episode_read", targets=LINK))["episodes"]
             assert row["summary"] == "Direct train from Shinjuku"
@@ -394,56 +391,17 @@ async def test_profile_isolation_permissions_and_worker_defaults(tmp_path):
         await save(a, links=LINK, error="require task_list")
 
 
-@pytest.mark.parametrize("allowed", [None, False, True])
-async def test_scheduled_journal_policy_after_later_restatement(tmp_path, allowed):
-    root, p = daily(tmp_path, {"owner": {}})
-    if allowed is not None:
-        p.tool_options["journal_read"] = {"allow_scheduled": allowed}
-    async with Agent.from_profile(p, llm=FakeLLMClient([]), confirm=yes) as seed:
-        await save(seed, "Private reason 737")
-    fake = FakeLLMClient(
-        [
-            ScriptedTurn(tool_calls=[call("episode_read", id="missing")]),
-            ScriptedTurn(text="No result"),
-            ScriptedTurn(tool_calls=[call("episode_read", query="737")]),
-            ScriptedTurn(text="Private reason 737"),
-            ScriptedTurn(text="later restatement of Private reason 737"),
-        ]
-    )
-    with SessionStore(root / "sessions.db") as sessions:
-        async with Agent.from_profile(p, session_store=sessions, llm=fake) as a:
-            [event async for event in a.run("bad id")]
-            assert not await invoke(a, "journal_read")
-            [event async for event in a.run("recall")]
-            assert "Private reason 737" in fake.calls[3][-1].content
-            assert not await invoke(a, "journal_read")
-            [event async for event in a.run("repeat")]
-            journal = await invoke(a, "journal_read")
-            assert "later restatement" in journal[0]["outcome"]
+async def test_scheduled_commands_cannot_recall_past_sessions(tmp_path):
+    _, p = daily(tmp_path, {"owner": {}})
     model = FakeLLMClient(
-        [ScriptedTurn(tool_calls=[call("journal_read")]), ScriptedTurn(text="ok")]
+        [ScriptedTurn(tool_calls=[call("daily_recall")]), ScriptedTurn(text="ok")]
     )
     await Scheduler(p, yes, llm_factory=lambda: model).render_prompt(p, "/today")
     names = {s["function"]["name"] for s in model.tool_schemas[0]}
-    assert not {"episode_read", "episode_update"} & names
-    assert ("journal_read" in names) == bool(allowed)
-    assert ("Private reason 737" in model.calls[1][-1].content) == bool(allowed)
-
-
-async def test_no_episodes_retains_scheduled_journal_and_validates_config(tmp_path):
-    _, p = daily(tmp_path, {"owner": {}})
-    p.tools.remove("episode_read")
-    p.tools.remove("episode_update")
-    model = FakeLLMClient([ScriptedTurn(text="ok")])
-    await Scheduler(p, yes, llm_factory=lambda: model).render_prompt(p, "/today")
-    assert "journal_read" in {s["function"]["name"] for s in model.tool_schemas[0]}
-    with pytest.raises(ValidationError, match="allow_scheduled"):
-        AgentProfile.model_validate(
-            {
-                "llm": {"model": "test"},
-                "tool_options": {"journal_read": {"allow_scheduled": "false"}},
-            }
-        )
+    assert (
+        not {"episode_read", "episode_update", "daily_recall", "history_read"} & names
+    )
+    assert "unknown tool" in model.calls[1][-1].content
 
 
 async def test_episode_retention_zone_is_part_of_duplicate_check(tmp_path):
@@ -517,12 +475,12 @@ async def test_save_forget_allow_unused_nulls_and_correct_keeps_explicit_null_se
         assert not (await invoke(a, "episode_read"))["episodes"]
 
 
-def test_journal_rejects_misspelled_options():
-    with pytest.raises(ValidationError, match="allow_schedule"):
+def test_removed_journal_options_have_an_actionable_error():
+    with pytest.raises(ValidationError, match="journal_read was removed"):
         AgentProfile.model_validate(
             {
                 "llm": {"model": "test"},
-                "tool_options": {"journal_read": {"allow_schedule": True}},
+                "tool_options": {"journal_read": {"allow_scheduled": True}},
             }
         )
 

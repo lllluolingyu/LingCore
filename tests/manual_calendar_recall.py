@@ -143,7 +143,6 @@ async def run():
                 "task_list",
                 "calendar_list",
                 "episode_read",
-                "journal_read",
             ]
             calls = []
             pages = []

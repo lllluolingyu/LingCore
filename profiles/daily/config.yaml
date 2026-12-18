@@ -77,7 +77,7 @@ tools:
   - home_status
   - task_list
   - task_update
-  - journal_read
+  - daily_recall
   - episode_read
   - episode_update
   - schedule
@@ -111,7 +111,7 @@ tool_options:
     path: memory.md
     # Storage includes audit metadata. Only whole, active entries go into
     # the smaller session snapshot, including its framing and JSON escapes.
-    max_bytes: 65536
+    max_bytes: 8192
     inline_bytes: 4096
     freeze_per_session: true
     confirm_writes: true

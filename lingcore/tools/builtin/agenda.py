@@ -10,15 +10,15 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from lingcore._agent.dispatch import (
-    dispatch_agenda_reads,
+    authorized_provider,
     dispatch_authorization,
-    dispatch_calendar_reader,
+    dispatch_context,
 )
 from lingcore.bundled_plugins.calendar.links import CalendarLink
 from lingcore.errors import ToolError
 from lingcore.message import ToolCall, ToolResult
 from lingcore.timezones import clock_zone
-from lingcore.tools import ToolContext, tool
+from lingcore.tools import ToolContext, ToolPolicy, tool
 
 
 class AgendaArgs(BaseModel):
@@ -40,10 +40,18 @@ def _object(result: ToolResult) -> dict[str, Any]:
     return {}
 
 
-@tool()
+@tool(
+    policy=ToolPolicy(
+        subtools=frozenset(
+            {"task_list", "calendar_list", "home_status", "episode_read"}
+        ),
+        read_only_group="episode",
+    )
+)
 async def agenda_read(args: AgendaArgs, ctx: ToolContext) -> str:
     """Read today's agenda in the clock timezone with computed timing, overlaps, task groups, home delivery status and one authorized linked-note lookup. Use alone for /today. Historical reasons never prove current status."""
-    reads = dispatch_agenda_reads.get()
+    batch = dispatch_context.get()
+    reads = batch.subcalls if batch else None
     allowed = dispatch_authorization.get() or frozenset()
     if reads is None:
         raise ToolError("agenda requires agent dispatch")
@@ -60,7 +68,7 @@ async def agenda_read(args: AgendaArgs, ctx: ToolContext) -> str:
     missing = []
     windows = ("overdue", "today", "undated", "upcoming")
     if "calendar_list" in allowed:
-        reader = dispatch_calendar_reader.get()
+        reader = authorized_provider("calendar_list")
         fields = reader.args_model.model_fields if reader else {}
         if "agenda_day" in fields:
             calls.append(_call("calendar_list", agenda_day=day.isoformat()))

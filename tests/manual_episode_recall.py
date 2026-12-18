@@ -58,7 +58,6 @@ def trial_profile(tmp):
         "episode_update",
         "episode_read",
         "calendar_list",
-        "journal_read",
     ]
     return profile
 

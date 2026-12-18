@@ -515,6 +515,10 @@ class SessionEvents(SessionDatabase):
 
     def latest_compaction(self, session_id: str) -> CompactionSnapshot | None:
         """Newest valid compaction snapshot, falling back past corrupt snapshots."""
+        with self._lock:
+            return self._latest_compaction_locked(session_id)
+
+    def _latest_compaction_locked(self, session_id: str) -> CompactionSnapshot | None:
         before_event_seq: int | None = None
         while True:
             sql = (
@@ -528,8 +532,7 @@ class SessionEvents(SessionDatabase):
                 sql += " AND event_seq < ?"
                 params.append(before_event_seq)
             sql += " ORDER BY event_seq DESC LIMIT 1"
-            with self._lock:
-                row = self._conn.execute(sql, params).fetchone()
+            row = self._conn.execute(sql, params).fetchone()
             if row is None:
                 return None
             event_seq, message_seq, _created_at, payload_json = row
@@ -538,10 +541,9 @@ class SessionEvents(SessionDatabase):
                 payload = json.loads(payload_json)
                 if not isinstance(payload, dict):
                     continue
-                with self._lock:
-                    return self._load_compaction_locked(
-                        session_id, event_seq, message_seq, payload
-                    )
+                return self._load_compaction_locked(
+                    session_id, event_seq, message_seq, payload
+                )
             except Exception:
                 continue
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, time
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import (
     AwareDatetime,
@@ -16,6 +16,7 @@ from pydantic import (
 
 if TYPE_CHECKING:
     from lingcore.config import AgentProfile
+    from lingcore.plugins.commands import CommandCatalog
 
 
 Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,47}$")]
@@ -98,25 +99,38 @@ class HomeConfig(HomeModel):
         return self
 
 
+def bind_home_options(
+    profile: AgentProfile,
+    options: dict[str, Any],
+    commands: CommandCatalog,
+    *,
+    isolated: bool,
+) -> None:
+    """Use the selected principal for home reads and schedule validation."""
+    if profile.home is not None:
+        if not isolated:
+            options.setdefault("_home_principal", "owner")
+            options.setdefault("_home_workspace", str(profile.workspace_path()))
+        principal = options.get("_home_principal")
+        if "home_status" in profile.tools and principal in profile.home.principals:
+            from lingcore.home.status import settings_for
+
+            options["_home_status"] = settings_for(profile, principal)
+    if "schedule" in profile.tools:
+        options["_home_commands"] = commands
+        options["_home_scheduled_tools"] = scheduled_tools(profile)
+
+
 def scheduled_tools(profile: AgentProfile) -> frozenset[str]:
-    available = profile.initial_tool_set() & {
+    return profile.initial_tool_set() & {
         "read_file",
         "list_dir",
         "search",
         "calendar_list",
         "task_list",
-        "journal_read",
         "agenda_read",
         "home_status",
     }
-    if (
-        profile.tool_options.get("journal_read", {}).get(
-            "allow_scheduled", "episode_read" not in profile.tools
-        )
-        is not True
-    ):
-        available -= {"journal_read"}
-    return available
 
 
 def validate_scheduled_commands(profile: AgentProfile) -> None:

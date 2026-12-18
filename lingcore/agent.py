@@ -157,7 +157,6 @@ class Agent:
             raise TypeError("Agent requires a composer or system_prompt")
         self.recorder = recorder if recorder is not None else NoopRecorder()
         self._trace_relation: Literal["trial", "delegate"] = "trial"
-        self._headless = False
         self.execution_budget = execution_budget
         self.execution_outcome: ExecutionOutcome | None = None
         self.request_ledger = request_ledger or (
@@ -257,8 +256,7 @@ class Agent:
         self._turn_skill_approvals_checkpoint: dict[str, frozenset[str]] | None = None
         self._turn_todos_checkpoint: tuple[TodoItem, ...] | None = None
         self._turn_message_seq: int | None = None
-        self._turn_used_episodes = False
-        self._turn_agenda_episode_read_used = False
+        self._turn_used_groups: set[str] = set()
         self._turn_read_only = False
         self._turn_command_tools: frozenset[str] | None = None
         self._turn_cancel_requested = False

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
-from lingcore.core_memory import DEFAULT_MEMORY_BYTES, memory_block
+from lingcore.core_memory import DEFAULT_MEMORY_BYTES, MemorySnapshot, memory_snapshot
 from lingcore.paths import PathEscapeError, confined_directory
 from lingcore.world import WorldFile
 
@@ -131,12 +131,14 @@ class LayeredComposer:
 
     inline_memory_bytes: int = DEFAULT_MEMORY_BYTES
     freeze_memory: bool = False
-    saved_snapshot: Callable[[str], str] | None = None
+    saved_snapshot: (
+        Callable[[MemorySnapshot, frozenset[str], int], MemorySnapshot] | None
+    ) = None
     memory_profile_dir: Path | None = None
     memory_timezone: str | None = None
     inherited_memory: str | None = None
     memory_read_bytes: int = DEFAULT_MEMORY_BYTES
-    _snapshot: str | None = field(default=None, init=False)
+    _snapshot: MemorySnapshot | None = field(default=None, init=False)
 
     def read_core_memory(self) -> str:
         if self.inherited_memory is not None and (
@@ -145,21 +147,20 @@ class LayeredComposer:
             return self.inherited_memory
         if self.memory_path is None:
             return ""
-        if self._snapshot is not None:
-            return self._snapshot
-        block = memory_block(
+        block, live = memory_snapshot(
             self.memory_path,
             self.inline_memory_bytes,
             profile_dir=self.memory_profile_dir,
             timezone=self.memory_timezone,
             read_limit=self.memory_read_bytes,
+            previous=self._snapshot,
         )
-        if self.freeze_memory:
-            self._snapshot = (
-                self.saved_snapshot(block) if self.saved_snapshot else block
-            )
-            return self._snapshot
-        return block
+        # Unreadable memory cannot validate or replace a frozen prefix.
+        if self.freeze_memory and live is not None and block is not self._snapshot:
+            if self.saved_snapshot:
+                block = self.saved_snapshot(block, live, self.inline_memory_bytes)
+            self._snapshot = block if block.identities or not live else None
+        return block.text
 
     async def compose(self, ctx: ComposeContext) -> str:
         parts: list[str] = list(self.layers)

@@ -26,7 +26,7 @@ from typing import (
     runtime_checkable,
 )
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from lingcore.background import BackgroundInbox
 from lingcore.errors import ConfigError, ToolError
@@ -89,6 +89,10 @@ class ToolContext:
 
     read_history: Callable[[int, int], str] | None = field(default=None, repr=False)
 
+    recall_sessions: Callable[[str | None, int | None, int], str] | None = field(
+        default=None, repr=False
+    )
+
     compaction_count: int = 0
 
     def progress(self, payload: dict[str, Any]) -> None:
@@ -121,6 +125,27 @@ class ToolOutput:
 ToolFn = Callable[..., Awaitable[str | ToolOutput]]
 
 
+@dataclass(frozen=True, slots=True)
+class ToolPolicy:
+    """Restrictions applied inside the current grants, never additional grants."""
+
+    requires: frozenset[str] = frozenset()
+    subtools: frozenset[str] = frozenset()
+    read_only_args: type[BaseModel] | None = None
+    read_only_description: str = ""
+    read_only_error: str = "arguments unavailable in a read-only command"
+    # A reader may consume a shared allowance after its semantic checks.
+    read_only_group: str | None = None
+    describe: Callable[[frozenset[str]], str] | None = None
+
+    def validate_read_only(self, raw: dict[str, Any]) -> None:
+        if self.read_only_args:
+            try:
+                self.read_only_args.model_validate(raw)
+            except ValidationError:
+                raise ToolError(self.read_only_error) from None
+
+
 @dataclass(slots=True)
 class Tool:
     """A registered tool: a name, description, args schema, and async impl."""
@@ -137,8 +162,10 @@ class Tool:
     calendar_resolver: Callable[[ToolContext], CalendarLinkResolver] | None = None
     calendar_alarms: AlarmReader | None = None
 
+    policy: ToolPolicy = ToolPolicy()
+
     def json_schema(self) -> dict[str, Any]:
-        """Render to an OpenAI ``function`` tool spec."""
+        """Render to an OpenAI function tool spec."""
         return {
             "type": "function",
             "function": {
@@ -147,6 +174,20 @@ class Tool:
                 "parameters": self.args_model.model_json_schema(),
             },
         }
+
+    def schema_for(
+        self, *, read_only: bool, authorized: frozenset[str]
+    ) -> dict[str, Any]:
+        """Apply command restrictions to this provider's own schema."""
+        schema = self.json_schema()
+        fn = schema["function"]
+        if read_only and self.policy.read_only_args:
+            fn["parameters"] = self.policy.read_only_args.model_json_schema()
+        if read_only and self.policy.read_only_description:
+            fn["description"] = self.policy.read_only_description
+        if self.policy.describe:
+            fn["description"] += self.policy.describe(authorized)
+        return schema
 
     def validate_args(self, raw: dict[str, Any]) -> BaseModel:
         return self.args_model.model_validate(raw)
@@ -205,6 +246,7 @@ def tool(
     registry: ToolRegistry | None = None,
     *,
     high_risk: bool = False,
+    policy: ToolPolicy = ToolPolicy(),
     workspace_path_args: tuple[str, ...] = (),
     calendar_resolver: Callable[[ToolContext], CalendarLinkResolver] | None = None,
     calendar_alarms: AlarmReader | None = None,
@@ -244,6 +286,7 @@ def tool(
             args_model=args_model,
             fn=fn,
             high_risk=high_risk,
+            policy=policy,
             workspace_path_args=workspace_path_args,
             calendar_resolver=calendar_resolver,
             calendar_alarms=calendar_alarms,

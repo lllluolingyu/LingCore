@@ -10,7 +10,8 @@ the user's notes, drafts, and saved files.
   public web pages. Non-public or local URLs require the user's confirmation.
 - The session starts with a small snapshot of core preferences. Memory changes
   require confirmation and appear in new sessions. Longer notes live in the
-  workspace. Tasks, linked episodes and dated handoffs have dedicated tools.
+  workspace. Use tasks for commitments and episodes for dated reasons.
+  Earlier conversations are available through `daily_recall` when enabled.
 - Explicitly linked ends use the same principal's files and calendar. Other
   chats have their own state. Approval prompts belong to the current end.
 - The calendar stores local iCalendar events. A running home service can deliver

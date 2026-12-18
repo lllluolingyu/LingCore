@@ -28,6 +28,7 @@ def findings(profile: AgentProfile) -> list[DoctorFinding]:
             ("calendar_list", "calendar"),
             ("task_list", "tasks"),
             ("episode_read", "episodes"),
+            ("daily_recall", "session recall"),
             ("agenda_read", "agenda"),
         ]
         if tool in available

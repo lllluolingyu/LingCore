@@ -9,37 +9,10 @@ from typing import TYPE_CHECKING, Any
 
 from lingcore.config import AgentProfile
 from lingcore.errors import ConfigError
+from lingcore.tool_options import PROFILE_STATE_FILES
 
 if TYPE_CHECKING:
     from lingcore.sessions import SessionStore
-
-_PER_USER_FILES = (
-    (
-        "daily_state",
-        ".lingcore/daily.sqlite3",
-        frozenset(
-            {
-                "task_list",
-                "agenda_read",
-                "home_status",
-                "task_update",
-                "journal_read",
-                "schedule",
-                "episode_read",
-                "episode_update",
-            }
-        ),
-    ),
-    ("memory", "memory.md", frozenset({"memory"})),
-    ("world", ".lingcore/world.md", frozenset({"world"})),
-    (
-        "calendar",
-        "calendar.ics",
-        frozenset(
-            {"calendar_add", "calendar_update", "calendar_list", "calendar_remove"}
-        ),
-    ),
-)
 
 
 def scoped_profile(
@@ -86,8 +59,8 @@ def scoped_profile(
         )
     # Profile-scoped files each user writes get a per-user path, like the
     # sessions database: the memory file and the calendar.
-    for key, filename, tools in _PER_USER_FILES:
-        if key != "daily_state" and not tools & set(scoped.tools):
+    for key, filename, tools in PROFILE_STATE_FILES:
+        if tools and not tools & set(scoped.tools):
             continue
         raw_options = scoped.tool_options.get(key, {})
         if not isinstance(raw_options, Mapping):
@@ -129,7 +102,13 @@ def linked_profile(profile: AgentProfile, identity: str) -> AgentProfile | None:
     if profile.home is not None:
         for name, principal in profile.home.principals.items():
             if identity in principal.identities:
-                return principal_profile(profile, name)
+                scoped = principal_profile(profile, name)
+                if identity.count(":") == 2:
+                    # Shared group replies must not automatically pull private transcripts.
+                    scoped = scoped.with_tool_ceiling(
+                        set(scoped.tools) - {"daily_recall"}
+                    )
+                return scoped
     return None
 
 

@@ -5,6 +5,43 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Daily no longer copies requests and replies into a journal. Remove
+  `journal_read` and `tool_options.journal_read` from existing profiles.
+  Enable `daily_recall` for interactive access to earlier conversations.
+- The `memory` tool no longer accepts `kind` or `expires`. Use
+  [episodes](docs/daily-home.md#saved-episodes) for dated decisions,
+  reasons and outcomes. Remove `auto_compact` and `compact_at_ratio`
+  from `tool_options.memory`. Conversation compaction is unchanged.
+- `memory(action="read")` now lists keys and short previews in pages of
+  ten. Pass `query` to search keys and text or `key` to read one entry.
+
+### Added
+
+- [`daily_recall`](docs/daily-home.md#earlier-conversations) lists closed
+  sessions and available summary excerpts in the user's session store.
+  Read recent messages or jump to a sequence number. Results reflect Edit,
+  Stop and session deletion. Scheduled runs, linked group chats and
+  delegated workers cannot use this tool.
+- Tool authors can use [`ToolPolicy`](docs/plugins.md#prompt-template-commands)
+  to declare read-only arguments, tool dependencies and permitted subcalls.
+
+### Changed
+
+- The [Daily template](docs/daily-home.md#memory-settings) sets an 8 KiB
+  file limit and keeps the 4 KiB prompt budget. Set `pinned: true` to
+  prioritize an entry. Entries with equal priority keep their file order.
+- Memory confirmations show the stored and proposed values. Successful
+  writes reclaim space from expired entries in older files.
+
+### Fixed
+
+- Forgetting a preference refreshes affected snapshots on their next use,
+  including after resume or fork. Temporary read failures preserve the
+  saved snapshot, and warnings clear when the file fits again.
+- The home scheduler can load Daily's plugins before the first agent starts.
+
 ## [0.7.3] - 2026-12-12
 
 ### Added

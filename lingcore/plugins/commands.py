@@ -30,7 +30,6 @@ def read_only_tools(scope: frozenset[str] | None) -> frozenset[str]:
             "read_file",
             "list_dir",
             "search",
-            "journal_read",
             "history_read",
         }
     )

@@ -63,32 +63,27 @@ def trace_directory(agent):
 
 @pytest.mark.parametrize("backend", ["openai", "anthropic"])
 async def test_accounting_all_model_roles(tmp_path, backend):
-    raw = Metered([ScriptedTurn(text="done")] * 4)
+    raw = Metered([ScriptedTurn(text="done")] * 3)
     raw.backend = backend
     prof = profile(
         tmp_path,
         llm={"model": "m", "backend": backend, "modalities": []},
         context={"compaction": {"enabled": True}},
-        tools=["memory"],
-        tool_options={"memory": {"auto_compact": True}},
         media_fallback={"image": {"model": "vision", "backend": backend}},
     )
     agent = Agent.from_profile(prof, llm=raw, vision_llm=raw)
     raw.agent = agent
-    from lingcore.tools.builtin.memory import MEMORY_SUMMARIZER_KEY
 
     for client in [
         agent.llm,
         agent.context._summarizer,
-        agent.tool_ctx.options[MEMORY_SUMMARIZER_KEY],
         agent.media_adapter.vision,
     ]:
         [chunk async for chunk in client.stream([Message.user("input")])]
-    assert len(agent.usage_meter.drain()) == 4
+    assert len(agent.usage_meter.drain()) == 3
     assert {u.purpose for u in agent.request_ledger.records} == {
         "main",
         "summary",
-        "memory_condensation",
         "vision",
     }
     assert all(u.availability == "reported" for u in agent.request_ledger.records)
@@ -100,7 +95,7 @@ async def test_accounting_all_model_roles(tmp_path, backend):
     await agent.aclose()
     evidence = inspect_trace(trace_directory(agent))
     assert evidence.complete
-    assert len([r for r in evidence.records if r.name == "request.usage"]) == 4
+    assert len([r for r in evidence.records if r.name == "request.usage"]) == 3
 
 
 async def test_retry_link_missing_usage_and_no_discarded_text(tmp_path, monkeypatch):

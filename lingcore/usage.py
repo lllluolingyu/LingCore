@@ -2,7 +2,7 @@
 
 ``LLMClient`` asks the provider to append a usage block to every streamed
 response and parses it into a :class:`TokenUsage`. Every client an agent owns
-(the main model, the compaction/memory summarizer that reuses it, and the
+(the main model, the conversation summarizer that reuses it, and the
 optional vision fallback) reports into one :class:`UsageMeter`; the loop drains
 that meter into ``Usage`` events so a frontend can account for every model
 request made on a turn's behalf, not only the visible replies. At the end of
@@ -231,7 +231,7 @@ class TurnStats:
     """What one turn cost and how long it spent generating.
 
     ``usage`` is every request made by this agent, in order — the
-    replies and any compaction, memory-condensing or vision request.
+    replies and any compaction or vision request.
     ``model_ms`` is the turn's wall time less the time it spent running tool
     batches (which includes waiting for approvals) and backing off between
     stream retries, so output tokens over ``model_ms`` is the turn's

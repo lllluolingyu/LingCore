@@ -143,24 +143,46 @@ bring across. Home does not merge divergent histories.
 
 ## What persists
 
-- The Daily template stores up to 64 KiB in `memory.md`. Writes show the
-  proposed entry for confirmation and record its kind, update date, source
-  session and optional expiry. Legacy Markdown entries remain readable.
-- The first prompt pins a snapshot of up to 4 KiB, including the data framing
-  and JSON escaping. Resume keeps the same snapshot. New snapshots skip
-  expired entries and omit metadata. When space is tight, newer entries get
-  priority, with later file positions breaking ties. Entries appear whole or
-  are omitted. The `memory` tool's `read` action accepts an optional `key` and
-  reads the current file, including metadata and expired entries. Expired
-  entries still occupy disk space until removed.
-- Keep reference material in workspace notes and search it on demand. Use
-  `task_update` and `task_list` for commitments, due dates and completion state.
-- `journal_read` reads dated handoffs. An ordinary completed interactive turn
-  refreshes that session's handoff for the local day with a bounded request
-  and reply. Read-only commands and turns that call either episode tool
-  skip this step, even if the call fails.
-  Switching sessions, stopping the service or crossing midnight retains earlier
-  days without a summary model call.
+- Keep lasting facts and preferences in `memory.md`. Daily asks before
+  writing. A change shows the old and proposed text and pin status. A
+  deletion shows the stored value and explains what survives.
+- Put a dated decision, observation, outcome or temporary reason in an
+  [episode](#saved-episodes). Use tasks for commitments and due dates,
+  the calendar for appointments and schedules for reminders. Keep long
+  reference material in workspace files.
+- Use `history_read` for exact messages and tool results in the current
+  conversation. Use `daily_recall` for earlier conversations. Daily no
+  longer copies each turn's request and reply to a separate journal.
+
+### Earlier conversations
+
+Ask “Where did we leave off?” to find a previous discussion. The bundled
+Daily plugin provides `daily_recall` when the profile lists it in `tools`.
+It uses the attached session store. With persistence disabled, earlier
+conversations are unavailable.
+
+1. Call `daily_recall()` for five recent closed sessions. Each row includes
+   a session ID, title, update time and last sequence. If a validated
+   compaction summary exists, the row also includes an excerpt and the
+   snapshot's sequence. Short conversations usually have no summary.
+2. Pass a returned `session_id` to read the last eight visible records, or
+   add `start_seq` to begin at a particular message. The tool returns up to
+   6,000 characters of user text and assistant replies per page. Follow
+   `next` for more. The sequence numbers match the original transcript.
+   When listing sessions, `offset` skips sessions. Within a session, a
+   nonzero `offset` skips characters in the message named by `start_seq`.
+   Tool calls, tool results, attachment payloads and reasoning are excluded
+   from these pages. Summaries and replies may still mention those details.
+3. Use live tasks or calendar tools to verify current status. A summary can
+   omit details, and later messages may have changed the plan.
+
+Both listing and lookup enforce the same store and profile scope. The
+current conversation, sessions with a live lease and delegated sessions
+are excluded. Linked private chats share the principal's store. Linked
+groups, scheduled commands and delegated workers cannot use this tool.
+Edit and Stop change what later lookups see, and deleting a session
+removes it from recall. Forks, previously returned results in another
+conversation, traces and backups have independent lifetimes.
 
 ### Tasks and history
 
@@ -242,25 +264,42 @@ Linked chats and groups share that principal's records. An expiry date
 includes the entire day in the original zone. Expired entries disappear
 from reads and the next successful change removes them. Forgetting an
 episode removes its links too. Tasks, calendar entries, prior messages,
-journal entries, traces and backups remain.
+traces and backups remain.
 
 ### Memory settings
 
-Existing profile copies retain their configured limits. To adopt the new
-Daily limits, set `tool_options.memory.max_bytes` to `65536` and leave
-`tool_options.memory.inline_bytes` at `4096`. Restart the service and start a
-new session to see the new snapshot. No file conversion is needed. Files
-larger than the greater of 64 KiB and `max_bytes` require manual shortening
-or archiving before the tool can read them.
+The Daily template sets `tool_options.memory.max_bytes` to 8192 and
+`inline_bytes` to 4096. The file budget includes entry metadata. The prompt
+budget includes the untrusted-data framing, escaped text and any omission
+notice. Only whole entries fit. Set `pinned: true` on `remember` or
+`modify` to give an entry priority. A pinned entry still has to fit.
+Within each priority, entries keep their file order.
+Omit `pinned` to preserve the existing setting.
 
-Optional `tool_options.memory.auto_compact` applies only to profiles with
-`confirm_writes` disabled. Daily keeps confirmation enabled. For profiles
-that opt in, a `remember` or `modify` above `compact_at_ratio × max_bytes`
-(default ratio 0.8) can ask the model to shorten entry bodies. The model
-can change wording and lose detail. LingCore requires a complete, smaller
-result with the same keys and restores metadata locally. If condensation
-fails, a normal edit that fits can still succeed. An edit that would grow
-the file beyond its limit fails without replacing the file.
+`memory(action="read")` lists ten keys and short previews. Add `query`
+for case-insensitive literal search in keys and text, or give `key` for
+one entry in pages of 4,000 characters. Pass the returned offset to
+continue. Reads use the current file and omit internal metadata. Search
+requires a nonblank keyword and matches only key names and entry text.
+The list skips any prose before the first heading. Move that prose under
+a heading before updating the file through the tool.
+
+Daily keeps a session's prompt prefix stable across additions, edits and
+resume. When a selected entry disappears, the next prompt rebuilds the
+snapshot, including in resumed sessions and forks. A dormant session may
+still contain the old snapshot until it is opened. If the file is unreadable,
+Daily withholds the snapshot and retries on the next request. A warning
+that no entries fit is also temporary. Forgetting a preference does not
+erase discussion of it in transcripts, traces or backups.
+
+Core entries no longer accept `kind` or `expires`. For a key with an old
+expiry date, use `forget` before saving a lasting fact under that key.
+Daily excludes expired entries from reads and removes them on the next
+successful write. The confirmation shows how many will be removed.
+The options
+`tool_options.memory.auto_compact` and `tool_options.memory.compact_at_ratio`
+are rejected. Shorten a large entry explicitly or move longer text into a
+workspace note. Conversation compaction still uses `context.compaction`.
 
 ## Automation
 
@@ -293,11 +332,9 @@ revert between polls are invisible.
 
 Scheduled commands expand a profile command template into a separate,
 read-only turn. It can use enabled calendar and task listing tools and
-search and read workspace files. Episode tools are unavailable. In profiles
-with episode access, scheduled journal reads default to off because a
-later reply can repeat a private detail in a handoff. To allow this, set
-`tool_options.journal_read.allow_scheduled` to `true`. Profiles without
-episodes keep their previous default. The journal tool must also be enabled.
+search and read workspace files. Episode tools and
+conversation recall are unavailable. The command can still receive the
+bounded core snapshot when the profile enables memory at startup.
 
 Each invocation has a 90-second limit,
 eight model requests and 24 tool calls. Quiet hours defer generation and

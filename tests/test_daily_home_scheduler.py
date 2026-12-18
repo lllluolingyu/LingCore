@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
+import sys
 from datetime import datetime, timedelta
 
 import pytest
@@ -15,6 +17,26 @@ from lingcore.message import ToolCall
 from lingcore.tools.builtin.daily import schedule
 from tests.fakes import FakeLLMClient, ScriptedTurn
 from tests.support.daily_home import UTC, daily, yes
+
+
+def test_scheduler_can_load_daily_plugins_before_first_agent(tmp_path):
+    root, _ = daily(tmp_path, {"owner": {}})
+    # The pytest process has already registered built-ins during collection.
+    script = """
+import sys
+from pathlib import Path
+from lingcore.config import AgentProfile
+from lingcore.home.scheduler import Scheduler
+from lingcore.tools import REGISTRY
+
+async def send(*args):
+    raise AssertionError("unexpected delivery during startup")
+
+scheduler = Scheduler(AgentProfile.load(Path(sys.argv[1])), send)
+assert scheduler.alarm_reader is not None
+assert "daily_recall" in REGISTRY.names()
+"""
+    subprocess.run([sys.executable, "-c", script, str(root)], check=True, timeout=30)
 
 
 async def test_alarm_quiet_restart_edit_and_retry(tmp_path):
@@ -114,19 +136,18 @@ async def test_scheduled_command_keeps_configured_read_policy(tmp_path):
         "from lingcore.plugins import PluginHooks, ToolDecision\n"
         "class Policy(PluginHooks):\n"
         "    async def before_tool(self, event):\n"
-        "        if event.name == 'journal_read':\n"
-        "            return ToolDecision.deny('journal restricted')\n"
+        "        if event.name == 'task_list':\n"
+        "            return ToolDecision.deny('tasks restricted')\n"
     )
     profile.plugins.append("daily-policy")
-    profile.tool_options["journal_read"] = {"allow_scheduled": True}
-    call = ToolCall(id="j", name="journal_read", arguments={})
+    call = ToolCall(id="j", name="task_list", arguments={})
     llm = FakeLLMClient(
         [ScriptedTurn(tool_calls=[call]), ScriptedTurn(text="no access")]
     )
     await Scheduler(profile, yes, llm_factory=lambda: llm).render_prompt(
         profile, "/today"
     )
-    assert "journal restricted" in llm.calls[1][-1].content
+    assert "tasks restricted" in llm.calls[1][-1].content
     assert "task_update" not in {t["function"]["name"] for t in llm.tool_schemas[0]}
 
 
