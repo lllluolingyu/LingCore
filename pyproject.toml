@@ -26,6 +26,7 @@ dependencies = [
     "regex==2026.5.9",
     "rich==15.0.0",
     "httpx==0.28.1",
+    "websockets==15.0.1",
     "python-dotenv==1.2.2",
     "prompt-toolkit==3.0.53",
 ]

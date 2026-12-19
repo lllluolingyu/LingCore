@@ -6,7 +6,9 @@ from copy import deepcopy
 from typing import Any
 
 
-def responses_sampling(sampling: dict[str, Any]) -> dict[str, Any]:
+def responses_sampling(
+    sampling: dict[str, Any], *, websocket: bool = False
+) -> dict[str, Any]:
     """Translate common Chat knobs without silently overriding native knobs."""
     result = deepcopy(sampling)
     if "extra_body" in result and not isinstance(
@@ -70,6 +72,8 @@ def responses_sampling(sampling: dict[str, Any]) -> dict[str, Any]:
         "conversation",
         "background",
     }
+    if websocket:
+        reserved.update({"type", "stream_id", "generate"})
     if reserved.intersection(result) or (reserved | {"include"}).intersection(
         result.get("extra_body") or {}
     ):

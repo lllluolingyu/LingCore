@@ -12,6 +12,7 @@ from dotenv import dotenv_values
 from lingcore.__main__ import main
 from lingcore.config import AgentProfile
 from lingcore.doctor import diagnose_profile, required_example_names
+from lingcore.errors import ConfigError
 
 REPO_ROOT = Path(__file__).parent.parent
 
@@ -35,6 +36,33 @@ def _profile(tmp_path: Path, body: str) -> Path:
     root.mkdir()
     (root / "config.yaml").write_text(body, encoding="utf-8")
     return root
+
+
+@pytest.mark.parametrize("scheme", ["ws", "wss"])
+def test_websocket_profiles_require_http_base_url(tmp_path, scheme):
+    root = _profile(
+        tmp_path,
+        "llm:\n  backend: openai-responses\n  model: alias\n  transport: websocket\n"
+        f"  base_url: {scheme}://example.test/v1\n",
+    )
+    with pytest.raises(ConfigError, match="base_url must use http or https"):
+        AgentProfile.load(root)
+
+
+@pytest.mark.parametrize("backend", ["openai", "anthropic", "openai-responses"])
+def test_doctor_revalidates_edited_websocket_settings(backend):
+    profile = AgentProfile(
+        llm={"model": "alias", "backend": backend, "base_url": "wss://example.test/v1"}
+    )
+    profile.llm.transport = "websocket"
+    report = diagnose_profile(profile)
+    expected = (
+        "base_url must use http or https"
+        if backend == "openai-responses"
+        else "websocket requires"
+    )
+    assert report.exit_code == 1
+    assert any(expected in error.message for error in report.errors)
 
 
 def test_doctor_checks_siwc_readiness_without_mutating_credentials(

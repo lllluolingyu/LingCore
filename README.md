@@ -77,8 +77,9 @@ by pointing at a different `base_url`.
   serialized body exceeds that limit, or a provider returns HTTP 413, LingCore
   can omit older tool images from the outgoing request. User attachments, the
   newest tool-image batch, and the stored transcript keep their original data.
-  An opt-in `llm.send_prompt_cache_key` pins a session's requests to the same
-  cache node. Daily keeps a [bounded snapshot of lasting preferences](docs/daily-home.md#memory-settings).
+  Optional [session headers and prompt cache keys](#websockets-and-session-routing)
+  let compatible providers group related requests. Daily keeps a
+  [bounded snapshot of lasting preferences](docs/daily-home.md#memory-settings).
   Token counting reuses an encoding already loaded in the process, or uses a
   deterministic UTF-8 byte estimate. Rendering never downloads tokenizer data;
   a disk cache alone does not enable exact token counting.
@@ -557,6 +558,49 @@ usage request; Responses usage is read from its terminal response.
 See the official [reasoning-state guidance](https://developers.openai.com/api/docs/guides/reasoning)
 and [function-calling guide](https://developers.openai.com/api/docs/guides/function-calling).
 
+### WebSockets and session routing
+
+The bundled `coding` profile enables both settings below. To enable them in an
+existing `openai-responses` or `openai-siwc` profile, add the two settings to
+its `llm` block and keep the current model and credentials.
+
+```yaml
+llm:
+  backend: openai-siwc
+  model: gpt-6.2-sol
+  transport: websocket
+  send_session_id: true
+```
+
+`transport` defaults to `http`. In [WebSocket mode](https://developers.openai.com/api/docs/guides/websocket-mode),
+each Responses client reuses one connection across tool calls and turns.
+Keep the usual `https://` or `http://` base URL. LingCore derives the
+`wss://` or `ws://` address and checks credentials before each connection
+attempt. Each request includes the full retained history with `store: false`.
+
+If the endpoint doesn't support the upgrade, the WebSocket proxy is invalid,
+or SOCKS support is unavailable, the client falls back to HTTP before
+sending the request. Subsequent requests use the HTTP client's proxy settings.
+A dropped or stalled stream runs through the usual `stream_retries` policy
+on a fresh connection. Stop discards the interrupted socket.
+
+`send_session_id` defaults to `false` and works independently on all backends.
+Enabling it sends the LingCore session ID in the `x-session-id` HTTP header or
+WebSocket handshake. Resuming a saved session reuses the ID. Without a saved
+session or an explicit ID, LingCore generates one per agent. Vision and
+output rewriting clients opt in separately. Enable this only for endpoints
+you want to receive the ID.
+
+Gateways can use the header for routing. Cache hits still depend on the
+provider and a [matching prompt prefix](https://developers.openai.com/api/docs/guides/prompt-caching).
+`send_prompt_cache_key` separately controls the JSON field for Chat Completions
+and API-key Responses. When both settings are enabled, they use the same
+session ID. Leave `send_prompt_cache_key` off for SIWC.
+
+If you construct a client directly, pass `session_id="..."` to set the header
+and call `await client.aclose()` when finished. An agent closes clients that
+it builds from a profile. Callers retain ownership of injected clients.
+
 ### Sign in with ChatGPT for open-source use
 
 LingCore also supports OpenAI's Sign in with ChatGPT flow for locally run
@@ -582,8 +626,8 @@ llm:
   model: gpt-6.2-sol
 ```
 
-The SIWC backend sends streamed, non-stored Responses requests to
-`https://api.openai.com/v1/responses`. LingCore continues to execute registered
+The SIWC backend streams non-stored requests over HTTPS or WSS at
+`api.openai.com/v1/responses`. LingCore continues to execute registered
 tools locally. SIWC's documented Responses restrictions are validated in the
 profile, and local credentials refresh automatically before expiry. Use
 `lingcore doctor` to check the saved account and plan-use consent locally. It

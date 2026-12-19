@@ -23,17 +23,18 @@ if TYPE_CHECKING:
 
 
 async def aclose(self: Agent) -> None:
-    """Close this Agent's plugin instances once, in reverse enablement order.
+    """Close this Agent's plugins and profile-created clients once.
 
     Frontends stop and finalize an active turn before closing its Agent.
     Closing never invokes turn_end; Stop remains a synchronous rollback.
     """
     self._closed = True
     self.background.close()
-    if self.tool_ctx.delegation is not None:
-        await self.tool_ctx.delegation.aclose()
     try:
-        await self._hooks.aclose()
+        async with self._client_stack:
+            if self.tool_ctx.delegation is not None:
+                await self.tool_ctx.delegation.aclose()
+            await self._hooks.aclose()
     finally:
         try:
             await self.recorder.aclose()

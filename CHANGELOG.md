@@ -19,6 +19,10 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ### Added
 
+- [Persistent WebSocket requests](README.md#websockets-and-session-routing)
+  for OpenAI Responses and Sign in with ChatGPT, with HTTP fallback when
+  the endpoint declines the upgrade. All LLM backends can send a stable
+  `x-session-id` header. The bundled `coding` profile enables both features.
 - [`daily_recall`](docs/daily-home.md#earlier-conversations) lists closed
   sessions and available summary excerpts in the user's session store.
   Read recent messages or jump to a sequence number. Results reflect Edit,

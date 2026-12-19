@@ -405,6 +405,34 @@ async def test_sdk_retries_then_succeeds():
     assert chunks[-1].finish_reason == "stop"
 
 
+async def test_session_header_survives_http_retry_without_changing_sampling():
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if len(requests) == 1:
+            return _err(503, **{"retry-after-ms": "1"})
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=_OK_STREAM
+        )
+
+    headers = {"X-Session-Id": "stale", "x-gateway": "one"}
+    client = _mock_client(
+        handler, session_id="chat-1", sampling={"extra_headers": headers}
+    )
+    try:
+        [chunk async for chunk in client.stream([])]
+    finally:
+        await client.aclose()
+    assert len(requests) == 2
+    for request in requests:
+        assert request.headers.get_list("x-session-id") == ["chat-1"]
+        assert request.headers["x-gateway"] == "one"
+        assert "chat-1" not in request.content.decode()
+        assert "prompt_cache_key" not in json.loads(request.content)
+    assert headers == {"X-Session-Id": "stale", "x-gateway": "one"}
+
+
 async def test_sdk_gives_up_after_max_retries():
     calls = {"n": 0}
 

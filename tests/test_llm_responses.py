@@ -183,6 +183,7 @@ async def test_native_request_settings_schema_and_usage(make_client):
     ]
     body = json.loads(requests[0].content)
     assert requests[0].url.path == "/v1/responses"
+    assert "x-session-id" not in requests[0].headers
     assert body["input"] == [
         {"role": "system", "content": "sys"},
         {"role": "user", "content": "hi"},

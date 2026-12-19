@@ -46,6 +46,7 @@ from lingcore.llm import LLMChunk, _close_quietly, _describe, _ToolCallAccumulat
 from lingcore.llm_payload import (
     DEFAULT_REQUEST_BYTES,
     RequestTooLarge,
+    add_session_header,
     check_request_bytes,
     open_media_request,
 )
@@ -156,8 +157,10 @@ class AnthropicLLMClient:
         preserve_reasoning: bool = False,
         prompt_caching: bool = True,
         max_request_bytes: int = DEFAULT_REQUEST_BYTES,
+        session_id: str | None = None,
     ) -> None:
         self.max_request_bytes = max_request_bytes
+        self.session_id = session_id
         self.model = model
         self._preserve_reasoning = preserve_reasoning
         self._stream_usage = stream_usage
@@ -180,6 +183,9 @@ class AnthropicLLMClient:
         if http_client is not None:
             client_kwargs["http_client"] = http_client
         self._client = AsyncAnthropic(**client_kwargs)
+
+    async def aclose(self) -> None:
+        await self._client.close()
 
     async def _open_stream(
         self,
@@ -215,6 +221,7 @@ class AnthropicLLMClient:
 
         if self._prompt_caching:
             _cache_request_prefixes(kwargs)
+        add_session_header(kwargs, self.session_id)
         check_request_bytes(kwargs, self.max_request_bytes)
         return await self._client.messages.create(**kwargs)
 

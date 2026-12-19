@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import partial
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from lingcore.composer import PromptComposer, StaticComposer
 from lingcore.context import ConversationContext, WindowContext
@@ -74,6 +75,7 @@ def from_profile(
     # One meter per agent: the main client doubles as the conversation
     # summarizer, so every request it makes is accounted here.
     usage_meter = UsageMeter()
+    owned_clients: list[tuple[LLMCfg, LLMClient | AnthropicLLMClient]] = []
 
     def make_client(cfg: LLMCfg, *, usage_sink: UsageSink | None = None) -> _LLMLike:
         api_key: Any
@@ -98,13 +100,17 @@ def from_profile(
             "usage_sink": usage_sink or usage_meter.record,
             "preserve_reasoning": cfg.preserve_reasoning,
         }
+        raw: LLMClient | AnthropicLLMClient
         if cfg.backend == "anthropic":
-            return AnthropicLLMClient(**kwargs, prompt_caching=cfg.prompt_caching)
-        if cfg.backend == "openai-responses":
-            return ResponsesLLMClient(**kwargs)
-        if cfg.backend == "openai-siwc":
-            return SIWCResponsesLLMClient(**kwargs)
-        return LLMClient(**kwargs)
+            raw = AnthropicLLMClient(**kwargs, prompt_caching=cfg.prompt_caching)
+        elif cfg.backend == "openai-responses":
+            raw = ResponsesLLMClient(**kwargs, transport=cfg.transport)
+        elif cfg.backend == "openai-siwc":
+            raw = SIWCResponsesLLMClient(**kwargs, transport=cfg.transport)
+        else:
+            raw = LLMClient(**kwargs)
+        owned_clients.append((cfg, raw))
+        return raw
 
     client = llm if llm is not None else make_client(profile.llm)
     if (
@@ -338,15 +344,25 @@ def from_profile(
                 context, session_store, session_id
             )
             session_lease = context.lease
-        # Prompt-cache routing key: bind same-session requests to one warm node.
-        # Set post-construction now that the session id is known; only on a real
-        # LLMClient we built (a test-injected fake is left untouched).
+        # Bind after attach_session resolves a resumed ID or creates a new one.
+        # Without persistence, keep a single opaque ID for this Agent's lifetime.
+        routing_id = sid
+        for cfg, owned_client in owned_clients:
+            if not (cfg.send_session_id or cfg.send_prompt_cache_key):
+                continue
+            routing_id = routing_id or uuid4().hex
+            if cfg.send_session_id:
+                owned_client.session_id = routing_id
+            if cfg.send_prompt_cache_key and isinstance(owned_client, LLMClient):
+                owned_client._prompt_cache_key = routing_id
+        # Preserve prompt-cache binding for caller-supplied OpenAI clients.
         if (
-            profile.llm.send_prompt_cache_key
+            llm is not None
+            and profile.llm.send_prompt_cache_key
             and sid
-            and isinstance(raw_client, LLMClient)
+            and isinstance(llm, LLMClient)
         ):
-            raw_client._prompt_cache_key = sid
+            llm._prompt_cache_key = sid
         # Built whole once the session id is known: a tool that keeps per-chat
         # auxiliary state (e.g. external-agent conversation aliases) scopes it by
         # ``session_id``, so the context must carry the resumed/fresh id from
@@ -594,6 +610,9 @@ def from_profile(
             original_profile = getattr(profile, "_delegation_profile", profile)
             agent.tool_ctx.delegation = Supervisor(agent, original_profile)
         agent._turn_index = restored_turn_index
+        for _, owned_client in owned_clients:
+            if close := getattr(owned_client, "aclose", None):
+                agent._client_stack.push_async_callback(close)
         agent._owned_session_store = session_store if owns_store else None
         if session_store is not None and sid is not None:
             meta = session_store.get(sid)

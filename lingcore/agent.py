@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import random
 from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, AsyncExitStack
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from lingcore._agent import dispatch, iteration, lifecycle, run
@@ -156,6 +156,7 @@ class Agent:
         if composer is None:
             raise TypeError("Agent requires a composer or system_prompt")
         self.recorder = recorder if recorder is not None else NoopRecorder()
+        self._client_stack = AsyncExitStack()
         self._trace_relation: Literal["trial", "delegate"] = "trial"
         self.execution_budget = execution_budget
         self.execution_outcome: ExecutionOutcome | None = None
@@ -402,7 +403,7 @@ class Agent:
         await self.aclose()
 
     async def aclose(self) -> None:
-        """Close this Agent's plugin instances once, in reverse enablement order.
+        """Close this Agent's plugins and profile-created clients once.
 
         Frontends stop and finalize an active turn before closing its Agent.
         Closing never invokes turn_end; Stop remains a synchronous rollback.

@@ -25,11 +25,19 @@ async def test_default_request_streams_with_required_limit_and_sdk_timeout(make_
     assert chunks[-1].tool_calls is None
     assert sum(chunk.finish_reason is not None for chunk in chunks) == 1
     request = requests[0]
+    assert "x-session-id" not in request.headers
     assert str(request.url) == "https://api.anthropic.com/v1/messages"
     assert json.loads(request.content)["max_tokens"] > 0
     assert request.extensions["timeout"]["connect"] == 10.0
     assert request.extensions["timeout"]["read"] == 120.0
     assert body.closed
+
+
+async def test_anthropic_session_header(make_client):
+    client, requests, _ = make_client(session_id="chat-1")
+    [chunk async for chunk in client.stream([Message.user("hi")])]
+    assert requests[0].headers["x-session-id"] == "chat-1"
+    assert b"chat-1" not in requests[0].content
 
 
 @pytest.mark.parametrize("prompt_caching", [False, True])

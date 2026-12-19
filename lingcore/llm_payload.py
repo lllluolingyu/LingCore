@@ -23,7 +23,21 @@ class RequestTooLarge(LLMStreamError):
         self.excess = size - limit
 
 
-def check_request_bytes(kwargs: dict[str, Any], limit: int) -> None:
+def add_session_header(kwargs: dict[str, Any], session_id: str | None) -> None:
+    """Bind the session without mutating headers supplied through sampling."""
+    if not session_id:
+        return
+    if not session_id.isascii() or not session_id.isprintable():
+        raise ValueError("x-session-id requires a printable ASCII session ID")
+    headers = {
+        key: value
+        for key, value in (kwargs.get("extra_headers") or {}).items()
+        if key.lower() != "x-session-id"
+    }
+    kwargs["extra_headers"] = {**headers, "x-session-id": session_id}
+
+
+def serialize_request(kwargs: dict[str, Any], limit: int) -> str:
     # extra_body is merged into the JSON by the SDK. Use the compact UTF-8
     # encoding used by HTTPX for the outgoing body.
     payload = {
@@ -32,9 +46,17 @@ def check_request_bytes(kwargs: dict[str, Any], limit: int) -> None:
         if k not in ("extra_headers", "extra_query", "timeout", "extra_body")
     }
     payload.update(kwargs.get("extra_body") or {})
-    size = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+    data = json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    )
+    size = len(data.encode())
     if size > limit:
         raise RequestTooLarge(size, limit)
+    return data
+
+
+def check_request_bytes(kwargs: dict[str, Any], limit: int) -> None:
+    serialize_request(kwargs, limit)
 
 
 def _release_images(messages: list[Message], excess: int | None) -> list[Message]:

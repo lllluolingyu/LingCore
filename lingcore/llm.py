@@ -65,11 +65,23 @@ from lingcore.errors import (
 from lingcore.llm_payload import (
     DEFAULT_REQUEST_BYTES,
     RequestTooLarge,
+    add_session_header,
     check_request_bytes,
     open_media_request,
 )
 from lingcore.message import NATIVE_MODALITIES, Message, ToolCall
 from lingcore.usage import UsageSink, usage_from_openai
+
+
+def _status_error_category(status: int) -> ProviderErrorCategory:
+    """Classify provider statuses from HTTP responses or WebSocket events."""
+    if status in {401, 403}:
+        return "auth"
+    if status == 404:
+        return "configuration"
+    if status in {408, 409, 429} or status >= 500:
+        return "transient"
+    return "request"
 
 
 def _open_error_category(error: Exception) -> ProviderErrorCategory:
@@ -78,13 +90,7 @@ def _open_error_category(error: Exception) -> ProviderErrorCategory:
     if isinstance(error, (APIConnectionError, APITimeoutError)):
         return "transient"
     if isinstance(error, APIStatusError):
-        if error.status_code == 404:
-            return "configuration"
-        return (
-            "transient"
-            if error.status_code in {408, 409, 429} or error.status_code >= 500
-            else "request"
-        )
+        return _status_error_category(error.status_code)
     return "unclassified"
 
 
@@ -118,6 +124,14 @@ async def _close_quietly(stream: Any) -> None:
 # cancelled consumer keeps running in the background and must not be
 # garbage-collected before the transport is released.
 _PENDING_CLOSES: set[asyncio.Future[None]] = set()
+
+
+def _start_close(stream: Any) -> asyncio.Task[None]:
+    """Keep shielded cleanup alive if the awaiting caller is cancelled."""
+    task = asyncio.create_task(_close_quietly(stream))
+    _PENDING_CLOSES.add(task)
+    task.add_done_callback(_PENDING_CLOSES.discard)
+    return task
 
 
 @dataclass(slots=True)
@@ -185,8 +199,10 @@ class LLMClient:
         usage_sink: UsageSink | None = None,
         preserve_reasoning: bool = False,
         max_request_bytes: int = DEFAULT_REQUEST_BYTES,
+        session_id: str | None = None,
     ) -> None:
         self.max_request_bytes = max_request_bytes
+        self.session_id = session_id
         self.model = model
         # Capture streamed ``reasoning_content`` and echo it back on assistant
         # messages (DeepSeek thinking mode). Off ⇒ the field is neither read
@@ -239,6 +255,9 @@ class LLMClient:
             self._client.project = None
             self._client._custom_headers = {}
 
+    async def aclose(self) -> None:
+        await self._client.close()
+
     async def _open_stream(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
     ) -> Any:
@@ -257,6 +276,7 @@ class LLMClient:
             kwargs["prompt_cache_key"] = self._prompt_cache_key
         if self._stream_usage:
             kwargs["stream_options"] = {"include_usage": True}
+        add_session_header(kwargs, self.session_id)
         # The SDK applies the client's retry policy to this request: a transient
         # 429/5xx/connection failure before the stream opens is retried (with
         # backoff that honors Retry-After), and once the stream is yielding
@@ -325,9 +345,7 @@ class LLMClient:
             # later call rejoins the same task instead of skipping it.
             nonlocal close_task
             if close_task is None:
-                close_task = asyncio.ensure_future(_close_quietly(stream))
-                _PENDING_CLOSES.add(close_task)
-                close_task.add_done_callback(_PENDING_CLOSES.discard)
+                close_task = _start_close(stream)
             await asyncio.shield(close_task)
 
         try:

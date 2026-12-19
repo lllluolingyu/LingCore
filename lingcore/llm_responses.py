@@ -11,25 +11,27 @@ import asyncio
 import sys
 from collections.abc import AsyncIterator
 from copy import deepcopy
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from openai import AsyncOpenAI
 
 from lingcore._responses_output import StreamOutput
 from lingcore._responses_sampling import responses_sampling, siwc_tool_choice
+from lingcore._responses_websocket import ResponsesWebSocket
 from lingcore.errors import LLMStreamError
 from lingcore.llm import (
-    _PENDING_CLOSES,
     LLMChunk,
     LLMClient,
-    _close_quietly,
     _describe,
     _open_error_category,
+    _start_close,
+    _status_error_category,
     _ToolCallAccumulator,
 )
 from lingcore.llm_payload import (
     RequestTooLarge,
+    add_session_header,
     check_request_bytes,
     open_media_request,
 )
@@ -37,30 +39,81 @@ from lingcore.message import Message, ToolCall
 from lingcore.usage import usage_from_responses
 
 
-def _failure(code: str | None, *, siwc: bool = False) -> LLMStreamError:
+def _error_code(error: Any) -> str | None:
+    """Responses errors can be SDK objects or nested JSON dictionaries."""
+    code = (
+        error.get("code") if isinstance(error, dict) else getattr(error, "code", None)
+    )
+    return code if isinstance(code, str) else None
+
+
+def _quota_exhausted(code: str | None, *, siwc: bool) -> bool:
+    return code in {
+        "usage_limit_reached",
+        "usage_limit_exceeded",
+        "insufficient_quota",
+    } or (siwc and code == "rate_limit_exceeded")
+
+
+def _failure(
+    code: str | None, *, siwc: bool = False, status: int | None = None
+) -> LLMStreamError:
     # Do not echo arbitrary provider messages containing submitted prompts.
+    category = _status_error_category(status) if isinstance(status, int) else "request"
+    if category == "auth":
+        return LLMStreamError(
+            "Responses authorization failed", retryable=False, category="auth"
+        )
     if code in {"context_length_exceeded", "model_context_window_exceeded"}:
         return LLMStreamError(
             "the context window was exhausted",
             retryable=False,
             finish_reason="model_context_window_exceeded",
         )
-    transient = code == "server_error" or (code == "rate_limit_exceeded" and not siwc)
+    # A failed response can carry a code without the HTTP status. Quota
+    # errors share the 429 category, but replaying the turn won't resolve them.
+    quota = _quota_exhausted(code, siwc=siwc)
+    if code == "model_not_found":
+        category = "configuration"
+    elif category == "request" and (
+        quota
+        or code
+        in {"server_error", "websocket_connection_limit_reached", "rate_limit_exceeded"}
+    ):
+        category = "transient"
     return LLMStreamError(
         f"Responses request failed ({code or 'unknown error'})",
-        retryable=transient,
-        category="transient" if transient else "request",
+        retryable=category == "transient" and not quota,
+        category=category,
     )
 
 
 class ResponsesLLMClient(LLMClient):
-    """Use /responses; share SDK connection, timeout and opening-retry policy."""
+    """Stream /responses over HTTP or a persistent WebSocket."""
+
+    def __init__(
+        self,
+        *args: Any,
+        transport: Literal["http", "websocket"] = "http",
+        **kwargs: Any,
+    ) -> None:
+        if transport not in {"http", "websocket"}:
+            raise ValueError("Responses transport must be http or websocket")
+        super().__init__(*args, **kwargs)
+        self._websocket = ResponsesWebSocket() if transport == "websocket" else None
+
+    async def aclose(self) -> None:
+        try:
+            if self._websocket is not None:
+                await self._websocket.aclose()
+        finally:
+            await super().aclose()
 
     async def _open_stream(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
     ) -> Any:
         kwargs: dict[str, Any] = {
-            **responses_sampling(self.sampling),
+            **responses_sampling(self.sampling, websocket=self._websocket is not None),
             "model": self.model,
             "input": messages,
             "stream": True,
@@ -111,6 +164,13 @@ class ResponsesLLMClient(LLMClient):
                 kwargs["tools"] = converted
         if self._prompt_cache_key is not None and not getattr(self, "_siwc", False):
             kwargs["prompt_cache_key"] = self._prompt_cache_key
+        add_session_header(kwargs, self.session_id)
+        if self._websocket is not None:
+            stream = await self._websocket.open(
+                self._client, kwargs, self.max_request_bytes
+            )
+            if stream is not None:
+                return stream
         check_request_bytes(kwargs, self.max_request_bytes)
         return await self._client.responses.create(**kwargs)
 
@@ -184,9 +244,12 @@ class ResponsesLLMClient(LLMClient):
                     response = event.response
                     terminal = kind
                 elif kind == "error":
+                    # WebSocket errors can nest the provider code in "error".
                     raise _failure(
-                        getattr(event, "code", None),
+                        _error_code(event)
+                        or _error_code(getattr(event, "error", None)),
                         siwc=getattr(self, "_siwc", False),
+                        status=getattr(event, "status", None),
                     )
         except LLMStreamError:
             raise
@@ -206,10 +269,7 @@ class ResponsesLLMClient(LLMClient):
             except Exception as exc:
                 sink_error = exc
             # A second cancellation must not strand the underlying connection.
-            close_task = asyncio.ensure_future(_close_quietly(stream))
-            _PENDING_CLOSES.add(close_task)
-            close_task.add_done_callback(_PENDING_CLOSES.discard)
-            await asyncio.shield(close_task)
+            await asyncio.shield(_start_close(stream))
             if sink_error is not None and not propagating:
                 raise sink_error
 
@@ -224,7 +284,7 @@ class ResponsesLLMClient(LLMClient):
             )
         if terminal == "response.failed":
             raise _failure(
-                getattr(getattr(response, "error", None), "code", None),
+                _error_code(getattr(response, "error", None)),
                 siwc=getattr(self, "_siwc", False),
             )
         completed = terminal == "response.completed"
@@ -325,13 +385,8 @@ class _SIWCAsyncOpenAI(AsyncOpenAI):
             except (ValueError, httpx.ResponseNotRead):
                 payload = None
             error = payload.get("error") if isinstance(payload, dict) else None
-            code = error.get("code") if isinstance(error, dict) else error
-            if code in {
-                "rate_limit_exceeded",
-                "usage_limit_reached",
-                "usage_limit_exceeded",
-                "insufficient_quota",
-            }:
+            code = error if isinstance(error, str) else _error_code(error)
+            if _quota_exhausted(code, siwc=True):
                 return False
         return super()._should_retry(response)
 

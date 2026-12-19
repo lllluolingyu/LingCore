@@ -14,6 +14,8 @@ workspace: ${LINGCORE_WORKSPACE:-}
 
 llm:
   backend: openai-siwc
+  transport: websocket
+  send_session_id: true
   model: gpt-6.2-sol
   base_url: https://api.openai.com/v1
   modalities: [image, file]

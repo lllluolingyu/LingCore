@@ -69,8 +69,6 @@ def _profile_requirements(
     example_names: set[str] = set()
     config_errors: list[str] = []
 
-    from lingcore._responses_sampling import responses_sampling
-
     for consumer, llm in (
         ("llm", profile.llm),
         ("media_fallback.image", profile.media_fallback.image),
@@ -79,14 +77,14 @@ def _profile_requirements(
             profile.output_rewrite.llm if profile.output_rewrite.enabled else None,
         ),
     ):
-        if llm is not None and llm.backend in {"openai-responses", "openai-siwc"}:
+        if llm is not None:
+            # Clients may have been edited since the profile was loaded.
             try:
-                if llm.backend == "openai-siwc":
-                    LLMCfg.model_validate(llm.model_dump())
-                else:
-                    responses_sampling(llm.sampling.as_kwargs())
-            except (ValidationError, ValueError) as exc:
-                config_errors.append(f"{consumer}: {exc}")
+                LLMCfg.model_validate(llm.model_dump())
+            except ValidationError as exc:
+                for error in exc.errors(include_input=False):
+                    field = ".".join([consumer, *map(str, error["loc"])])
+                    config_errors.append(f"{field}: {error['msg']}")
 
     _add_requirement(requirements, profile.llm.api_key_env, "llm.api_key_env")
     vision = profile.media_fallback.image

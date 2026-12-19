@@ -29,6 +29,8 @@ def test_initialize_profile_copies_only_declared_template_files(tmp_path):
     profile = AgentProfile.load(destination)
     assert profile.name == "coding"
     assert profile.llm.backend == "openai-siwc"
+    assert profile.llm.transport == "websocket"
+    assert profile.llm.send_session_id
     assert profile.llm.model == "gpt-6.2-sol"
 
 

@@ -20,6 +20,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal, Self
+from urllib.parse import urlsplit
 
 import yaml
 from dotenv import dotenv_values
@@ -135,6 +136,10 @@ class LLMCfg(BaseModel):
     backend: Literal["openai", "openai-responses", "openai-siwc", "anthropic"] = (
         "openai"
     )
+    # Prefer a persistent connection for Responses. Other APIs use HTTP.
+    transport: Literal["http", "websocket"] = "http"
+    # Opt in to sharing the conversation ID with the endpoint as x-session-id.
+    send_session_id: bool = False
     base_url: str = Field(
         default_factory=lambda data: (
             "https://api.anthropic.com"
@@ -206,6 +211,16 @@ class LLMCfg(BaseModel):
 
     @model_validator(mode="after")
     def _validate_responses_sampling(self) -> Self:
+        if self.transport == "websocket":
+            if self.backend not in {"openai-responses", "openai-siwc"}:
+                raise ValueError(
+                    "llm.transport: websocket requires openai-responses or openai-siwc"
+                )
+            url = urlsplit(self.base_url)
+            if url.scheme not in {"http", "https"} or not url.hostname:
+                raise ValueError(
+                    "Responses base_url must use http or https even with WebSocket transport"
+                )
         if self.backend != "openai-siwc" and self.siwc_account is not None:
             raise ValueError("llm.siwc_account is only valid with backend: openai-siwc")
         if self.backend in {"openai-responses", "openai-siwc"}:
@@ -215,7 +230,9 @@ class LLMCfg(BaseModel):
             )
 
             sampling = self.sampling.as_kwargs()
-            normalized_sampling = responses_sampling(sampling)
+            normalized_sampling = responses_sampling(
+                sampling, websocket=self.transport == "websocket"
+            )
             if self.backend == "openai-siwc":
                 if self.base_url.rstrip("/") != "https://api.openai.com/v1":
                     raise ValueError("openai-siwc requires https://api.openai.com/v1")
