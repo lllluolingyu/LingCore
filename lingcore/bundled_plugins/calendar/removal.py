@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from lingcore._agent.dispatch import dispatch_authorization
-from lingcore.bundled_plugins.calendar.icalendar import Calendar, _properties
+from lingcore.bundled_plugins.calendar.icalendar import (
+    Calendar,
+    _properties,
+    subscription_id,
+)
 from lingcore.bundled_plugins.calendar.links import _group, original, selector
 from lingcore.bundled_plugins.calendar.models import (
     RemoveArgs,
@@ -26,6 +30,8 @@ async def remove_events(args: RemoveArgs, ctx: ToolContext) -> str:
     options, zone = parse_calendar_options(ctx.options)
     calendar, _ = _load(ctx, options)
     wanted = {uid.strip() for uid in args.ids}
+    if any(subscription_id(uid) for uid in wanted):
+        raise ToolError("subscription events are read-only")
     if "" in wanted:
         raise ToolError("calendar event IDs cannot be blank")
     missing = sorted(wanted - calendar.uids())

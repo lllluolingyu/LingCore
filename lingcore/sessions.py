@@ -160,12 +160,16 @@ class SessionContext:
         return self._inner.render(system_prompt)
 
     def recall_sessions(
-        self, session_id: str | None, start_seq: int | None, offset: int
+        self,
+        session_id: str | None,
+        start_seq: int | None,
+        offset: int,
+        query: str | None = None,
     ) -> str:
         from lingcore._sessions.recall import recall_sessions
 
         return recall_sessions(
-            self._store, self._session_id, session_id, start_seq, offset
+            self._store, self._session_id, session_id, start_seq, offset, query
         )
 
     def read_history(self, start_seq: int, offset: int) -> str:

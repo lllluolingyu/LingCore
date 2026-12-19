@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
     from lingcore.agent import Agent, _LLMLike
     from lingcore.config import AgentProfile
+    from lingcore.llm_anthropic import AnthropicLLMClient
     from lingcore.modality import MediaAdapter
     from lingcore.sessions import SessionStore
     from lingcore.skills import SkillState
@@ -67,8 +68,6 @@ def from_profile(
     from lingcore.composer import LayeredComposer
     from lingcore.config import LLMCfg
     from lingcore.llm import LLMClient
-    from lingcore.llm_anthropic import AnthropicLLMClient
-    from lingcore.llm_responses import ResponsesLLMClient, SIWCResponsesLLMClient
     from lingcore.output_rewrite import OutputRewriter
     from lingcore.tools import REGISTRY
 
@@ -102,10 +101,16 @@ def from_profile(
         }
         raw: LLMClient | AnthropicLLMClient
         if cfg.backend == "anthropic":
+            from lingcore.llm_anthropic import AnthropicLLMClient
+
             raw = AnthropicLLMClient(**kwargs, prompt_caching=cfg.prompt_caching)
         elif cfg.backend == "openai-responses":
+            from lingcore.llm_responses import ResponsesLLMClient
+
             raw = ResponsesLLMClient(**kwargs, transport=cfg.transport)
         elif cfg.backend == "openai-siwc":
+            from lingcore.llm_responses import SIWCResponsesLLMClient
+
             raw = SIWCResponsesLLMClient(**kwargs, transport=cfg.transport)
         else:
             raw = LLMClient(**kwargs)

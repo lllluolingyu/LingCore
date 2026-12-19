@@ -56,6 +56,24 @@ def test_list_sessions_populated(tmp_path, capsys):
     assert SID_A[:8] in out and "hello world" in out
 
 
+def test_cli_legacy_stdout_can_list_multilingual_sessions(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    profile = _write_profile(tmp_path)
+    with SessionStore(profile / "sessions.db") as store:
+        store.append(SID_A, Message.user("新宿"))
+    completed = subprocess.run(
+        [sys.executable, "-m", "lingcore", "-p", str(profile), "--list-sessions"],
+        env={**os.environ, "PYTHONIOENCODING": "ascii"},
+        capture_output=True,
+        check=True,
+    )
+    assert SID_A[:8].encode() in completed.stdout
+    assert b"\\u65b0" in completed.stdout
+
+
 def test_list_sessions_on_in_package_profile_prints_notice(
     tmp_path, monkeypatch, capsys
 ):
@@ -119,6 +137,16 @@ def test_default_run_immediate_exit_leaves_no_rows(tmp_path, capsys, no_input):
     with SessionStore(d / "sessions.db") as store:
         assert store.list() == []  # rows are lazy: nothing said, nothing stored
     assert "saved" not in capsys.readouterr().out
+
+
+def test_chat_completions_startup_skips_unused_backends(
+    tmp_path, monkeypatch, no_input
+):
+    import sys
+
+    for module in ("lingcore.llm_anthropic", "lingcore.llm_responses"):
+        monkeypatch.setitem(sys.modules, module, None)
+    assert main(["-p", str(_write_profile(tmp_path))]) == 0
 
 
 def test_no_session_flag_skips_store(tmp_path, capsys, no_input):

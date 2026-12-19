@@ -232,7 +232,7 @@ _TIME = re.compile(r"(\d{8})(?:T(\d{6})(Z?))?\Z")
 _DURATION = re.compile(
     r"([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?\Z"
 )
-_SIMPLE_RULE_KEYS = frozenset({"FREQ", "INTERVAL", "COUNT", "UNTIL", "WKST"})
+_SIMPLE_RULE_KEYS = frozenset({"FREQ", "INTERVAL", "COUNT", "UNTIL", "WKST", "BYDAY"})
 
 
 def _unfold(text: str) -> list[str]:
@@ -371,6 +371,10 @@ def _floating(params: dict[str, str], value: str) -> bool:
     return "T" in value and "TZID" not in params and not value.strip().endswith("Z")
 
 
+def subscription_id(uid: str | None) -> bool:
+    return re.fullmatch(r"feed-[0-9a-f]{64}", uid or "") is not None
+
+
 def _stored(component: Sequence[str], zone: Zone) -> Stored | None:
     props = _properties(component)
     if "DTSTART" not in props:
@@ -405,6 +409,10 @@ def _stored(component: Sequence[str], zone: Zone) -> Stored | None:
         expandable = set(rule) <= _SIMPLE_RULE_KEYS and rule.get("FREQ") in _FREQ_SPAN
         try:
             _rule_bounds(rule, zone)
+            if expandable:
+                byday(rule)
+                if rule.get("WKST", "MO") not in _DAYS:
+                    expandable = False
         except (ValueError, OverflowError):
             expandable = False
     dates: dict[str, list[date | datetime]] = {"RDATE": [], "EXDATE": []}
@@ -471,6 +479,7 @@ class Calendar:
 
     properties: list[str] = field(default_factory=list)
     components: list[list[str]] = field(default_factory=list)
+    feeds_missing: bool = False
 
     @classmethod
     def parse(cls, text: str) -> Calendar:
@@ -556,6 +565,26 @@ def parse_calendar(text: str, zone: Zone) -> list[Stored]:
             "the calendar file is not a valid iCalendar file; fix or move it"
         ) from None
     return [e for _, e in calendar.events(zone) if e is not None]
+
+
+_DAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+
+
+def byday(rule: Mapping[str, str]) -> list[tuple[int, int]]:
+    if "BYDAY" not in rule:
+        return []
+    freq = rule["FREQ"]
+    if freq not in {"WEEKLY", "MONTHLY"}:
+        raise ValueError("unsupported BYDAY frequency")
+    days = []
+    for token in rule["BYDAY"].split(","):
+        if not re.fullmatch(r"(?:[+-]?[1-5])?(?:MO|TU|WE|TH|FR|SA|SU)", token):
+            raise ValueError("unsupported BYDAY selector")
+        ordinal = int(token[:-2] or "0")
+        if ordinal and freq != "MONTHLY":
+            raise ValueError("only monthly weekdays support ordinals")
+        days.append((_DAYS.index(token[-2:]), ordinal))
+    return sorted(set(days))
 
 
 def _rule_bounds(

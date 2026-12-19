@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date, time
 from typing import TYPE_CHECKING, Annotated, Any
+from urllib.parse import urlsplit
 
 from pydantic import (
     AwareDatetime,
@@ -66,11 +68,34 @@ class Principal(HomeModel):
     notify: str = "local"
     quiet_hours: tuple[time, time] | None = None
     alarms: bool = True
+    scheduled_agenda_episodes: bool = False
+    calendar_feeds: dict[Name, str] = Field(
+        default_factory=dict, max_length=8, repr=False
+    )
+
     prompts: dict[Name, PromptSchedule] = Field(default_factory=dict)
     conditions: dict[Name, FileCondition] = Field(default_factory=dict)
 
+    def feed_ids(self) -> dict[str, str]:
+        return {
+            name: hashlib.sha256((name + "\0" + url).encode()).hexdigest()
+            for name, url in self.calendar_feeds.items()
+        }
+
     @model_validator(mode="after")
     def private_route(self) -> Principal:
+        for url in self.calendar_feeds.values():
+            parsed = urlsplit(url)
+            if (
+                parsed.scheme not in {"https", "webcal"}
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.fragment
+            ):
+                raise ValueError(
+                    "calendar_feeds require HTTPS or Webcal URLs without embedded credentials"
+                )
         if self.notify != "local" and (
             self.notify not in self.identities or self.notify.count(":") != 1
         ):
@@ -87,6 +112,8 @@ class HomeConfig(HomeModel):
     principals: dict[Name, Principal] = Field(
         default_factory=lambda: {"owner": Principal()}
     )
+    delivery_attempts: int = Field(8, ge=1, le=30)
+    retention_days: int = Field(90, ge=2, le=3650)
     tick_seconds: int = Field(default=30, ge=1, le=300)
 
     @model_validator(mode="after")
@@ -112,7 +139,11 @@ def bind_home_options(
             options.setdefault("_home_principal", "owner")
             options.setdefault("_home_workspace", str(profile.workspace_path()))
         principal = options.get("_home_principal")
-        if "home_status" in profile.tools and principal in profile.home.principals:
+        if principal in profile.home.principals:
+            options["_calendar_feeds"] = profile.home.principals[principal].feed_ids()
+        if {"home_status", "reminder_list"} & set(
+            profile.tools
+        ) and principal in profile.home.principals:
             from lingcore.home.status import settings_for
 
             options["_home_status"] = settings_for(profile, principal)
@@ -129,6 +160,7 @@ def scheduled_tools(profile: AgentProfile) -> frozenset[str]:
         "calendar_list",
         "task_list",
         "agenda_read",
+        "reminder_list",
         "home_status",
     }
 

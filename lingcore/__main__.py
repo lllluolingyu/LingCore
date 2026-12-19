@@ -13,13 +13,12 @@ import argparse
 import asyncio
 import copy
 import sys
+from io import TextIOWrapper
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from lingcore.agent import Agent
-from lingcore.config import AgentProfile
 from lingcore.errors import ConfigError, LingCoreError, SessionError
 from lingcore.io.base import run_session
-from lingcore.io.cli import CLIFrontend, session_table
 from lingcore.profiles import (
     PROFILE_TEMPLATE_FILES,
     default_profile_path,
@@ -27,7 +26,11 @@ from lingcore.profiles import (
     user_profiles_dir,
     validate_profile_name,
 )
-from lingcore.sessions import SessionMeta, SessionStore, open_store
+
+if TYPE_CHECKING:
+    from lingcore.agent import Agent
+    from lingcore.io.cli import CLIFrontend
+    from lingcore.sessions import SessionMeta, SessionStore
 
 # Source checkouts use their repository example; installed wheels use the
 # writable copy created by ``lingcore profile init`` in the user state dir.
@@ -266,6 +269,8 @@ def _print_sessions(
     """``--list-sessions``: print a table and exit (never builds an Agent)."""
     from rich.console import Console
 
+    from lingcore.io._cli.presentation import session_table
+
     console = Console()
     if store is None:
         console.print(f"[dim]{notice or 'sessions are disabled for this profile'}[/]")
@@ -282,6 +287,7 @@ def _plugin_command(argv: list[str]) -> int:
     """Inspect plugin data or create a local skeleton without executing code."""
     import re
 
+    from lingcore.config import AgentProfile
     from lingcore.plugins.discovery import (
         discover_plugins,
         engaged_plugins,
@@ -435,6 +441,8 @@ def _print_saved_session(
 
 
 async def _main_async(args: argparse.Namespace) -> int:
+    from lingcore.config import AgentProfile
+
     profile_path = Path(args.profile)
     try:
         profile = AgentProfile.load(profile_path)
@@ -503,6 +511,8 @@ async def _main_async(args: argparse.Namespace) -> int:
         print_doctor_report(report)
         return report.exit_code
 
+    from lingcore.sessions import open_store
+
     try:
         store, notice = (None, None) if args.no_session else open_store(profile)
     except (ConfigError, SessionError) as e:
@@ -533,6 +543,9 @@ async def _main_async(args: argparse.Namespace) -> int:
                         file=sys.stderr,
                     )
                     return 2
+
+        from lingcore.agent import Agent
+        from lingcore.io.cli import CLIFrontend
 
         frontend = CLIFrontend(
             agent_name=profile.name, store=store, model=profile.llm.model
@@ -634,6 +647,15 @@ async def _main_async(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Legacy consoles and redirected output may use an encoding that cannot
+    # represent even the prompt. Respect explicit error handlers and hosts.
+    if (
+        argv is None
+        and isinstance(sys.stdout, TextIOWrapper)
+        and sys.stdout.encoding.lower() != "utf-8"
+        and sys.stdout.errors in {"strict", "surrogateescape"}
+    ):
+        sys.stdout.reconfigure(errors="backslashreplace")
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     if raw_argv and raw_argv[0] == "home":
         from lingcore.home.service import home_command

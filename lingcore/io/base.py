@@ -11,12 +11,14 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from contextlib import AbstractContextManager, aclosing, nullcontext
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from lingcore.agent import Agent
 from lingcore.background import BackgroundInput
 from lingcore.events import AgentEvent, PluginNotice
 from lingcore.message import UserInput
+
+if TYPE_CHECKING:
+    from lingcore.agent import Agent
 
 
 class Frontend(Protocol):

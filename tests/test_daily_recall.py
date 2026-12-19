@@ -75,6 +75,13 @@ async def test_recent_conversation_survives_thanks_and_follows_edit_stop_delete(
             sessions = (await invoke(reader, "daily_recall"))["sessions"]
             assert len(sessions) == 1 and sessions[0]["session_id"] == sid
             assert "summary_excerpt" not in sessions[0]
+            matches = (await invoke(reader, "daily_recall", query="ＢＬＵＥ folder"))[
+                "sessions"
+            ]
+            assert matches[0]["start_seq"] == 1 and matches[0]["match"] == "message"
+            assert not (await invoke(reader, "daily_recall", query="yellow"))[
+                "sessions"
+            ]
 
             async def read(**extra):
                 return await invoke(reader, "daily_recall", session_id=sid, **extra)
@@ -139,6 +146,12 @@ async def test_recall_summary_validation_and_projection(tmp_path):
         async with Agent.from_profile(
             p, session_store=store, llm=FakeLLMClient([])
         ) as reader:
+            assert not (await invoke(reader, "daily_recall", query="secret"))[
+                "sessions"
+            ]
+            assert (await invoke(reader, "daily_recall", query="Kyoto"))["sessions"][0][
+                "match"
+            ] == "summary"
             listing = await invoke(reader, "daily_recall")
             assert (
                 listing["sessions"][0]["summary_excerpt"] == "Decided on Kyoto [seq 0]"

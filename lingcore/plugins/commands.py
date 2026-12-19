@@ -36,7 +36,15 @@ def read_only_tools(scope: frozenset[str] | None) -> frozenset[str]:
     if scope is None:
         return local
     return scope & (
-        local | {"search_web", "fetch_url", "pdf2md", "agenda_read", "home_status"}
+        local
+        | {
+            "search_web",
+            "fetch_url",
+            "pdf2md",
+            "agenda_read",
+            "home_status",
+            "reminder_list",
+        }
     )
 
 

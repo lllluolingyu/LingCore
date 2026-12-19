@@ -22,6 +22,11 @@ def settings_for(profile: AgentProfile, principal: str) -> dict[str, Any]:
     person = profile.home.principals[principal]
     return {
         "route": person.notify.split(":")[0],
+        "prompts": {
+            name: dict(job.model_dump(mode="json"), command=job.command.split()[0])
+            for name, job in person.prompts.items()
+        },
+        "delivery_attempts": profile.home.delivery_attempts,
         "quiet_hours": [t.isoformat() for t in person.quiet_hours]
         if person.quiet_hours
         else None,
@@ -71,6 +76,10 @@ def status(ctx: ToolContext, supports_alarms: bool | None) -> dict[str, Any]:
             "SELECT count(*) FROM outbox WHERE delivered IS NULL"
         ).fetchone()[0]
         failed = db.execute("SELECT count(*) FROM delivery_failures").fetchone()[0]
+        paused = db.execute(
+            "SELECT count(*) FROM delivery_failures WHERE attempts>=?",
+            (settings.get("delivery_attempts", 8),),
+        ).fetchone()[0]
     expired = sum(end is not None and end < today for end in expiries)
     last = (
         datetime.fromtimestamp(float(checkpoint["cursor"]), timezone.utc)
@@ -101,6 +110,7 @@ def status(ctx: ToolContext, supports_alarms: bool | None) -> dict[str, Any]:
         "last_alarm_scan": last_alarm_scan,
         "pending_notifications": pending,
         "pending_after_failure": failed,
+        "paused_deliveries": paused,
         "active_schedules": len(expiries) - expired,
         "expired_schedules": expired,
         "delivery_history": "unknown",

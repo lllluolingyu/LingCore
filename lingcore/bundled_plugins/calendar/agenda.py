@@ -8,7 +8,7 @@ from typing import Any
 
 from lingcore._agent.dispatch import dispatch_authorization
 from lingcore.bundled_plugins.calendar.alarms import alarm_offsets
-from lingcore.bundled_plugins.calendar.icalendar import Calendar
+from lingcore.bundled_plugins.calendar.icalendar import Calendar, subscription_id
 from lingcore.bundled_plugins.calendar.links import linkable_scopes, original
 from lingcore.bundled_plugins.calendar.models import _UTC, _key
 from lingcore.bundled_plugins.calendar.recurrence import _listable, occurrences
@@ -27,7 +27,7 @@ def day_view(ctx: ToolContext, calendar: Calendar, zone: Zone, day: date) -> str
     scopes = linkable_scopes(records)
     show_refs = "episode_read" in (dispatch_authorization.get() or ())
     alarms = alarm_offsets(records)
-    partial = any(event is None for _, event in records)
+    partial = calendar.feeds_missing or any(event is None for _, event in records)
     spans: list[tuple[bool, datetime, datetime, dict[str, Any]]] = []
     for event in _listable([event for _, event in records if event]):
         if event.uncertain_identity:
@@ -69,8 +69,20 @@ def day_view(ctx: ToolContext, calendar: Calendar, zone: Zone, day: date) -> str
                 else "all_day",
                 "attendance": "unknown",
                 "saved_alarm_minutes": sorted(offsets) if offsets else [],
+                "event_alarm_state": "unknown"
+                if offsets is None
+                else "saved"
+                if offsets
+                else "no_supported_alarm",
                 "conflict": False,
             }
+            if subscription_id(event.uid):
+                entry.update(
+                    source="subscription",
+                    read_only=True,
+                    event_alarm_state="unknown",
+                    alarm_scan="unsupported: read-only subscription",
+                )
             if offsets is None:
                 entry["alarm_scan"] = "unsupported: missing or ambiguous event identity"
             if event.uncertain_identity:
@@ -112,7 +124,7 @@ def day_view(ctx: ToolContext, calendar: Calendar, zone: Zone, day: date) -> str
             if partial or len(spans) > len(shown)
             else "local_only",
             omitted=None if partial else len(spans) - len(shown),
-            notice="Saved data only. End is exclusive. External availability, attendance and alarm delivery are unknown. Event alarms only. Separate reminders are unchecked.",
+            notice="Saved data only. End is exclusive. External availability, attendance and alarm delivery are unknown. This calendar section covers only event alarms.",
         ),
         ensure_ascii=False,
     )

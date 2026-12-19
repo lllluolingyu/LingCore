@@ -74,6 +74,7 @@ tools:
   - fetch_url
   - memory
   - agenda_read
+  - reminder_list
   - home_status
   - task_list
   - task_update

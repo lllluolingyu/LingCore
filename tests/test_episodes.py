@@ -218,13 +218,13 @@ async def test_denied_invalid_or_failed_first_write_leaves_daily_state_intact(
             patch.setattr(episodes, "_SCHEMA", episodes._SCHEMA + ("invalid sql",))
             await save(a, error="daily state")
         with database(a.tool_ctx) as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 2
             assert not db.execute(
                 "SELECT name FROM sqlite_master WHERE name LIKE 'episode%'"
             ).fetchall()
         await save(a, links=LINK)
         with database(a.tool_ctx) as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 2
             db.execute("UPDATE episode_schema SET revision=99")
         await invoke(a, "episode_read", error="unsupported episode schema")
         assert (await invoke(a, "task_list"))[0]["title"] == "prior"

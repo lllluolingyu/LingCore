@@ -27,7 +27,7 @@ _HELP_KEYS = (
     ("Ctrl-D", "quit"),
     ("@path", "attach a file to the message"),
 )
-_ARGUMENT_COMMANDS = {"/resume"}
+_ARGUMENT_COMMANDS = {"/resume", "/fork"}
 _COMMAND_META = {key.split()[0]: text for key, text in _HELP_COMMANDS} | {
     "/quit": "quit"
 }

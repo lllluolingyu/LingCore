@@ -89,8 +89,8 @@ class ToolContext:
 
     read_history: Callable[[int, int], str] | None = field(default=None, repr=False)
 
-    recall_sessions: Callable[[str | None, int | None, int], str] | None = field(
-        default=None, repr=False
+    recall_sessions: Callable[[str | None, int | None, int, str | None], str] | None = (
+        field(default=None, repr=False)
     )
 
     compaction_count: int = 0
@@ -137,6 +137,12 @@ class ToolPolicy:
     # A reader may consume a shared allowance after its semantic checks.
     read_only_group: str | None = None
     describe: Callable[[frozenset[str]], str] | None = None
+
+    # Atomic writes may include a second operation in the same transaction.
+    # Resolve its provider and run its policy before either change is proposed.
+    companion: Callable[[dict[str, Any]], tuple[Tool, dict[str, Any]] | None] | None = (
+        None
+    )
 
     def validate_read_only(self, raw: dict[str, Any]) -> None:
         if self.read_only_args:

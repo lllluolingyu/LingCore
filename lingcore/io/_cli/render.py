@@ -38,11 +38,11 @@ from lingcore.io._cli.presentation import (
     _diff_lines,
     _duration,
     _markdown,
+    _MarkdownBuffer,
     _plural,
     _rate,
     _result_text,
     _short,
-    _stable_prefix,
     _style_diff_line,
     _Tail,
     _tilde,
@@ -88,7 +88,7 @@ def _show_working(self: CLIFrontend, label: str) -> None:
 
 
 def _start_turn(self: CLIFrontend) -> None:
-    self._segment_text = ""
+    self._segment_text.clear()
     self._segment_committed = False
     self._turn_started = time.monotonic()
     self._working.started = self._turn_started
@@ -98,16 +98,14 @@ def _start_turn(self: CLIFrontend) -> None:
     self._show_working("thinking")
 
 
-def _reply_block(
-    self: CLIFrontend, text: str, *, first: bool, tail: bool = False
-) -> Table:
+def _reply_block(self: CLIFrontend, text: str | _Tail, *, first: bool) -> Table:
     """A reply block with the ``●`` marker gutter on a segment's first block."""
     grid = Table.grid(padding=(0, 1))
     grid.add_column(width=1, no_wrap=True)
     grid.add_column(ratio=1)
-    body: RenderableType = _markdown(text)
+    body = _markdown(text) if isinstance(text, str) else text
     marker = Text("●", style="bold green") if first else ""
-    grid.add_row(marker, _Tail(body) if tail else body)
+    grid.add_row(marker, body)
     return grid
 
 
@@ -117,7 +115,7 @@ def _open_segment(self: CLIFrontend) -> None:
     self._stop_live()
     self.console.print()
     self._segment_open = True
-    self._segment_text = ""
+    self._segment_text.clear()
     self._segment_committed = False
     self._last_kind = "text"
 
@@ -133,26 +131,27 @@ def _commit(self: CLIFrontend, text: str) -> None:
 
 def _feed(self: CLIFrontend, text: str) -> None:
     self._open_segment()
-    self._segment_text += text
-    self._pending += text
-    cut = _stable_prefix(self._pending)
-    if cut:
-        done, self._pending = self._pending[:cut], self._pending[cut:]
+    self._segment_text.append(text)
+    new_block = not self._pending.chunks
+    done = self._pending.feed(text)
+    if done:
         self._commit(done)
-    if self._pending.strip():
-        self._show_live(
-            self._reply_block(
-                self._pending, first=not self._segment_committed, tail=True
+    if (done or new_block) and self._interactive:
+        chunks = self._pending.chunks
+        if chunks:
+            self._show_live(
+                self._reply_block(_Tail(chunks), first=not self._segment_committed)
             )
-        )
+        elif self._live is not None:
+            self._live.update(Text())
 
 
 def _flush(self: CLIFrontend) -> None:
     """Commit any reply text in progress and close the segment."""
     self._stop_live()
     if self._segment_open:
-        pending, self._pending = self._pending, ""
-        self._commit(pending)
+        pending, self._pending = self._pending, _MarkdownBuffer()
+        self._commit("".join(pending.chunks))
     self._segment_open = False
 
 
@@ -160,7 +159,7 @@ def _discard(self: CLIFrontend) -> bool:
     """Drop reply text in progress; report whether any was committed."""
     self._stop_live()
     committed = self._segment_open and self._segment_committed
-    self._pending = ""
+    self._pending = _MarkdownBuffer()
     self._segment_open = False
     return committed
 
@@ -186,7 +185,7 @@ def render(self: CLIFrontend, event: AgentEvent) -> None:
                 elif call.name in {"process_start", "process_monitor"}:
                     self._process_commands.add(command)
             self._flush()
-            self._segment_text = ""
+            self._segment_text.clear()
             self._segment_committed = False
             self._render_call(call)
             self._show_working(f"running {call.name}")
@@ -257,7 +256,7 @@ def render(self: CLIFrontend, event: AgentEvent) -> None:
             self._flush()
             self._end_turn()
         case Error(message, partial_content=partial):
-            if partial is not None and partial != self._segment_text:
+            if partial is not None and partial != "".join(self._segment_text):
                 committed = self._segment_committed
                 self._discard()
                 if committed:
@@ -274,6 +273,7 @@ def render(self: CLIFrontend, event: AgentEvent) -> None:
 def _end_turn(self: CLIFrontend) -> None:
     """Print the turn's footer (time + usage) once, then reset the turn."""
     self._stop_live()
+    self._segment_text.clear()
     parts = []
     if self._turn_started is not None:
         parts.append(_duration(time.monotonic() - self._turn_started))

@@ -8,6 +8,7 @@ from typing import Any
 
 from lingcore._sessions.events import SessionEvents
 from lingcore.errors import SessionError
+from lingcore.search_text import search_text
 from lingcore.session_leases import LEASE_SECONDS
 
 # Apply identical checks to discovery and direct IDs. A live owner can
@@ -42,6 +43,7 @@ def recall_sessions(
     target: str | None,
     start: int | None,
     offset: int,
+    query: str | None = None,
 ) -> str:
     params: dict[str, Any] = {
         "current": current,
@@ -57,29 +59,57 @@ def recall_sessions(
     with store._lock, store._conn as db:
         db.execute("BEGIN")
         if target is None:
+            term = search_text(query or "").strip()
+            if term:
+                db.create_function("search_text", 1, search_text, deterministic=True)
             rows = db.execute(
                 "SELECT s.id, s.title, s.updated_at, "
                 "(SELECT max(seq) FROM messages WHERE session_id=s.id) "
                 + _SCOPE
-                + " ORDER BY s.updated_at DESC, s.id LIMIT 6 OFFSET :offset",
+                + " ORDER BY s.updated_at DESC, s.id"
+                + ("" if term else " LIMIT 6 OFFSET :offset"),
                 params,
-            ).fetchall()
-            sessions = []
-            for sid, title, updated, last in rows[:5]:
-                item = {
+            )
+            sessions: list[dict[str, Any]] = []
+            skipped = 0
+            for sid, title, updated, last in rows:
+                snapshot = store._latest_compaction_locked(sid)
+                summary = snapshot.messages[0].content if snapshot else ""
+                item: dict[str, Any] = {
                     "session_id": sid,
                     "title": title[:200],
                     "updated_at": updated,
                     "last_seq": last,
                 }
-                snapshot = store._latest_compaction_locked(sid)
+                if term:
+                    if term in search_text(title):
+                        item["match"] = "title"
+                    elif term in search_text(summary):
+                        item["match"] = "summary"
+                    else:
+                        match = db.execute(
+                            "SELECT seq "
+                            + _VISIBLE
+                            + f" AND instr(search_text({_TEXT}),:term)>0 ORDER BY seq DESC LIMIT 1",
+                            dict(target=sid, start=0, term=term),
+                        ).fetchone()
+                        if not match:
+                            continue
+                        item.update(match="message", start_seq=match[0])
+                    if skipped < offset:
+                        skipped += 1
+                        continue
+                if len(sessions) == 5:
+                    result["next"] = {
+                        "offset": offset + 5,
+                        **({"query": query} if query else {}),
+                    }
+                    break
                 if snapshot:
-                    item["summary_excerpt"] = snapshot.messages[0].content[:512]
+                    item["summary_excerpt"] = summary[:512]
                     item["snapshot_seq"] = snapshot.message_seq
                 sessions.append(item)
             result["sessions"] = sessions
-            if len(rows) > 5:
-                result["next"] = {"offset": offset + 5}
         else:
             if not db.execute(
                 "SELECT 1 " + _SCOPE + " AND s.id=:target", params

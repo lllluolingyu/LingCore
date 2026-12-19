@@ -11,7 +11,11 @@ from typing import Literal, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from lingcore.bundled_plugins.calendar.icalendar import Stored, _properties
+from lingcore.bundled_plugins.calendar.icalendar import (
+    Stored,
+    _properties,
+    subscription_id,
+)
 from lingcore.bundled_plugins.calendar.models import _UTC, _key, parse_calendar_options
 from lingcore.bundled_plugins.calendar.recurrence import _span, expand_occurrences
 from lingcore.bundled_plugins.calendar.storage import _load
@@ -210,6 +214,10 @@ class CalendarResolver:
         try:
             options, self.zone = parse_calendar_options(self.ctx.options)
             calendar, _ = _load(self.ctx, options)
+            from lingcore.bundled_plugins.calendar.feeds import with_feeds
+
+            calendar = with_feeds(calendar, self.ctx)
+            self._feeds_missing = calendar.feeds_missing
             self._groups = _groups(calendar.events(self.zone), self._revisions)
         except (ToolError, ValueError, OverflowError):
             self._failed = True
@@ -234,7 +242,11 @@ class CalendarResolver:
 
     def _resolve(self, link: CalendarLink) -> Resolution:
         if link.id not in self._groups:
-            return Resolution("detached")
+            return Resolution(
+                "unresolved"
+                if self._feeds_missing and subscription_id(link.id)
+                else "detached"
+            )
         group = self._groups[link.id]
         unknown = Resolution("unresolved", revision=self._revisions[link.id])
         absent = Resolution("detached", revision=self._revisions[link.id])

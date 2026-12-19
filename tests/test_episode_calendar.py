@@ -195,7 +195,7 @@ async def test_dst_fold_requires_an_offset_and_cannot_jump_to_first_instant(tmp_
     "start,rule",
     [
         (";TZID=Unknown/Place:20260707T090000", "FREQ=WEEKLY"),
-        (":20260707T090000Z", "FREQ=WEEKLY;BYDAY=TU"),
+        (":20260707T090000Z", "FREQ=WEEKLY;BYDAY=TU;BYMONTH=7"),
         (":18000101T090000Z", "FREQ=DAILY"),
     ],
 )

@@ -93,6 +93,11 @@ class UpdateArgs(BaseModel):
     kind: Literal["decision", "observation", "outcome"] | None = None
     day: date | None = None
     summary: str | None = Field(None, min_length=1, max_length=512)
+    aliases: list[str] | None = Field(
+        None,
+        max_length=8,
+        description="Optional literal search terms, including other scripts, up to 64 characters each. [] clears.",
+    )
     links: list[Link] | None = Field(None, max_length=8)
     expires: date | None = Field(
         None,
@@ -124,6 +129,10 @@ class UpdateArgs(BaseModel):
             getattr(self, key) is None for key in changes - {"expires"}
         ):
             raise ValueError("omit unchanged fields, use [] to clear links")
+        if self.aliases is not None:
+            if any(not a.strip() or len(a) > 64 or "\x00" in a for a in self.aliases):
+                raise ValueError("aliases must be nonempty and at most 64 characters")
+            self.aliases = list(dict.fromkeys(a.strip() for a in self.aliases))
         if self.summary is not None and (
             not self.summary.strip() or "\x00" in self.summary
         ):
@@ -232,6 +241,9 @@ def _proposal(
         revision=old.revision + 1 if old else 1,
         kind=args.kind or (old.kind if old else "decision"),
         summary=args.summary.strip() if args.summary else (old.summary if old else ""),
+        aliases=tuple(args.aliases)
+        if args.aliases is not None
+        else (old.aliases if old else ()),
         zone=zone_name,
         day=args.day.isoformat() if args.day else day,
         expires=expires,
@@ -278,6 +290,8 @@ def _preview(
         else "Keep until forgotten."
     )
     lines = [f"{item.day} · {item.kind} · {retention}", store.encode(item.summary)]
+    if item.aliases:
+        lines.append("Search aliases " + store.encode(item.aliases))
     lines.extend(f"Task {key} · {tasks[key]}" for key in item.tasks if key in tasks)
     for link in item.calendar:
         if detail := calendar.get(link):

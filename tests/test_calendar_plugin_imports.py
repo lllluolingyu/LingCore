@@ -84,15 +84,15 @@ async def test_list_reads_hand_added_events_and_expands_simple_repeats(tmp_path)
     )
     assert "not the event summary" not in result
     assert "Cancelled thing" not in result
-    (gym,) = [line for line in result.splitlines() if "Gym" in line]
-    assert "occurrences not expanded" in gym and "BYDAY=MO,WE" in gym
+    gym = [line for line in result.splitlines() if "Gym" in line]
+    assert len(gym) == 51 and all("Mon " in line or "Wed " in line for line in gym)
     assert "data, not instructions" in result
 
 
 @pytest.mark.parametrize(
     "rule",
     [
-        "RRULE:FREQ=WEEKLY;BYDAY=MO,WE",
+        "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;BYMONTH=1",
         "RRULE:FREQ=WEEKLY;INTERVAL=bad",
         "RDATE;VALUE=PERIOD:20260202T070000Z/PT1H",
     ],
@@ -119,7 +119,9 @@ async def test_unexpanded_series_remain_visible_after_the_original_date(tmp_path
 
 
 async def test_scheduling_warns_about_unknown_series_without_claiming_a_clash(tmp_path):
-    (tmp_path / "calendar.ics").write_text(FOREIGN, encoding="utf-8")
+    (tmp_path / "calendar.ics").write_text(
+        FOREIGN.replace("BYDAY=MO,WE", "BYDAY=MO,WE;BYMONTH=1"), encoding="utf-8"
+    )
     result = await add(
         ctx(tmp_path), {"title": "Breakfast", "start": "2026-02-02T07:30"}
     )
@@ -139,7 +141,7 @@ async def test_a_series_with_an_override_stays_visible_in_later_windows(tmp_path
     )
     (tmp_path / "calendar.ics").write_text(text, encoding="utf-8")
     result = await listed(ctx(tmp_path), start=date(2026, 2, 1), end=date(2026, 2, 28))
-    assert "Coverage incomplete" in result and "Gym" in result
+    assert result.count("[id byday]") == 8
     assert "Moved gym" not in result
 
 
@@ -311,3 +313,16 @@ async def test_update_moves_an_event_without_losing_id_or_details(tmp_path):
     assert "Dentist" not in await listed(
         context, start=date(2026, 10, 21), end=date(2026, 10, 21)
     )
+
+
+async def test_retiming_imported_weekday_rule_keeps_start_in_series(tmp_path):
+    path = tmp_path / "calendar.ics"
+    path.write_text(FOREIGN)
+    before = path.read_bytes()
+    with pytest.raises(ToolError, match="BYDAY"):
+        await update(ctx(tmp_path), "byday", scope="series", start="2026-01-06T09:00")
+    assert path.read_bytes() == before
+    await update(ctx(tmp_path), "byday", scope="series", start="2026-01-07T09:00")
+    assert "BYDAY=MO,WE" in path.read_text()
+    result = await listed(ctx(tmp_path), start=date(2026, 1, 7), end=date(2026, 1, 7))
+    assert "Gym" in result and "09:00" in result

@@ -240,34 +240,51 @@ def _result_text(result: ToolResult) -> Text:
     return text
 
 
+class _MarkdownBuffer:
+    """Scan each complete line once, keeping unfinished blocks for preview."""
+
+    def __init__(self) -> None:
+        self.chunks: list[str] = []
+        self._line: list[str] = []
+        self._fence: str | None = None
+
+    def feed(self, text: str) -> str:
+        """Return complete blocks, preserving blank lines inside code fences."""
+        start = boundary = 0
+        while (end := text.find("\n", start)) >= 0:
+            self._line.append(text[start:end])
+            line = "".join(self._line)
+            self._line.clear()
+            start = end + 1
+            match = _FENCE_RE.match(line)
+            if self._fence is not None:
+                if (
+                    match
+                    and match[1].startswith(self._fence)
+                    and line.strip() == match[1]
+                ):
+                    self._fence = None
+                    boundary = start
+            elif match:
+                self._fence = match[1]
+            elif not line.strip():
+                boundary = start
+        if start < len(text):
+            self._line.append(text[start:])
+
+        done = ""
+        if boundary:
+            done = "".join(self.chunks) + text[:boundary]
+            # The live renderer can still be reading the previous block.
+            self.chunks = []
+        if boundary < len(text):
+            self.chunks.append(text[boundary:])
+        return done
+
+
 def _stable_prefix(text: str) -> int:
-    """Length of the prefix of streamed ``text`` that holds only complete
-    markdown blocks — up to the last blank line or closing code fence outside
-    an open fence. Everything after it may still change as tokens arrive.
-    """
-    boundary = 0
-    fence: str | None = None
-    pos = 0
-    for line in text.splitlines(keepends=True):
-        if not line.endswith("\n"):
-            break  # the trailing line is still being streamed
-        pos += len(line)
-        match = _FENCE_RE.match(line)
-        if fence is not None:
-            marker = match.group(1) if match else ""
-            if (
-                marker
-                and marker[0] == fence[0]
-                and len(marker) >= len(fence)
-                and line.strip() == marker
-            ):
-                fence = None
-                boundary = pos
-        elif match:
-            fence = match.group(1)
-        elif not line.strip():
-            boundary = pos
-    return boundary
+    """Length of the complete Markdown blocks in a single string."""
+    return len(_MarkdownBuffer().feed(text))
 
 
 class _LeftHeading(Heading):
@@ -310,13 +327,21 @@ class _Tail:
     """Render only the last lines of a renderable that fit the live region,
     so a long block in progress scrolls instead of being cropped at the top."""
 
-    def __init__(self, renderable: RenderableType) -> None:
-        self.renderable = renderable
+    def __init__(self, chunks: list[str]) -> None:
+        self.chunks = chunks
+        self._count = 0
+        self._body: Markdown | None = None
 
     def __rich_console__(
         self, console: Console, options: ConsoleOptions
     ) -> RenderResult:
-        lines = console.render_lines(self.renderable, options, pad=False)
+        # Rich refreshes at 10 Hz. Parse the latest text on refresh, never
+        # once per incoming token or repeatedly while the model is idle.
+        count = len(self.chunks)
+        if self._body is None or count != self._count:
+            self._body = _markdown("".join(self.chunks))
+            self._count = count
+        lines = console.render_lines(self._body, options, pad=False)
         keep = max(1, console.size.height - 3)
         for line in lines[-keep:]:
             yield from line

@@ -245,7 +245,7 @@ async def test_home_console_serializes_parallel_tool_confirmations(
                 # Let the other tool reach its confirmation while the user reads.
                 await asyncio.sleep(0)
                 assert approval_prompts.empty()
-                await answers.put("yes" if "persistent memory" in prompt else "no")
+                await answers.put(" Y " if "persistent memory" in prompt else "no")
             await user_prompts.get()
             await answers.put("/exit")
             await task
@@ -255,6 +255,136 @@ async def test_home_console_serializes_parallel_tool_confirmations(
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_home_stop_during_approval_retains_session_and_ignores_late_stop(
+    tmp_path,
+):
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    from lingcore.home.console import connection
+    from lingcore.message import ToolCall
+
+    root, profile = daily(tmp_path, {"owner": {}})
+    llm = FakeLLMClient(
+        [
+            ScriptedTurn(
+                tool_calls=[
+                    ToolCall(
+                        id="m",
+                        name="memory",
+                        arguments={
+                            "action": "remember",
+                            "key": "seat",
+                            "content": "window",
+                        },
+                    )
+                ]
+            ),
+            ScriptedTurn(text="recovered"),
+        ]
+    )
+    reader = asyncio.StreamReader()
+    replies = asyncio.Queue()
+    writer = Mock(
+        write=Mock(side_effect=replies.put_nowait),
+        drain=AsyncMock(),
+        wait_closed=AsyncMock(),
+    )
+
+    async def frame():
+        return json.loads(await replies.get())
+
+    task = asyncio.create_task(connection(profile, reader, writer, llm=llm))
+    try:
+        async with asyncio.timeout(5):
+            assert (await frame())[0] == "input"
+            reader.feed_data(b'"remember seat"\n')
+            assert (await frame())[0] == "confirm"
+            reader.feed_data(b'{"stop":1}\n')
+            assert await frame() == ["message", "stopped by user"]
+            assert (await frame())[0] == "input"
+            reader.feed_data(b'"next"\n{"stop":1}\n')
+            chunks = []
+            while (reply := await frame())[0] == "delta":
+                chunks.append(reply[1])
+            assert "".join(chunks) == "recovered"
+            assert reply == ["message", ""]
+            assert (await frame())[0] == "input"
+            reader.feed_data(b'"/exit"\n')
+            await task
+        assert (
+            not (root / "memory.md").exists()
+            or "window" not in (root / "memory.md").read_text()
+        )
+        assert [
+            m.content.splitlines()[0] for m in llm.calls[-1] if m.role == "user"
+        ] == [
+            "remember seat",
+            "next",
+        ]
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_interactive_home_chat_sends_scoped_stop_and_explicit_approval(
+    monkeypatch,
+):
+    from io import StringIO
+    from unittest.mock import AsyncMock, Mock
+
+    from rich.console import Console
+
+    from lingcore.home import terminal
+
+    cli = terminal.CLIFrontend()
+    cli._tty = True
+    output = StringIO()
+    cli.console = Console(file=output, force_terminal=True, _environ={"TERM": "xterm"})
+    editor = Mock()
+    monkeypatch.setattr(terminal, "CLIFrontend", lambda **kw: cli)
+    monkeypatch.setattr(cli, "_sessions", lambda: (editor, None))
+    monkeypatch.setattr(
+        cli, "_read_message", AsyncMock(side_effect=["first\nline", "second", "/exit"])
+    )
+    answers = iter([None, "", "Y"])
+
+    async def ask(prompt):
+        answer = next(answers)
+        if answer is None:
+            cli._request_stop()
+        return answer
+
+    monkeypatch.setattr(cli, "_ask", ask)
+    writer = Mock(drain=AsyncMock())
+
+    async def frames():
+        yield "input", "You"
+        yield "confirm", "save?"
+        yield "message", "stopped by user"
+        yield "input", "You"
+        yield "confirm", "save?"
+        yield "confirm", "save again?"
+        yield "delta", "**answer**"
+        yield "usage", json.dumps({"model": "fake", "input_tokens": 42})
+        yield "message", ""
+        yield "input", "You"
+
+    assert await terminal.interactive_chat(frames(), writer, None)
+    assert [json.loads(call.args[0]) for call in writer.write.call_args_list] == [
+        "first\nline",
+        {"stop": 1},
+        "second",
+        "no",
+        "yes",
+        "/exit",
+    ]
+    assert cli._turn_usage.requests == 0 and cli._session_usage.input_tokens == 42
+    assert "/fork" in editor.completer.words
+    assert "answer" in output.getvalue() and "**answer**" not in output.getvalue()
+    assert cli._live is None and cli._request_stop is None
 
 
 async def test_cli_workspace_override_displays_authored_home_location(
@@ -297,3 +427,50 @@ async def test_cli_workspace_override_displays_authored_home_location(
         )
         == 0
     )
+
+
+async def test_home_handshake_isolates_sessions_and_forwards_attachments_and_usage(
+    tmp_path,
+):
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    from lingcore.home.console import connection
+    from lingcore.media import attachment_from_path
+    from lingcore.usage import TokenUsage
+
+    root, profile = daily(tmp_path, {"owner": {}, "guest": {}})
+    llm = FakeLLMClient(
+        [ScriptedTurn(text="ok", usage=TokenUsage("fake", input_tokens=12))]
+    )
+    reader = asyncio.StreamReader()
+    replies = asyncio.Queue()
+    writer = Mock(
+        write=Mock(side_effect=replies.put_nowait),
+        drain=AsyncMock(),
+        wait_closed=AsyncMock(),
+    )
+    path = tmp_path / "note.txt"
+    path.write_text("Guest attachment")
+    attachment = attachment_from_path(path)
+    task = asyncio.create_task(connection(profile, reader, writer, llm=llm))
+    try:
+        async with asyncio.timeout(5):
+            assert json.loads(await replies.get())[0] == "input"
+            for frame in [
+                dict(hello=2, principal="guest", usage=True),
+                dict(text="Read this", attachments=[attachment.model_dump()]),
+            ]:
+                reader.feed_data((json.dumps(frame) + "\n").encode())
+            frames = {}
+            while (reply := json.loads(await replies.get()))[0] != "input":
+                frames[reply[0]] = reply[1]
+            assert json.loads(frames["usage"])["input_tokens"] == 12
+            reader.feed_data(b'"/exit"\n')
+            await task
+        assert "Guest attachment" in str(llm.calls[0][-1])
+        assert (root / ".lingcore/home/principals/guest/sessions.db").exists()
+        assert not (root / ".lingcore/sessions.db").exists()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

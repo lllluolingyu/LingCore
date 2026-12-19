@@ -16,15 +16,15 @@ from lingcore.bundled_plugins.calendar.links import (
     UnavailableCalendar,
 )
 from lingcore.errors import ToolError
+from lingcore.search_text import search_text as search_text
 from lingcore.timezones import resolve_zone
 
-# A separate version keeps existing Daily databases usable by older releases.
 # Install only in the same transaction as the first approved mutation.
 _SCHEMA = (
     "CREATE TABLE episode_schema(singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL)",
     """CREATE TABLE episodes(
         id TEXT PRIMARY KEY, revision INTEGER NOT NULL, kind TEXT NOT NULL,
-        summary TEXT NOT NULL, search_text TEXT NOT NULL, day TEXT NOT NULL,
+        summary TEXT NOT NULL, aliases TEXT NOT NULL, search_text TEXT NOT NULL, day TEXT NOT NULL,
         zone TEXT NOT NULL, expires TEXT, expires_at INTEGER,
         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
         source_session TEXT, source_seq INTEGER, content_digest TEXT NOT NULL UNIQUE
@@ -75,10 +75,6 @@ def _digest(value: object) -> str:
     return hashlib.sha256(encode(value).encode()).hexdigest()
 
 
-def search_text(value: str) -> str:
-    return unicodedata.normalize("NFKC", value).casefold()
-
-
 def search_terms(query: str) -> list[str]:
     terms = sorted(set(search_text(query).split()))
     if len(terms) > 8:
@@ -105,6 +101,8 @@ class Episode:
     expires: str | None
     tasks: tuple[str, ...]
     calendar: tuple[CalendarLink, ...] = ()
+
+    aliases: tuple[str, ...] = ()
 
     @property
     def digest(self) -> str:
@@ -143,6 +141,8 @@ class Episode:
             zone=self.zone,
             expires=self.expires,
         )
+        if self.aliases:
+            data["aliases"] = list(self.aliases)
         if show_tasks:
             data["links"] = [{"type": "task", "id": key} for key in self.tasks]
         if resolver and self.calendar:
@@ -183,6 +183,7 @@ def _record(db: sqlite3.Connection, row: sqlite3.Row) -> Episode:
         row["expires"],
         tuple(tasks),
         tuple(calendar),
+        tuple(json.loads(row["aliases"])),
     )
 
 
@@ -201,7 +202,7 @@ def duplicate(db: sqlite3.Connection, proposed: Episode, now: datetime) -> str |
     if not available(db):
         return None
     row = db.execute(
-        f"SELECT id,revision,expires,zone FROM episodes WHERE content_digest=:digest AND id<>:id AND {_ACTIVE}",
+        f"SELECT id,revision,expires,zone,aliases FROM episodes WHERE content_digest=:digest AND id<>:id AND {_ACTIVE}",
         {"id": proposed.id, "digest": proposed.digest, "now": now.timestamp()},
     ).fetchone()
     if row is None:
@@ -209,6 +210,10 @@ def duplicate(db: sqlite3.Connection, proposed: Episode, now: datetime) -> str |
     identity = f"episode {row['id']} revision {row['revision']}"
     if proposed.revision > 1:
         raise ToolError(f"correction would duplicate {identity}")
+    if proposed.aliases and tuple(json.loads(row["aliases"])) != proposed.aliases:
+        raise ToolError(
+            f"Different aliases for {identity}. Use a confirmed correction."
+        )
     if row["expires"] != proposed.expires or (
         proposed.expires and row["zone"] != proposed.zone
     ):
@@ -297,7 +302,8 @@ def publish(
         proposed.revision,
         proposed.kind,
         proposed.summary,
-        search_text(proposed.summary),
+        encode(proposed.aliases),
+        search_text("\n".join((proposed.summary, *proposed.aliases))),
         proposed.day,
         proposed.zone,
         proposed.expires,
@@ -309,13 +315,13 @@ def publish(
     if previous is None:
         db.execute(
             """INSERT INTO episodes
-            (revision,kind,summary,search_text,day,zone,expires,expires_at,updated_at,content_digest,id,
-             created_at,source_session,source_seq) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (revision,kind,summary,aliases,search_text,day,zone,expires,expires_at,updated_at,content_digest,id,
+             created_at,source_session,source_seq) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (*values, stamp, session, seq),
         )
     else:
         db.execute(
-            """UPDATE episodes SET revision=?,kind=?,summary=?,search_text=?,day=?,zone=?,
+            """UPDATE episodes SET revision=?,kind=?,summary=?,aliases=?,search_text=?,day=?,zone=?,
                    expires=?,expires_at=?,updated_at=?,content_digest=? WHERE id=?""",
             values,
         )

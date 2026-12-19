@@ -7,7 +7,7 @@ import hashlib
 import logging
 import math
 import sqlite3
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import aclosing
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
@@ -30,6 +30,7 @@ from lingcore.home.config import (
     PromptSchedule,
     scheduled_tools,
 )
+from lingcore.home.state import context as context
 from lingcore.home.state import database
 from lingcore.home.tasks import reminder_key
 from lingcore.integrations._profiles import principal_profile
@@ -37,19 +38,11 @@ from lingcore.paths import PathEscapeError, confined_directory
 from lingcore.plugins.commands import discover_commands
 from lingcore.plugins.loader import load_plugins
 from lingcore.timezones import clock_zone
-from lingcore.tools import REGISTRY, ToolContext
+from lingcore.tools import REGISTRY
 
 _LOG = logging.getLogger(__name__)
 Send = Callable[[str, str, str], Awaitable[None]]
 UTC = timezone.utc
-
-
-def context(profile: AgentProfile) -> ToolContext:
-    return ToolContext(
-        profile.workspace_path(),
-        options=profile.tool_options,
-        profile_dir=getattr(profile, "_source_dir", None),
-    )
 
 
 def file_version(workspace: Path, name: str) -> str:
@@ -87,6 +80,25 @@ def prompt_time(prompt: PromptSchedule, day: date, zone: tzinfo) -> datetime | N
     if day.weekday() not in prompt.weekdays:
         return None
     return datetime.combine(day, prompt.at, zone).astimezone(UTC)
+
+
+def notification_parts(body: str, limit: int = 4000) -> Iterator[str]:
+    """Prefer whole paragraphs and count astral characters as two UTF-16 units."""
+    start = 0
+    while start < len(body):
+        end = start
+        units = 0
+        while end < len(body):
+            units += 1 + (ord(body[end]) > 0xFFFF)
+            if units > limit:
+                break
+            end += 1
+        if end < len(body):
+            split = body.rfind("\n", start + (end - start) // 2, end)
+            if split >= 0:
+                end = split + 1
+        yield body[start:end]
+        start = end
 
 
 class _ScheduledCommandError(ToolError):
@@ -128,6 +140,27 @@ class Scheduler:
                 else now - timedelta(seconds=self.config.tick_seconds)
             )
             since = max(since, now - timedelta(days=1))
+            if get(db, "gc_day") != local.date().isoformat():
+                cutoff = now - timedelta(days=self.config.retention_days)
+                db.execute(
+                    "DELETE FROM outbox WHERE delivered < ?", (cutoff.timestamp(),)
+                )
+                db.execute(
+                    """DELETE FROM schedules WHERE kind IN ('prompt','condition')
+                        AND json_extract(definition,'$.expires') < ?""",
+                    (cutoff.astimezone(zone.tzinfo).date().isoformat(),),
+                )
+                db.execute("""DELETE FROM checkpoint WHERE key LIKE 'condition:%'
+                    AND key NOT LIKE 'condition:config-%' AND NOT EXISTS
+                    (SELECT 1 FROM schedules WHERE key LIKE 'condition:' || id || ':%')""")
+                if not person.calendar_feeds:
+                    db.execute("DELETE FROM calendar_feeds")
+                put(db, "gc_day", local.date().isoformat())
+            db.execute(
+                """DELETE FROM delivery_failures WHERE key IN
+                (SELECT key FROM outbox WHERE delivered IS NULL AND route<>?)""",
+                (person.notify,),
+            )
             db.execute(
                 "UPDATE outbox SET route=? WHERE delivered IS NULL AND route<>?",
                 (person.notify, person.notify),
@@ -202,7 +235,8 @@ class Scheduler:
             if "task_list" in profile.initial_tool_set():
                 for task in db.execute(
                     """SELECT title,id,remind_at FROM tasks JOIN task_meta ON id=task_id
-                    WHERE done=0 AND cancelled=0 AND remind_at<=?""",
+                    WHERE done=0 AND cancelled=0 AND remind_at<=?
+                    AND NOT EXISTS (SELECT 1 FROM sent_tasks s WHERE s.task_id=tasks.id AND s.fired=task_meta.remind_at)""",
                     (now.timestamp(),),
                 ):
                     enqueue(
@@ -292,6 +326,17 @@ class Scheduler:
         if grants is None:
             raise _ScheduledCommandError("unavailable scheduled tools")
         safe = profile.model_copy(deep=True)
+        owner = profile.tool_options.get("_home_principal", "owner")
+        linked_only = bool(
+            definition.qualified_name == "/today"
+            and "agenda_read" in grants
+            and definition.tools
+            and "episode_read" in definition.tools
+            and "episode_read" in profile.initial_tool_set()
+            and self.config.principals[owner].scheduled_agenda_episodes
+        )
+        if linked_only:
+            grants = grants | {"episode_read"}
         safe.tools = sorted(grants)
         safe.initial_tools = safe.tools
         safe.skills, safe.skill_gated_tools = [], []
@@ -313,6 +358,8 @@ class Scheduler:
             execution_budget=budget,
             llm=self.llm_factory() if self.llm_factory else None,
         )
+        if linked_only:
+            agent.tool_ctx.options["_agenda_only_episodes"] = True
         request = ScheduledInput(
             read_only=True,
             command_tools=definition.tools,
@@ -322,7 +369,7 @@ class Scheduler:
         async with agent, asyncio.timeout(90), aclosing(agent.run(request)) as turn:
             async for event in turn:
                 if isinstance(event, Final):
-                    return event.content[:4000] or "(empty response)"
+                    return event.content or "(empty response)"
                 if isinstance(event, Error):
                     outcome = agent.execution_outcome
                     reason = (
@@ -365,6 +412,20 @@ class Scheduler:
                 )
 
         async with asyncio.TaskGroup() as deliveries:
+            if (
+                "calendar_list" in self.profile.initial_tool_set()
+                and person.calendar_feeds
+            ):
+                from lingcore.bundled_plugins.calendar.feeds import (
+                    poll_feeds,
+                    refresh_feeds,
+                )
+
+                feed_ctx = context(principal_profile(self.profile, name))
+                if once_at is None:
+                    deliveries.create_task(poll_feeds(feed_ctx, person))
+                else:
+                    await refresh_feeds(feed_ctx, person)
             prompts = None
             while True:
                 try:
@@ -402,11 +463,21 @@ class Scheduler:
             # Rendered prompts retain their key during retries. Only the prompt
             # worker may deliver them, including the interrupted-attempt notice.
             rows = db.execute(
-                """SELECT * FROM outbox WHERE delivered IS NULL AND route=?
+                """SELECT o.* FROM outbox o LEFT JOIN delivery_failures f USING(key)
+                   WHERE delivered IS NULL AND route=?
+                   AND (f.attempts IS NULL OR (f.attempts < ?
+                       AND f.failed_at + min(3600, 30 * (1 << min(7,f.attempts-1))) <= ?))
                    AND (? OR key NOT LIKE 'alarm:%')
                    AND (? IS NULL OR (kind='prompt' OR key LIKE 'prompt:%') = ?)
-                   ORDER BY kind='prompt',created,key LIMIT 32""",
-                (person.notify, calendar_ok, prompts, prompts),
+                   ORDER BY f.attempts IS NOT NULL,kind='prompt',created,key LIMIT 32""",
+                (
+                    person.notify,
+                    self.config.delivery_attempts,
+                    clock().timestamp(),
+                    calendar_ok,
+                    prompts,
+                    prompts,
+                ),
             ).fetchall()
         for row in rows:
             if quiet(person, clock().astimezone(zone.tzinfo)):
@@ -441,35 +512,83 @@ class Scheduler:
                 if quiet(person, clock().astimezone(zone.tzinfo)):
                     return False
             if person.notify != "local":
+                digest = hashlib.sha256(body.encode()).hexdigest()
                 with database(ctx) as db:
-                    if not db.execute(
-                        "SELECT 1 FROM outbox WHERE key=? AND delivered IS NULL", (key,)
-                    ).fetchone():
+                    progress = db.execute(
+                        "SELECT sent FROM delivery_parts WHERE key=? AND route=? AND digest=?",
+                        (key, person.notify, digest),
+                    ).fetchone()
+                failed = False
+                for index, part in enumerate(notification_parts(body)):
+                    if progress and index < progress[0]:
                         continue
-                try:
-                    async with asyncio.timeout(30):
-                        await self.send(person.notify, body, key)
-                except Exception as exc:
+                    if quiet(person, clock().astimezone(zone.tzinfo)):
+                        return False
                     with database(ctx) as db:
-                        db.execute(
-                            """INSERT INTO delivery_failures SELECT key,?,1 FROM outbox
-                        WHERE key=? AND delivered IS NULL ON CONFLICT(key) DO UPDATE SET
-                        failed_at=excluded.failed_at,attempts=attempts+1""",
-                            (clock().timestamp(), key),
+                        if not db.execute(
+                            "SELECT 1 FROM outbox WHERE key=? AND route=? AND body=? AND delivered IS NULL",
+                            (key, person.notify, body),
+                        ).fetchone():
+                            failed = True
+                            break
+                    part_key = key if part == body else f"{key}:{digest}:{index}"
+                    try:
+                        async with asyncio.timeout(30):
+                            await self.send(person.notify, part, part_key)
+                    except Exception as exc:
+                        stamp = clock().timestamp()
+                        with database(ctx) as db:
+                            failure = db.execute(
+                                """INSERT INTO delivery_failures SELECT key,?,1 FROM outbox
+                                WHERE key=? AND delivered IS NULL ON CONFLICT(key) DO UPDATE SET
+                                failed_at=excluded.failed_at,attempts=attempts+1 RETURNING attempts""",
+                                (stamp, key),
+                            ).fetchone()
+                            if failure and failure[0] >= self.config.delivery_attempts:
+                                db.execute(
+                                    """INSERT INTO outbox VALUES(?,'local','text',?,?,?)""",
+                                    (
+                                        "failed:" + uuid4().hex,
+                                        "Delivery paused after repeated failures. Run lingcore home retry to resume pending deliveries.",
+                                        stamp,
+                                        stamp,
+                                    ),
+                                )
+                        _LOG.warning(
+                            "Notification delivery failed (%s)", type(exc).__name__
                         )
-                    _LOG.warning(
-                        "Notification delivery failed (%s)", type(exc).__name__
-                    )
-                    return False
+                        # A route outage gets one probe per tick. This item's
+                        # backoff lets the next queued item lead the next tick.
+                        if isinstance(exc, (ConnectionError, TimeoutError)):
+                            return False
+                        failed = True
+                        break
+                    if part != body:
+                        with database(ctx) as db:
+                            db.execute(
+                                """INSERT OR REPLACE INTO delivery_parts
+                                SELECT key,?,?,? FROM outbox WHERE key=? AND delivered IS NULL""",
+                                (person.notify, digest, index + 1, key),
+                            )
+                if failed:
+                    continue
             with database(ctx) as db:
+                if not db.execute(
+                    "UPDATE outbox SET delivered=? WHERE key=? AND route=? AND body=? AND delivered IS NULL",
+                    (clock().timestamp(), key, person.notify, body),
+                ).rowcount:
+                    continue
                 db.execute("DELETE FROM delivery_failures WHERE key=?", (key,))
+                db.execute("DELETE FROM delivery_parts WHERE key=?", (key,))
+                if key.startswith("task:"):
+                    _, task_id, fired = key.split(":")
+                    db.execute(
+                        "INSERT OR REPLACE INTO sent_tasks VALUES(?,?)",
+                        (int(task_id), float(fired)),
+                    )
                 if key.startswith("once:"):
                     db.execute(
                         "DELETE FROM schedules WHERE id=? AND kind='once'", (key[5:],)
                     )
-                db.execute(
-                    "UPDATE outbox SET delivered=? WHERE key=?",
-                    (clock().timestamp(), key),
-                )
 
         return True

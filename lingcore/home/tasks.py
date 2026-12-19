@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from lingcore.bundled_plugins.calendar.links import CalendarLink
 from lingcore.errors import ToolError
+from lingcore.search_text import search_text
 
 Priority = Literal["low", "normal", "high"]
 
@@ -18,10 +19,13 @@ Priority = Literal["low", "normal", "high"]
 class Tasks(BaseModel):
     model_config = ConfigDict(extra="forbid")
     include_done: bool = False
+    archived: bool = False
     through: date | None = None
     query: str | None = Field(None, min_length=1, max_length=128)
     status: Literal["open", "completed", "cancelled", "all"] | None = None
-    window: Literal["overdue", "today", "upcoming", "undated"] | None = None
+    window: Literal["overdue", "today", "upcoming", "undated", "reminders"] | None = (
+        None
+    )
     priority: Priority | None = None
     history_id: int | None = Field(None, ge=1, le=2**63 - 1)
     offset: int = Field(default=0, ge=0, le=2**31 - 1)
@@ -31,7 +35,9 @@ class Tasks(BaseModel):
 
 class TaskChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["add", "edit", "complete", "reopen", "cancel"]
+    action: Literal[
+        "add", "edit", "complete", "reopen", "cancel", "archive", "unarchive"
+    ]
     id: int | None = Field(None, ge=1, le=2**63 - 1)
     expected_revision: int | None = Field(None, ge=1)
     title: str | None = Field(None, min_length=1, max_length=500)
@@ -42,14 +48,27 @@ class TaskChange(BaseModel):
         None, description="One notification at this ISO timestamp with UTC offset."
     )
     repeat_days: int | None = Field(None, ge=1, le=366)
-    clear: list[Literal["due", "remind_at", "calendar", "repeat_days"]] = Field(
-        default_factory=list
+    repeat_mode: Literal["one_step", "next_future"] | None = None
+    reminder_time: str | None = Field(
+        None,
+        pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$",
+        description="Local HH:MM on every due date, optionally shifted earlier by reminder_days_before.",
     )
+    reminder_days_before: int | None = Field(None, ge=0, le=366)
+    decision: str | None = Field(
+        None,
+        min_length=1,
+        max_length=512,
+        description="Only on add, when explicitly asked to save a linked decision in the same approval.",
+    )
+    clear: list[
+        Literal["due", "remind_at", "calendar", "repeat_days", "reminder_time"]
+    ] = Field(default_factory=list)
 
 
 _SELECT = """SELECT t.id,title,due,done,coalesce(m.revision,1) revision,
  coalesce(m.priority,'normal') priority,coalesce(m.cancelled,0) cancelled,
- m.calendar,m.remind_at,m.repeat_days
+ m.calendar,m.remind_at,m.repeat_days,m.repeat_mode,m.reminder_time,m.reminder_days_before,coalesce(m.archived,0) archived
  FROM tasks t LEFT JOIN task_meta m ON m.task_id=t.id"""
 
 
@@ -66,6 +85,8 @@ def reminder_key(task_id: int, when: float) -> str:
 
 def present(row: dict[str, Any], show_calendar: bool) -> dict[str, Any]:
     data = {k: v for k, v in row.items() if v is not None}
+    if not data.get("archived"):
+        data.pop("archived", None)
     if "remind_at" in data:
         try:
             data["remind_at"] = datetime.fromtimestamp(
@@ -78,7 +99,6 @@ def present(row: dict[str, Any], show_calendar: bool) -> dict[str, Any]:
     elif "calendar" in data:
         data["calendar"] = json.loads(data["calendar"])
     if data.pop("cancelled"):
-        # v1 stores use done to hide closed tasks from older clients.
         data.pop("done")
         data["status"] = "cancelled"
     else:
@@ -87,7 +107,11 @@ def present(row: dict[str, Any], show_calendar: bool) -> dict[str, Any]:
 
 
 def page(
-    db: sqlite3.Connection, args: Tasks, today: date, show_calendar: bool
+    db: sqlite3.Connection,
+    args: Tasks,
+    today: date,
+    show_calendar: bool,
+    zone: tzinfo = timezone.utc,
 ) -> dict[str, Any]:
     if args.history_id is not None:
         if (
@@ -137,14 +161,24 @@ def page(
     if args.through:
         filters.append("(due IS NULL OR due<=:through)")
         params["through"] = args.through.isoformat()
+    filters.append("archived=:archived")
+    params["archived"] = int(args.archived)
     if args.query:
         filters.append("instr(casefold(title),:query)>0")
-        db.create_function("casefold", 1, str.casefold, deterministic=True)
-        params["query"] = args.query.casefold()
+        db.create_function("casefold", 1, search_text, deterministic=True)
+        params["query"] = search_text(args.query)
     if args.priority:
         filters.append("priority=:priority")
         params["priority"] = args.priority
-    if args.window:
+    order = "done, due IS NULL,due, CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,id"
+    if args.window == "reminders":
+        midnight = datetime.combine(today, time.min, zone)
+        params.update(
+            start=midnight.timestamp(), end=(midnight + timedelta(days=1)).timestamp()
+        )
+        filters.append("remind_at >= :start AND remind_at < :end AND NOT notified")
+        order = "remind_at,id"
+    elif args.window:
         filters.append(
             {
                 "overdue": "due<:today",
@@ -153,31 +187,26 @@ def page(
                 "undated": "due IS NULL",
             }[args.window]
         )
-    source = " FROM (" + _SELECT + ") WHERE " + " AND ".join(filters)
+    source = (
+        """ FROM (SELECT task.*, EXISTS(
+        SELECT 1 FROM sent_tasks s WHERE s.task_id=task.id AND s.fired=task.remind_at
+        ) AS notified FROM ("""
+        + _SELECT
+        + ") task) WHERE "
+        + " AND ".join(filters)
+    )
     total = db.execute("SELECT count(*)" + source, params).fetchone()[0]
     rows = db.execute(
-        "SELECT *"
-        + source
-        + """ ORDER BY done, due IS NULL,due,
-       CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,id
-       LIMIT :limit OFFSET :offset""",
+        "SELECT *" + source + " ORDER BY " + order + " LIMIT :limit OFFSET :offset",
         params,
     )
     # Delivery changes the outbox, never a user revision or history snapshot.
     items = []
-    reminders = {}
     for row in rows:
         item = present(dict(row), show_calendar)
+        if item.pop("notified"):
+            item.pop("remind_at", None)
         items.append(item)
-        if row["remind_at"] is not None:
-            reminders[reminder_key(row["id"], row["remind_at"])] = item
-    if reminders:
-        placeholders = ",".join("?" for _ in reminders)
-        for (key,) in db.execute(
-            f"SELECT key FROM outbox WHERE delivered IS NOT NULL AND key IN ({placeholders})",
-            tuple(reminders),
-        ):
-            reminders[key].pop("remind_at")
     return {
         "tasks": items,
         "total": total,
@@ -187,11 +216,19 @@ def page(
 
 
 def proposal(
-    args: TaskChange, old: dict[str, Any] | None, now: datetime
+    args: TaskChange,
+    old: dict[str, Any] | None,
+    now: datetime,
+    zone: tzinfo = timezone.utc,
 ) -> dict[str, Any]:
     changes = args.model_dump(
-        exclude_none=True, exclude={"action", "id", "expected_revision", "clear"}
+        exclude_none=True,
+        exclude={"action", "id", "expected_revision", "clear", "decision"},
     )
+    if args.decision is not None and (
+        args.action != "add" or not args.decision.strip() or "\x00" in args.decision
+    ):
+        raise ToolError("a linked decision needs a new task and nonempty text")
     if args.action == "add":
         if (
             not args.title
@@ -209,6 +246,10 @@ def proposal(
             calendar=None,
             remind_at=None,
             repeat_days=None,
+            repeat_mode=None,
+            reminder_time=None,
+            reminder_days_before=None,
+            archived=0,
         )
     else:
         if not old:
@@ -216,6 +257,18 @@ def proposal(
         if args.expected_revision and args.expected_revision != old["revision"]:
             raise ToolError("task revision changed, read it again")
         data = dict(old, revision=old["revision"] + 1)
+        if args.action in {"archive", "unarchive"}:
+            if (
+                changes
+                or args.clear
+                or not old["done"]
+                or bool(old["archived"]) == (args.action == "archive")
+            ):
+                raise ToolError("archive or unarchive a closed task by id only")
+            data["archived"] = int(args.action == "archive")
+            return data
+        if old["archived"]:
+            raise ToolError("unarchive this task first")
         if args.action == "reopen" and not old["done"]:
             raise ToolError("task already open")
         if args.action == "edit":
@@ -242,12 +295,15 @@ def proposal(
             )
             if args.action == "complete" and old["repeat_days"]:
                 try:
+                    due = date.fromisoformat(old["due"])
+                    days = old["repeat_days"]
+                    steps = 1
+                    if old["repeat_mode"] == "next_future":
+                        steps = max(
+                            1, (now.astimezone(zone).date() - due).days // days + 1
+                        )
                     data.update(
-                        done=0,
-                        due=(
-                            date.fromisoformat(old["due"])
-                            + timedelta(days=old["repeat_days"])
-                        ).isoformat(),
+                        done=0, due=(due + timedelta(days=days * steps)).isoformat()
                     )
                 except OverflowError:
                     raise ToolError("next due date is out of range") from None
@@ -255,6 +311,11 @@ def proposal(
         if field in changes:
             raise ToolError("cannot set and clear the same field")
         data[field] = None
+        if field == "repeat_days":
+            data["repeat_mode"] = None
+        if field == "reminder_time":
+            data["reminder_days_before"] = None
+            data["remind_at"] = None
     if args.title is not None:
         changes["title"] = args.title.strip()
         if not changes["title"]:
@@ -270,6 +331,32 @@ def proposal(
     data.update(changes)
     if data["repeat_days"] and not data["due"]:
         raise ToolError("repeating tasks require a due date")
+    if data["repeat_mode"] and not data["repeat_days"]:
+        raise ToolError("repeat_mode requires repeat_days")
+    if data["reminder_days_before"] is not None and not data["reminder_time"]:
+        raise ToolError("reminder_days_before requires reminder_time")
+    if data["reminder_time"]:
+        if not data["due"] or args.remind_at or "remind_at" in args.clear:
+            raise ToolError(
+                "relative reminders require a due date and replace remind_at; clear reminder_time to switch"
+            )
+        if not data["done"] and (
+            args.action != "edit"
+            or {"due", "reminder_time", "reminder_days_before"} & changes.keys()
+        ):
+            try:
+                day = date.fromisoformat(data["due"]) - timedelta(
+                    days=data["reminder_days_before"] or 0
+                )
+                instant = datetime.combine(
+                    day, time.fromisoformat(data["reminder_time"]), zone
+                )
+                when = instant.timestamp()
+            except (OverflowError, ValueError, OSError):
+                raise ToolError("relative reminder is out of range") from None
+            if when <= now.timestamp() and args.action in {"add", "edit"}:
+                raise ToolError("give a future reminder time")
+            data["remind_at"] = when if when > now.timestamp() else None
     return data
 
 
@@ -280,7 +367,8 @@ def publish(
     action: str,
     now: datetime,
 ) -> str:
-    db.execute("BEGIN IMMEDIATE")
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
     if old:
         if record(db, old["id"]) != old:
             raise ToolError("task changed during approval, read it again")
@@ -302,7 +390,7 @@ def publish(
             "INSERT INTO tasks(title,due) VALUES(:title,:due)", data
         ).lastrowid
     db.execute(
-        "INSERT OR REPLACE INTO task_meta VALUES(:id,:revision,:priority,:cancelled,:calendar,:remind_at,:repeat_days)",
+        "INSERT OR REPLACE INTO task_meta VALUES(:id,:revision,:priority,:cancelled,:calendar,:remind_at,:repeat_days,:repeat_mode,:reminder_days_before,:reminder_time,:archived)",
         data,
     )
     db.execute(

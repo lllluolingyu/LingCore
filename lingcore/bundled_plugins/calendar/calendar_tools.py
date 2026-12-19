@@ -4,7 +4,7 @@ The calendar is one iCalendar (RFC 5545) file, ``tool_options.calendar.path``
 (default ``calendar.ics``), which resolves against the profile directory like
 the memory file, so every session of the profile shares it. ``calendar_add``
 adds events to it, ``calendar_list`` reads the arrangements in a date range
-(expanding simple ``FREQ``/``INTERVAL``/``COUNT``/``UNTIL`` repeats; other
+(expanding simple repeats and weekly or monthly ``BYDAY`` rules; other
 rules are listed once as a series), ``calendar_update`` patches an event or
 one occurrence atomically while keeping its id, and ``calendar_remove`` takes
 events off by id. The user can import the file into any calendar app; nothing is sent
@@ -32,9 +32,15 @@ from datetime import datetime, timedelta
 
 from lingcore._agent.dispatch import dispatch_authorization
 from lingcore.bundled_plugins.calendar.alarms import due_alarms
+from lingcore.bundled_plugins.calendar.feeds import with_feeds
 from lingcore.bundled_plugins.calendar.icalendar import Calendar as Calendar
 from lingcore.bundled_plugins.calendar.icalendar import Stored as Stored
-from lingcore.bundled_plugins.calendar.icalendar import _ical_time, _kind, _vevent
+from lingcore.bundled_plugins.calendar.icalendar import (
+    _ical_time,
+    _kind,
+    _vevent,
+    subscription_id,
+)
 from lingcore.bundled_plugins.calendar.icalendar import _key as _key
 from lingcore.bundled_plugins.calendar.icalendar import _properties as _properties
 from lingcore.bundled_plugins.calendar.icalendar import _rule_bounds as _rule_bounds
@@ -78,6 +84,7 @@ from lingcore.bundled_plugins.calendar.recurrence import (
     _day,
     _entry,
     _listable,
+    _starts,
     _summary,
     _unexpanded_notes,
 )
@@ -107,7 +114,8 @@ async def calendar_add(args: AddArgs, ctx: ToolContext) -> str:
     def add(
         calendar: Calendar,
     ) -> tuple[list[tuple[Event, str]], list[str], list[str], int]:
-        existing = _listable([e for _, e in calendar.events(zone) if e is not None])
+        view = with_feeds(calendar, ctx)
+        existing = _listable([e for _, e in view.events(zone) if e is not None])
         uncertain = [e for e in existing if e.recurring and not e.expandable]
         taken = calendar.uids()
         added, overlaps = [], []
@@ -128,7 +136,12 @@ async def calendar_add(args: AddArgs, ctx: ToolContext) -> str:
                 if len(clashes) > _MAX_OVERLAPS:
                     overlaps.append(f"  ... and {len(clashes) - _MAX_OVERLAPS} more")
         total = sum(1 for _ in calendar.events(zone))
-        return added, overlaps, _unexpanded_notes(uncertain, zone, _MAX_OVERLAPS), total
+        warnings = _unexpanded_notes(uncertain, zone, _MAX_OVERLAPS)
+        if view.feeds_missing:
+            warnings.append(
+                "Coverage incomplete. A calendar subscription is unavailable."
+            )
+        return added, overlaps, warnings, total
 
     (added, overlaps, warnings, total), path = await _change(ctx, options, zone, add)
     count = "1 event" if len(added) == 1 else f"{len(added)} events"
@@ -165,6 +178,9 @@ async def calendar_add(args: AddArgs, ctx: ToolContext) -> str:
 )
 async def calendar_update(args: UpdateArgs, ctx: ToolContext) -> str:
     options, zone = parse_calendar_options(ctx.options or {})
+
+    if subscription_id(args.id):
+        raise ToolError("subscription events are read-only")
 
     def update(calendar: Calendar) -> tuple[Stored, list[str], str]:
         matching = [
@@ -273,7 +289,18 @@ async def calendar_update(args: UpdateArgs, ctx: ToolContext) -> str:
             calendar.components[index] = replacement
         saved = _stored(patched, zone)
         assert saved is not None
-        existing = _listable([e for _, e in calendar.events(zone) if e is not None])
+        if (
+            args.changes.start is not None
+            and saved.rule
+            and "BYDAY" in saved.rule
+            and next(_starts(saved, 1), None) != saved.start
+        ):
+            raise ToolError(
+                "new start does not match the saved BYDAY rule. "
+                "Choose a matching weekday or change one occurrence (nothing changed)"
+            )
+        view = with_feeds(calendar, ctx)
+        existing = _listable([e for _, e in view.events(zone) if e is not None])
         others = [
             e
             for e in existing
@@ -304,6 +331,8 @@ async def calendar_update(args: UpdateArgs, ctx: ToolContext) -> str:
         notes += _unexpanded_notes(
             [e for e in others if e.recurring and not e.expandable], zone, _MAX_OVERLAPS
         )
+        if view.feeds_missing:
+            notes.append("Coverage incomplete. A calendar subscription is unavailable.")
         return saved, notes, outcome
 
     (saved, notes, outcome), path = await _change(ctx, options, zone, update)
@@ -337,7 +366,7 @@ async def calendar_list(args: ListArgs, ctx: ToolContext) -> str:
         from lingcore.bundled_plugins.calendar.agenda import day_view
 
         calendar, _ = _load(ctx, options)
-        return day_view(ctx, calendar, zone, args.agenda_day)
+        return day_view(ctx, with_feeds(calendar, ctx), zone, args.agenda_day)
     query = (args.query or "").strip().casefold() or None
     first = args.start or datetime.now(zone.tzinfo).date()
     days = _LIST_SPAN_DAYS if query and args.end is None else options.list_days
@@ -348,12 +377,17 @@ async def calendar_list(args: ListArgs, ctx: ToolContext) -> str:
         raise ToolError("list at most ten years at a time")
     window = (_key(first, zone), _key(last + timedelta(days=1), zone))
     calendar, _ = _load(ctx, options)
+    calendar = with_feeds(calendar, ctx)
     records = calendar.events(zone)
     events = _listable([e for _, e in records if e is not None])
+    if not events and calendar.feeds_missing:
+        return "Coverage incomplete. A calendar subscription is unavailable."
     if not events:
         return "The calendar is empty. calendar_add puts events on it."
     entries: list[tuple[datetime, str]] = []
     notes: list[str] = []
+    if calendar.feeds_missing:
+        notes.append("Coverage incomplete. A calendar subscription is unavailable.")
     uncertain: list[Stored] = []
     show_selectors = "episode_read" in (dispatch_authorization.get() or ())
     scopes = linkable_scopes(records) if show_selectors else {}
@@ -372,6 +406,8 @@ async def calendar_list(args: ListArgs, ctx: ToolContext) -> str:
             notes.append(f"Stopped expanding the long series {event.title!r}.")
         for start, end in spans:
             line = _entry(event, start, end, zone)
+            if subscription_id(event.uid):
+                line += " [read-only subscription]"
             if show_selectors:
                 scope = scopes.get(event.uid or "")
                 recurring = event.recurring or event.is_override

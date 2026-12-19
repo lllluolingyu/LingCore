@@ -7,6 +7,10 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ### Breaking changes
 
+- Daily state uses schema 2 and requires a fresh database per principal.
+  Existing version 1 databases are left untouched. See the
+  [Home setup guide](docs/daily-home.md#upgrade-a-daily-copy).
+
 - Daily no longer copies requests and replies into a journal. Remove
   `journal_read` and `tool_options.journal_read` from existing profiles.
   Enable `daily_recall` for interactive access to earlier conversations.
@@ -18,6 +22,18 @@ Notable user-facing changes to LingCore are documented here. The project uses
   ten. Pass `query` to search keys and text or `key` to read one entry.
 
 ### Added
+
+- [Daily Home](docs/daily-home.md) adds task and schedule reminders in
+  agendas, keyword searches across closed sessions, episode aliases, task
+  archiving, recurring alerts and a single approval for a task with a reason.
+  Private scheduled agendas can opt into linked notes.
+- Calendar imports support weekly and monthly BYDAY rules. Home can
+  refresh read-only HTTPS and Webcal subscriptions.
+- Home retries failed notifications with backoff, resumes multipart sends,
+  and keeps delivered items for 90 days by default. Use `lingcore home retry`
+  to resume paused deliveries after fixing the cause.
+- `lingcore home chat` supports principal selection, stopping a turn,
+  interactive attachments, completion, Markdown and token usage.
 
 - [Persistent WebSocket requests](README.md#websockets-and-session-routing)
   for OpenAI Responses and Sign in with ChatGPT, with HTTP fallback when
@@ -32,6 +48,9 @@ Notable user-facing changes to LingCore are documented here. The project uses
   to declare read-only arguments, tool dependencies and permitted subcalls.
 
 ### Changed
+
+- The CLI loads providers on demand and incrementally parses streaming
+  Markdown. Basic terminals and pipes retain line-oriented input.
 
 - The [Daily template](docs/daily-home.md#memory-settings) sets an 8 KiB
   file limit and keeps the 4 KiB prompt budget. Set `pinned: true` to

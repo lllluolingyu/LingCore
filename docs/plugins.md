@@ -586,8 +586,10 @@ calendar timezone.
 - **Listing.** `calendar_list` defaults to `list_days` from today; with a
   `query` (matched case-insensitively against titles, places and notes) and no
   `end` it searches ten years ahead. Repeats using only `FREQ`, `INTERVAL`,
-  `COUNT` and `UNTIL` are expanded, including date or date-time `RDATE` additions
-  and `EXDATE` exclusions. Invalid dates and nonexistent local times are skipped
+  `COUNT` and `UNTIL` are expanded. Weekly and monthly rules also support
+  `BYDAY`, including monthly ordinals like `-1FR`. A new series start must
+  match the saved weekday rule. The calendar includes date or date-time
+  `RDATE` additions and `EXDATE` exclusions. Invalid dates and nonexistent local times are skipped
   without consuming `COUNT`, as RFC 5545 requires. Individual overrides replace
   their original occurrences without hiding the rest of a simple series.
   Other rules, period-valued `RDATE`s and series with range overrides are listed
@@ -628,10 +630,12 @@ The daily profile enables both plugins. Its `/event` command turns a
 plain-language description into a `calendar_add` call, whose result reports any
 overlap, and `/plan` checks `calendar_list` before planning. `/today` uses
 `agenda_read` to combine the local day's appointments with authorized
-task and episode reads. It distinguishes elapsed from
+task, reminder and episode reads. It distinguishes elapsed from
 upcoming appointments, flags conflicts or incomplete coverage, and keeps any
 suggested priorities separate from scheduled events. Producing an agenda does
-not create events or enable background reminder delivery.
+not create events or enable background reminder delivery. Home can also
+refresh [read-only subscriptions](daily-home.md#link-ends-and-choose-delivery).
+These appear in listings and conflicts without generating alarms.
 
 ## Bundled process plugin
 
@@ -916,12 +920,16 @@ A tool can declare a `ToolPolicy` through `@tool(policy=...)`. Its
 before plugin hooks. The ordinary model still validates all calls.
 `requires` limits visibility to batches containing the prerequisite tools.
 `subtools` permits one level of nested dispatch within existing grants.
+For an atomic change, `companion` can return a second tool and its arguments.
+The dispatcher checks that provider, its arguments and `before_tool` policy
+before running the original call. The original tool owns approval, transaction
+and result, including the single `after_tool` event.
 A `read_only_group` lets a reader reserve a shared allowance after its
 own checks. These declarations never expand the command allowlist.
 
 Use `tools` to narrow a command to a subset of the caller's tools. With
 an explicit list, read-only commands may also request `search_web`,
-`fetch_url`, `pdf2md`, `agenda_read` and `home_status`. The agenda's
+`fetch_url`, `pdf2md`, `agenda_read`, `reminder_list` and `home_status`. The agenda's
 subreads obey the same grants, tool hooks and lookup limit. Scheduled
 commands have a narrower local read policy. Set `schedulable: false`
 to exclude a command, or declare `required_tools` to reject schedules

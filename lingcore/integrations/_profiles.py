@@ -25,6 +25,7 @@ def scoped_profile(
     scoped.home = None
     scoped.tool_options.pop("_home_principal", None)
     scoped.tool_options.pop("_home_status", None)
+    scoped.tool_options.pop("_calendar_feeds", None)
     workspace = user_dir / "workspace"
     absolute_state = Path(state_dir).expanduser().is_absolute()
     source_dir = getattr(scoped, "_source_dir", None)
@@ -91,7 +92,10 @@ def principal_profile(profile: AgentProfile, principal: str) -> AgentProfile:
     initialize_state_directory(path, root=root)
     scoped = scoped_profile(profile, state_dir=".lingcore/home", user_dir=path)
     scoped.tool_options["_home_principal"] = principal
-    if "home_status" in scoped.tools:
+    scoped.tool_options["_calendar_feeds"] = profile.home.principals[
+        principal
+    ].feed_ids()
+    if {"home_status", "reminder_list"} & set(scoped.tools):
         from lingcore.home.status import settings_for
 
         scoped.tool_options["_home_status"] = settings_for(profile, principal)

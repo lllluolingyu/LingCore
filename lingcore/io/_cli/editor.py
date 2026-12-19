@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import glob
 import os
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
 
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
@@ -46,7 +47,10 @@ def _completions(
 class _InputCompleter(Completer):
     """Complete slash commands at line start and ``@`` attachment paths."""
 
-    def __init__(self, commands: CommandCatalog | None = None) -> None:
+    def __init__(
+        self, commands: CommandCatalog | None = None, *, words: list[str] | None = None
+    ) -> None:
+        self.words = words
         self.commands = commands
         self._metadata = (
             {c.qualified_name: c.description for c in commands.commands}
@@ -61,13 +65,30 @@ class _InputCompleter(Completer):
         if not word.startswith(("/", "@")):
             return
         at_line_start = document.text_before_cursor == word
-        for candidate in _completions(word, at_line_start, self.commands):
+        if self.words is not None and word.startswith("/"):
+            matches = [
+                name for name in self.words if at_line_start and name.startswith(word)
+            ]
+        else:
+            matches = _completions(word, at_line_start, self.commands)
+        for candidate in matches:
             yield Completion(
                 candidate,
                 start_position=-len(word),
                 display_meta=_COMMAND_META.get(candidate, "")
                 or (self._metadata.get(candidate, "")),
             )
+
+    async def get_completions_async(
+        self, document: Document, complete_event: CompleteEvent
+    ) -> AsyncGenerator[Completion, None]:
+        # A directory scan (especially on a mounted drive) must not block
+        # keystrokes. Ordinary text and slash commands need no worker.
+        candidates = self.get_completions(document, complete_event)
+        if document.get_word_before_cursor(WORD=True).startswith("@"):
+            candidates = iter(await asyncio.to_thread(list, candidates))
+        for candidate in candidates:
+            yield candidate
 
 
 def _input_key_bindings() -> KeyBindings:

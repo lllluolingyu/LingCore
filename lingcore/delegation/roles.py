@@ -30,7 +30,7 @@ DELEGATION_TOOLS = frozenset(
     }
 )
 PRIVATE_READERS = frozenset(
-    {"episode_read", "agenda_read", "home_status", "daily_recall"}
+    {"episode_read", "agenda_read", "reminder_list", "home_status", "daily_recall"}
 )
 STATE_WRITERS = frozenset(
     {

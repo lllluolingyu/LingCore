@@ -241,6 +241,8 @@ async def test_local_day_in_other_zone_and_overlaps(tmp_path):
         assert first["start"] == "2026-07-07T09:00:00+09:00"
         assert first["saved_alarm_minutes"] == [15]
         assert second["saved_alarm_minutes"] == []
+        assert first["event_alarm_state"] == "saved"
+        assert second["event_alarm_state"] == "no_supported_alarm"
         assert first["conflict"] and second["conflict"]
         assert first["attendance"] == "unknown" and data["coverage"] == "local_only"
 
@@ -375,18 +377,18 @@ async def test_one_time_and_task_reminders_survive_restarts(tmp_path):
         assert status["last_scan"] and status["pending_notifications"] == 0
 
 
-async def test_old_database_extends_in_place(tmp_path):
+async def test_old_database_is_rejected_without_mutation(tmp_path):
     root, p = daily(tmp_path, {"owner": {}})
     path = root / ".lingcore" / "daily.sqlite3"
     with sqlite3.connect(path) as db:
         db.executescript(
             "CREATE TABLE tasks(id INTEGER PRIMARY KEY,title TEXT,due TEXT,done INTEGER); CREATE TABLE outbox(key TEXT PRIMARY KEY,delivered REAL); INSERT INTO tasks VALUES(42,'Keep',NULL,0); PRAGMA user_version=1;"
         )
-    async with Agent.from_profile(p, llm=FakeLLMClient([])) as a:
-        row = (await invoke(a, "task_list"))[0]
-        assert row["id"] == 42 and row["revision"] == 1
-        await invoke(a, "task_update", action="edit", id=42, title="Kept")
-        assert (await invoke(a, "task_list", history_id=42))["total"] == 2
+    with pytest.raises(ToolError, match="fresh database"):
+        with database(context(p)):
+            pass
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT title FROM tasks").fetchone()[0] == "Keep"
 
 
 def test_diagnostics_and_safe_upgrade(tmp_path, monkeypatch, capsys):

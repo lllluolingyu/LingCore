@@ -3,22 +3,27 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 from uuid import uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from lingcore._agent.dispatch import authorized_provider, dispatch_authorization
+from lingcore._agent.dispatch import (
+    authorized_provider,
+    dispatch_authorization,
+    dispatch_source_seq,
+)
 from lingcore.errors import ToolError
-from lingcore.home import tasks
+from lingcore.home import episodes, tasks
 from lingcore.home.config import FileCondition, OneTimeReminder, PromptSchedule
 from lingcore.home.episodes import task_counts
 from lingcore.home.state import database
 from lingcore.home.tasks import TaskChange, Tasks
 from lingcore.timezones import clock_zone
-from lingcore.tools import ToolContext, ToolPolicy, tool
-from lingcore.tools.builtin.episodes import _calendar_resolver
+from lingcore.tools import Tool, ToolContext, ToolPolicy, tool
+from lingcore.tools.builtin.episodes import _calendar_resolver, episode_update
 
 
 class Args(BaseModel):
@@ -36,12 +41,13 @@ def _notes_description(authorized: frozenset[str]) -> str:
 
 @tool(policy=ToolPolicy(describe=_notes_description))
 async def task_list(args: Tasks, ctx: ToolContext) -> str:
-    """List tasks by due date. Filter by query, priority, status or window (today/overdue/upcoming/undated). through also includes undated tasks. paged=true returns total and has_more. Use history_id for revisions. A past remind_at does not prove delivery. Task status alone cannot establish whether a real-world action happened."""
+    """List tasks by due date. archived=true selects archived tasks with status=all. Filter by query, priority, status or window (today/overdue/upcoming/undated). Use window=reminders for outstanding task alerts today. through also includes undated tasks. paged=true returns total and has_more. Use history_id for revisions. A past remind_at does not prove delivery. Task status alone cannot establish whether a real-world action happened."""
     allowed = dispatch_authorization.get() or ()
-    today = datetime.now(clock_zone(ctx.options).tzinfo).date()
+    zone = clock_zone(ctx.options).tzinfo
+    today = datetime.now(zone).date()
     with database(ctx) as db:
         db.execute("BEGIN")
-        result = tasks.page(db, args, today, "calendar_list" in allowed)
+        result = tasks.page(db, args, today, "calendar_list" in allowed, zone)
         if "history" in result:
             return json.dumps(result, ensure_ascii=False)
         items = result["tasks"]
@@ -70,9 +76,15 @@ def _local_reminder_time(when: datetime, ctx: ToolContext) -> datetime:
         raise ToolError("reminder time is out of range") from None
 
 
-@tool(high_risk=True)
+def _linked_decision(raw: dict) -> tuple[Tool, dict] | None:
+    if raw.get("decision") is None:
+        return None
+    return episode_update, dict(action="save", kind="decision", summary=raw["decision"])
+
+
+@tool(high_risk=True, policy=ToolPolicy(companion=_linked_decision))
 async def task_update(args: TaskChange, ctx: ToolContext) -> str:
-    """Add or edit a task, cancel, complete or reopen it by id. Edit only supplied fields, use clear to remove fields. Use expected_revision from task_list. Link a calendar target without changing its status. Completing a repeat_days task advances the due date. Notifications are one-time."""
+    """Add or edit a task, cancel, complete or reopen it by id. Edit only supplied fields, use clear to remove fields. Use expected_revision from task_list. Link a calendar target without changing its status. Completing a repeat_days task advances the due date. remind_at is one-time. Use reminder_time for due-relative alerts and repeat_mode=next_future to skip overdue cycles. Archive or unarchive closed tasks by id. On explicit request, add with decision to atomically save a linked reason."""
     with database(ctx) as db:
         old = (
             tasks.record(db, args.id)
@@ -82,7 +94,8 @@ async def task_update(args: TaskChange, ctx: ToolContext) -> str:
     now = datetime.now(timezone.utc)
     if args.remind_at:
         _local_reminder_time(args.remind_at, ctx)
-    data = tasks.proposal(args, old, now)
+    zone = clock_zone(ctx.options)
+    data = tasks.proposal(args, old, now, zone.tzinfo)
     allowed = dispatch_authorization.get() or ()
     if (args.calendar or "calendar" in args.clear) and "calendar_list" not in allowed:
         raise ToolError("calendar links require calendar_list")
@@ -91,13 +104,36 @@ async def task_update(args: TaskChange, ctx: ToolContext) -> str:
         detail = _calendar_resolver(ctx).resolve(args.calendar)
         if detail.state != "linked":
             raise ToolError("calendar target is " + detail.state)
-    if args.remind_at and "task_list" not in allowed:
+    decision = None
+    if args.decision:
+        if not {"episode_read", "episode_update", "task_list"}.issubset(allowed):
+            raise ToolError(
+                "saving a decision requires episode_read, episode_update and task_list"
+            )
+        decision = episodes.Episode(
+            id=uuid4().hex,
+            revision=1,
+            kind="decision",
+            day=now.astimezone(zone.tzinfo).date().isoformat(),
+            summary=args.decision.strip(),
+            zone=zone.name,
+            expires=None,
+            tasks=(),
+        )
+    reminder = data["remind_at"] is not None and (
+        not old or old["remind_at"] != data["remind_at"]
+    )
+    if reminder and "task_list" not in allowed:
         raise ToolError("task reminders require task_list")
-    if args.remind_at and not ctx.options.get("_home_principal"):
+    if reminder and not ctx.options.get("_home_principal"):
         raise ToolError("reminders require a linked home principal")
     if (
         ctx.options.get("task_update", {}).get("confirm_writes")
-        or args.action == "cancel"
+        or args.action in {"cancel", "archive", "unarchive"}
+        or decision
+        or reminder
+        or args.repeat_mode
+        or args.reminder_time
         or args.remind_at
         or args.calendar
         or args.repeat_days
@@ -107,6 +143,11 @@ async def task_update(args: TaskChange, ctx: ToolContext) -> str:
         )
         if detail:
             preview += "\n" + json.dumps(detail.label, ensure_ascii=False)
+        if decision:
+            preview += (
+                "\nAlso save this linked decision indefinitely, shared with all chats using this Daily store?\n"
+                + episodes.encode(decision.summary)
+            )
         if not ctx.confirm or not await ctx.confirm(
             f"Confirm task {args.action}?\n{preview}"
         ):
@@ -114,9 +155,18 @@ async def task_update(args: TaskChange, ctx: ToolContext) -> str:
         if args.calendar and _calendar_resolver(ctx).resolve(args.calendar) != detail:
             raise ToolError("calendar changed during approval")
     with database(ctx) as db:
-        if args.remind_at and args.remind_at <= datetime.now(timezone.utc):
+        if decision:
+            episodes.start_write(db)
+        stamp = datetime.now(timezone.utc)
+        if reminder and data["remind_at"] <= stamp.timestamp():
             raise ToolError("reminder time already passed")
-        return tasks.publish(db, old, data, args.action, datetime.now(timezone.utc))
+        result = tasks.publish(db, old, data, args.action, stamp)
+        if decision:
+            linked = replace(decision, tasks=(str(data["id"]),))
+            result += "\n" + episodes.publish(
+                db, None, linked, stamp, ctx.session_id, dispatch_source_seq.get()
+            )
+        return result
 
 
 class ScheduleArgs(Args):
@@ -240,4 +290,67 @@ async def home_status(args: Args, ctx: ToolContext) -> str:
     reader = authorized_provider("calendar_list")
     return json.dumps(
         status(ctx, reader.calendar_alarms is not None if reader else None)
+    )
+
+
+@tool()
+async def reminder_list(args: Args, ctx: ToolContext) -> str:
+    """List today's local one-time reminders and scheduled command times. Use task_list(window="reminders") for task alerts. Notification delivery and external reminders are unknown."""
+    if not ctx.options.get("_home_principal"):
+        raise ToolError("reminders require a linked home principal")
+    zone = clock_zone(ctx.options).tzinfo
+    now = datetime.now(zone)
+    day = now.date()
+    reminders: list[dict] = []
+    with database(ctx) as db:
+        db.execute("BEGIN")
+
+        def add(when: datetime, kind: str, label: str) -> None:
+            local = when.astimezone(zone)
+            if local.date() == day:
+                reminders.append(
+                    dict(
+                        at=local.isoformat(),
+                        kind=kind,
+                        label=label[:200],
+                        state="scheduled"
+                        if when.timestamp() > now.timestamp()
+                        else "pending",
+                    )
+                )
+
+        def prompt(ident: str, job: PromptSchedule) -> None:
+            if day.weekday() not in job.weekdays or (job.expires and job.expires < day):
+                return
+            when = datetime.combine(day, job.at, zone).astimezone(timezone.utc)
+            if (
+                when.timestamp() <= now.timestamp()
+                and not db.execute(
+                    "SELECT 1 FROM outbox WHERE key=? AND delivered IS NULL",
+                    (f"prompt:{ident}:{day}",),
+                ).fetchone()
+            ):
+                return
+            add(when, "prompt", job.command.split()[0])
+
+        for name, job in ctx.options.get("_home_status", {}).get("prompts", {}).items():
+            prompt("config-" + name, PromptSchedule.model_validate(job))
+        for ident, kind, raw in db.execute(
+            "SELECT * FROM schedules WHERE kind IN ('once','prompt') ORDER BY id"
+        ):
+            if kind == "once":
+                once = OneTimeReminder.model_validate_json(raw)
+                add(once.at, "once", once.message)
+            else:
+                prompt(ident, PromptSchedule.model_validate_json(raw))
+    reminders.sort(key=lambda item: datetime.fromisoformat(item["at"]).timestamp())
+    return json.dumps(
+        dict(
+            day=day.isoformat(),
+            items=reminders[:50],
+            has_more=len(reminders) > 50,
+            delivery_status="unknown",
+            external_reminders="unknown",
+        ),
+        ensure_ascii=False,
     )

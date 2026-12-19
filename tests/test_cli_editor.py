@@ -45,6 +45,81 @@ def test_cli_streams_reply_as_rendered_markdown_once():
     assert "●" in out  # reply marker
 
 
+def test_cli_pipe_parses_only_committed_blocks(monkeypatch):
+    from lingcore.io._cli import render
+
+    cli = _recording_cli()
+    original = render._markdown
+    parsed = []
+
+    def parse(text):
+        parsed.append(text)
+        return original(text)
+
+    monkeypatch.setattr(render, "_markdown", parse)
+    code = "````python\r\nx = 1\r\n\r\n```\n\n"
+    for char in code:
+        cli.render(TextDelta(char))
+    assert not parsed
+    for char in "````\n下一段":
+        cli.render(TextDelta(char))
+    assert parsed == [code + "````\n"]
+    cli.render(Final(""))
+    assert parsed[-1] == "下一段" and len(parsed) == 2
+
+
+def test_cli_live_preview_refreshes_after_block_and_reuses_markdown(monkeypatch):
+    from io import StringIO
+
+    from rich.console import Console
+
+    from lingcore.io._cli import presentation
+
+    cli = CLIFrontend()
+    cli.console = Console(
+        file=StringIO(), force_terminal=True, _environ={"TERM": "xterm"}
+    )
+    original = presentation._markdown
+    parsed = []
+
+    def parse(text):
+        parsed.append(text)
+        return original(text)
+
+    # Refresh explicitly so this test doesn't depend on the Live timer.
+    monkeypatch.setattr(presentation, "_markdown", parse)
+    monkeypatch.setattr("rich.live.Live.start", lambda self: None)
+    cli.render(TextDelta("one"))
+    cli.render(TextDelta("\n\n"))
+    for char in "two":
+        cli.render(TextDelta(char))
+    assert not parsed
+    for _ in range(2):
+        cli.console.print(cli._live.renderable)
+    assert parsed == ["two"]
+    cli.render(TextDelta(" more"))
+    cli.console.print(cli._live.renderable)
+    assert parsed == ["two", "two more"]
+    cli.render(Final(""))
+
+
+def test_dumb_terminal_avoids_editor_and_live_control_sequences():
+    from io import StringIO
+
+    from rich.console import Console
+
+    cli = CLIFrontend()
+    cli._tty = True
+    cli.console = Console(
+        file=StringIO(), force_terminal=True, _environ={"TERM": "dumb"}
+    )
+    assert not cli._rich_prompt and not cli.supports_background
+    cli.render(TextDelta("hello"))
+    assert cli._live is None
+    cli.render(Final(""))
+    assert "hello" in cli.console.file.getvalue()
+
+
 def test_cli_markdown_links_show_their_target():
     cli = _recording_cli()
     cli.render(TextDelta("see [the docs](https://example.com/real)"))
@@ -122,6 +197,28 @@ def test_completions_cover_commands_and_paths(tmp_path, monkeypatch):
     assert _completions("plain", at_line_start=True) == []
 
 
+async def test_cli_only_path_completion_runs_off_the_event_loop(monkeypatch):
+    import threading
+
+    from prompt_toolkit.completion import CompleteEvent
+    from prompt_toolkit.document import Document
+
+    from lingcore.io._cli import editor
+
+    threads = []
+
+    def candidates(word, *args):
+        threads.append(threading.get_ident())
+        return [word + "test"]
+
+    monkeypatch.setattr(editor, "_completions", candidates)
+    completer = editor._InputCompleter()
+    for word in ["/", "@"]:
+        matches = completer.get_completions_async(Document(word), CompleteEvent())
+        assert [match.text async for match in matches] == [word + "test"]
+    assert threads[0] == threading.get_ident() != threads[1]
+
+
 @pytest.mark.parametrize(
     "keys",
     [
@@ -151,6 +248,7 @@ async def test_prompt_enter_submits_and_ctrl_c_clears_then_quits():
     [
         ("/he", "/help", "\r", "/help"),  # argument-free command: accept + send
         ("/re", "/resume", "\r1234\r", "/resume 1234"),  # waits for its argument
+        ("/fo", "/fork", "\r1234\r", "/fork 1234"),
         ("see @no", "@notes.txt", "\r now\r", "see @notes.txt now"),  # keeps editing
     ],
 )

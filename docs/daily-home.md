@@ -16,13 +16,27 @@ Run the first command under your usual service manager for continuous operation.
 LingChat can host the same service and a browser end in one process with
 `lingchat --home -p profiles/daily`. If home already runs elsewhere on this
 host, use `lingchat -p profiles/daily` alongside it. LingChat and AgentGUI
-display the owner's local notifications in **Home inbox**. AgentGUI can also
+display the owner's local notifications in **Home inbox** when authentication
+is enabled. The unread badge updates even while the panel is closed. Mark
+one or all items read, clear the list, or choose **Follow up** to append a
+quoted notification to the current draft. Review it before sending. Clearing
+the list preserves delivery receipts. AgentGUI can also
 start a new chat from a copy of a native home conversation.
 Long profile paths use a short socket address under the account-private
 `/tmp/lingcore-<uid>/` directory. The service lock stays under
 `.lingcore/home/` in the profile. The console locates the service automatically.
+Use `lingcore home chat --principal NAME -p profiles/daily` to select a
+configured principal for the connection. The default is `owner`.
 The console supports profile commands such as `/today`, fresh approvals,
 `/sessions`, `/new`, `/resume PREFIX`, `/fork PREFIX`, and `/exit`.
+On an interactive terminal, use `/help` to list commands, Tab to complete
+them and Shift/Alt-Enter or Ctrl-J to add a line. Ctrl-C stops a running
+turn, including a pending approval, and returns to the same session.
+Use `@path` to complete and attach local files. The interactive client renders
+Markdown and displays reported token usage. Only `y` or `yes` approves a
+request. Empty answers decline it. Piped input and basic terminals keep
+the line-oriented interface and treat file references as text.
+
 `inbox` shows the owner's last 100 local notifications. Use
 `inbox --principal NAME` to inspect another configured principal's local inbox
 from the service account. To receive messages on a phone,
@@ -41,6 +55,11 @@ starting its home transport. The existing standalone CLI and bridges also
 understand principal storage. The scheduler runs in `home serve`.
 
 ## Upgrade a Daily copy
+
+This revision requires a fresh Daily state database (schema 2) for each
+principal. It rejects version 1 without migrating or deleting it. Use a
+fresh profile directory for disposable data. Update the service, clients
+and web frontends together and restart Home.
 
 Installing LingCore leaves your existing profile in place. After updating
 the package, inspect its template changes and apply them to your copy.
@@ -87,7 +106,12 @@ Cancelling a moved meeting uses its original start and leaves its siblings
 and saved history intact.
 
 `agenda_read` builds today's view through the authorized calendar, task,
-home and episode tools. Timed appointments use the clock timezone even if
+reminder, home and episode tools. It combines up to 50 of today's local
+one-time reminders, scheduled commands and task alerts. The task alert
+query is independent of task pagination. Check `has_more`, `task_coverage`
+and `incomplete` before drawing conclusions. An event's `saved_alarm_minutes`
+describes only that event. Delivery, real-world task outcomes and external
+availability stay unknown. Timed appointments use the clock timezone even if
 the calendar has a different timezone. All-day dates stay on their stated
 day. The view reports timing and overlaps for up to 60 events, plus up to
 10 open tasks per group (overdue, today, undated and upcoming). It reports
@@ -107,11 +131,16 @@ with allowlisted IDs for your bots. Restart home after editing the profile.
 ```yaml
 home:
   tick_seconds: 30
+  delivery_attempts: 8
+  retention_days: 90
   principals:
     owner:
       identities: ["feishu:ou_example", "telegram:123456"]
       notify: "feishu:ou_example"
       quiet_hours: ["22:00", "07:30"]
+      scheduled_agenda_episodes: false
+      # calendar_feeds:
+      #   holidays: https://example.org/holidays.ics
       prompts:
         agenda:
           command: /today
@@ -165,6 +194,9 @@ conversations are unavailable.
    a session ID, title, update time and last sequence. If a validated
    compaction summary exists, the row also includes an excerpt and the
    snapshot's sequence. Short conversations usually have no summary.
+   Pass `query` to search titles, the latest valid compaction summary and
+   visible user and assistant text. Literal search normalizes Unicode and
+   ignores case. A message match includes a `start_seq` for the next read.
 2. Pass a returned `session_id` to read the last eight visible records, or
    add `start_seq` to begin at a particular message. The tool returns up to
    6,000 characters of user text and assistant replies per page. Follow
@@ -187,8 +219,9 @@ conversation, traces and backups have independent lifetimes.
 ### Tasks and history
 
 Each task keeps its ID through edits, cancellation, completion and reopening.
-The first read of an older store adds the new tables in place. History for
-an existing task starts with the state before its first change after upgrade.
+Use `archive` on a completed or cancelled task to hide it from ordinary
+lists. Inspect archived items with `task_list(archived=true, status="all")`
+and use `unarchive` to restore one. Its revisions and links remain intact.
 
 - `task_update` accepts `add`, `edit`, `complete`, `cancel` and `reopen`.
   Only open tasks can be cancelled. Reopen a completed task first.
@@ -198,8 +231,11 @@ an existing task starts with the state before its first change after upgrade.
   removes the due date and repeat interval.
 - Set priority to `high`, `normal` or `low`. With a due date and
   `repeat_days: 7`, completion moves the same open task forward seven
-  days from its previous due date. Each completion advances one interval.
-  A task reminder fires once, even on a repeating task.
+  days from its previous due date by default (`repeat_mode: one_step`).
+  Choose `next_future` to skip overdue cycles and advance to the first
+  due date after today. `remind_at` fires once. Set `reminder_time: "09:00"`
+  with optional `reminder_days_before: 1` for a due-relative local reminder.
+  Completion recalculates the next alert if its time is still in the future.
 - The optional `calendar` field uses the same event, series or occurrence
   reference as an episode. A task change leaves the appointment intact.
 - `task_list` filters by `query`, `priority`, `status`, `through` and
@@ -212,15 +248,16 @@ an existing task starts with the state before its first change after upgrade.
 
 Ask Daily to remember a particular decision, observation or outcome. For
 example, “Add a task to book a hotel. Remember that we chose Shinjuku for
-the direct train.” Daily can save the task first and then show a separate
-approval for the reason. A declined episode leaves the task intact.
+the direct train.” On a new task, `task_update` can include a `decision` in
+one preview. Approval saves the task and linked decision together. A decline
+or failed write leaves neither record. Use `episode_update` for an existing task.
 Completing or reopening the task preserves its history.
 
 In a new chat, ask “Why Shinjuku?” or “What did we decide about the hotel?”
 Daily can search saved summaries by keyword, date, task or calendar entry.
-The search matches literal terms in the same script. Linking the task or
-event makes it possible to find a reason even when the question uses a
-different language. Episode text stays out of the core memory snapshot.
+For literal searches in another language, save up to eight `aliases` of up
+to 64 characters each, such as `["新宿", "Shinjuku"]`. A task or event link
+also works across languages. Episode text stays out of the core memory snapshot.
 
 For a recurring meeting, specify whether the decision applies to one
 meeting or the entire series. Moving a single meeting preserves its link
@@ -238,14 +275,18 @@ lookup for relevant appointments and tasks. It keeps listed appointments
 on the agenda even if their memory links cannot be verified. It omits
 notes with any unverified meeting link and reports missing context.
 Without calendar access it can still recall task-only notes. It cannot update
-tasks, events or memories. Scheduled agendas have no episode access.
+tasks, events or memories. Scheduled agendas omit episodes by default.
+Set `scheduled_agenda_episodes: true` for a principal to allow its private
+or local scheduled `/today` to include context linked to the listed items.
+Only `agenda_read` can perform that lookup. The model cannot issue its own
+episode search.
 
 The Daily template enables `episode_read` and `episode_update`. To adopt
 them in an existing profile, add both names to `tools` or just the reader
 for read-only access. Enable `task_list` for task links and `calendar_list`
 for calendar links. The task list's `notes` field counts active linked
 episodes when episode reading is enabled. To adopt the current agenda in a
-customized profile, also enable `agenda_read` and `home_status` and merge
+customized profile, also enable `agenda_read`, `reminder_list` and `home_status` and merge
 the bundled [command](../profiles/daily/commands/today.md) and
 [workflow](../profiles/daily/workflow.md) during the
 [upgrade](#upgrade-a-daily-copy).
@@ -322,6 +363,19 @@ at least once. A successful retry clears that count. Check individual
 events for their saved alarms. Neither the lock nor a saved alarm proves
 that the recipient received a notification.
 
+Local calendar imports support weekly weekday sets such as
+`FREQ=WEEKLY;BYDAY=MO,WE,FR` and monthly rules such as
+`FREQ=MONTHLY;BYDAY=-1FR` for the last Friday. The same expansion drives
+listings, conflicts, linked context and local alarms.
+
+For read-only subscriptions, set `calendar_feeds` on the principal to a
+mapping of names to public HTTPS or Webcal URLs. Protect URLs containing
+private tokens. Home fetches up to eight feeds over HTTPS every 15 minutes,
+without redirects, up to 2 MiB and 2,000 events per feed. After 30 minutes
+without a successful refresh, listings flag incomplete coverage. Subscription
+events participate in listings and conflict checks. They stay separate from
+the writable calendar and never trigger Home alarms.
+
 The calendar file supplies reminder times. The service expands supported
 recurrences in the calendar timezone and delivers relative DISPLAY alarms saved
 by the calendar tools, including occurrence overrides. Alarm and file-change
@@ -332,8 +386,8 @@ revert between polls are invisible.
 
 Scheduled commands expand a profile command template into a separate,
 read-only turn. It can use enabled calendar and task listing tools and
-search and read workspace files. Episode tools and
-conversation recall are unavailable. The command can still receive the
+search and read workspace files. Scheduled turns exclude conversation
+recall and direct episode access. The command can still receive the
 bounded core snapshot when the profile enables memory at startup.
 
 Each invocation has a 90-second limit,
@@ -344,8 +398,18 @@ tool-created schedules. Operator-defined schedules are managed in YAML.
 
 SQLite checkpoints and a per-principal outbox survive restarts. The first scan
 covers one polling interval. Later scans catch up on up to 24 hours of missed
-alarms and scheduled commands. After a send failure the delivery remains
-pending for retry. Lark receives a stable deduplication key. Telegram can
+alarms and scheduled commands. Failed items retry after 30 seconds with
+exponential backoff up to one hour. Independent items can proceed. After
+`delivery_attempts` failures (default 8) Home pauses that item and records
+a local warning. After fixing the cause, run
+`lingcore home retry -p profiles/daily --principal owner` to reset the
+principal's failures for the next scan. Daily cleanup removes delivered
+items and expired tool-created schedules older than `retention_days`
+(default 90). Separate task receipts prevent duplicate reminders.
+
+Long external notifications split at up to 4,000 UTF-16 units, preferring
+line breaks. Delivery resumes after the last acknowledged part. Lark receives
+a stable deduplication key per part. Telegram can
 duplicate a message if the process dies after Telegram accepts it but before
 the local acknowledgement commits. An interrupted model attempt leaves a
 notice and is not billed again automatically.

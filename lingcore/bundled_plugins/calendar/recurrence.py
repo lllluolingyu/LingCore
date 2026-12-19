@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from calendar import monthrange
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 from lingcore.bundled_plugins.calendar.icalendar import (
+    _DAYS,
     Stored,
     _duration_end,
     _key,
     _rule_bounds,
+    byday,
 )
 from lingcore.bundled_plugins.calendar.models import (
     _UTC,
@@ -42,6 +45,43 @@ def _shift(start: date | datetime, freq: str, steps: int) -> date | datetime | N
         return start.replace(year=year, month=month)
     except ValueError:  # e.g. the 31st in a 30-day month: skipped (RFC 5545)
         return None
+
+
+def _starts(event: Stored, interval: int) -> Iterator[date | datetime | None]:
+    """Yield candidates in local calendar order, before EXDATE and COUNT."""
+    rule = event.rule
+    assert rule is not None
+    first = event.start
+    days = byday(rule)
+    wkst = _DAYS.index(rule.get("WKST", "MO"))
+    for n in range(_MAX_STEPS):
+        try:
+            if not days:
+                yield _shift(first, rule["FREQ"], n * interval)
+                continue
+            if rule["FREQ"] == "WEEKLY":
+                base = n * interval * 7 - (first.weekday() - wkst) % 7
+                for offset in sorted((day - wkst) % 7 for day, _ in days):
+                    if base + offset >= 0:
+                        yield first + timedelta(days=base + offset)
+            else:
+                month = _shift(first.replace(day=1), "MONTHLY", n * interval)
+                if month is None:
+                    return
+                size = monthrange(month.year, month.month)[1]
+                dates: set[int] = set()
+                for day, ordinal in days:
+                    matches = range(1 + (day - month.weekday()) % 7, size + 1, 7)
+                    if not ordinal:
+                        dates.update(matches)
+                    elif abs(ordinal) <= len(matches):
+                        dates.add(matches[ordinal - 1 if ordinal > 0 else ordinal])
+                for day in sorted(dates):
+                    candidate = month.replace(day=day)
+                    if candidate >= first:
+                        yield candidate
+        except (OverflowError, ValueError):
+            return
 
 
 @dataclass(frozen=True)
@@ -101,8 +141,9 @@ def expand_occurrences(
     rule = event.rule
     interval, count, limit = _rule_bounds(rule, zone)
     seen = 0
-    for n in range(_MAX_STEPS):
-        start = _shift(event.start, rule["FREQ"], n * interval)
+    for step, start in enumerate(_starts(event, interval)):
+        if step >= _MAX_STEPS:
+            return result(True)
         if start is None:
             continue
         if isinstance(start, datetime) and (

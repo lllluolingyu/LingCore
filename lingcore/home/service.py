@@ -16,16 +16,15 @@ from contextlib import (
     contextmanager,
 )
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from lingcore.config import AgentProfile
 from lingcore.errors import ConfigError, LingCoreError
-from lingcore.home.config import validate_scheduled_commands
 from lingcore.home.console import chat, connection
-from lingcore.home.scheduler import Scheduler, Send, context
-from lingcore.home.state import local_inbox
-from lingcore.integrations._profiles import principal_profile
 from lingcore.paths import confined_directory
 from lingcore.profiles import initialize_state_directory
+
+if TYPE_CHECKING:
+    from lingcore.config import AgentProfile
 
 
 def home_socket_path(directory: Path, *, create: bool = False) -> Path:
@@ -72,6 +71,8 @@ def reserve_home(
     telegram: str | None = None,
 ) -> Iterator[AbstractAsyncContextManager[None]]:
     """Claim the profile now and let its host run the service in its event loop."""
+    from lingcore.home.config import validate_scheduled_commands
+
     if profile.home is None:
         raise ConfigError("profile has no home configuration")
     validate_scheduled_commands(profile)
@@ -95,6 +96,8 @@ def reserve_home(
 async def _run_reserved_home(
     profile: AgentProfile, directory: Path, lark: str | None, telegram: str | None
 ) -> AsyncIterator[None]:
+    from lingcore.home.scheduler import Scheduler, Send
+
     assert profile.home is not None
     clients: set[asyncio.Task[None]] = set()
 
@@ -122,7 +125,9 @@ async def _run_reserved_home(
             if not stat.S_ISSOCK(path.lstat().st_mode):
                 raise ConfigError("home.sock is occupied by another file")
             path.unlink()
-        server = await asyncio.start_unix_server(accept, path=path)
+        server = await asyncio.start_unix_server(
+            accept, path=path, limit=32 * 1024 * 1024
+        )
         stack.callback(path.unlink, missing_ok=True)
         await stack.enter_async_context(server)
         stack.push_async_callback(stop_clients)
@@ -149,7 +154,7 @@ async def _run_reserved_home(
             async def telegram_send(identity: str, body: str, key: str) -> None:
                 if int(identity) not in config.allowed_user_ids:
                     raise ConfigError("recipient is outside Telegram allowlist")
-                await app.bot.send_message(chat_id=int(identity), text=body[:4000])
+                await app.bot.send_message(chat_id=int(identity), text=body)
 
             routes["telegram"] = telegram_send
         async with asyncio.TaskGroup() as group:
@@ -169,7 +174,7 @@ async def _run_reserved_home(
                         raise ConfigError("recipient is outside Lark allowlist")
                     result = await channel.send(
                         identity,
-                        {"text": body[:4000]},
+                        {"text": body},
                         {
                             "receive_id_type": "open_id",
                             "uuid": hashlib.sha256(
@@ -211,18 +216,22 @@ async def serve(
 
 def home_command(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="lingcore home")
-    parser.add_argument("action", choices=["serve", "chat", "inbox"])
+    parser.add_argument("action", choices=["serve", "chat", "inbox", "retry"])
     parser.add_argument("-p", "--profile", default="profiles/daily")
     parser.add_argument("--lark-config")
     parser.add_argument("--telegram-config")
-    parser.add_argument("--principal", help="select a principal for the local inbox")
+    parser.add_argument(
+        "--principal", help="select a principal for chat, inbox or retry"
+    )
     args = parser.parse_args(argv)
+    from lingcore.config import AgentProfile
+
     try:
         profile = AgentProfile.load(args.profile)
         if profile.home is None:
             raise ConfigError("profile has no home configuration")
-        if args.principal and args.action != "inbox":
-            raise ConfigError("--principal applies only to the local inbox")
+        if args.principal and args.action not in {"chat", "inbox", "retry"}:
+            raise ConfigError("--principal applies only to chat, inbox or retry")
         root = Path(getattr(profile, "_source_dir"))
         with confined_directory(
             root, ".lingcore", create=True, permissions=0o700
@@ -247,12 +256,28 @@ def home_command(argv: list[str]) -> int:
                     raise ConfigError(
                         "home socket directory must be private to this account"
                     )
-                asyncio.run(chat(home_socket_path(directory)))
+                principal = args.principal or "owner"
+                if principal not in profile.home.principals:
+                    raise ConfigError("unknown home principal")
+                asyncio.run(
+                    chat(
+                        home_socket_path(directory),
+                        profile=profile,
+                        principal=principal,
+                    )
+                )
             else:
-                for row in local_inbox(
-                    context(principal_profile(profile, args.principal or "owner"))
-                ):
-                    print(row["body"])
+                from lingcore.home.state import context, database, local_inbox
+                from lingcore.integrations._profiles import principal_profile
+
+                ctx = context(principal_profile(profile, args.principal or "owner"))
+                if args.action == "retry":
+                    with database(ctx) as db:
+                        count = db.execute("DELETE FROM delivery_failures").rowcount
+                    print(f"Queued {count} deliveries for retry.")
+                else:
+                    for row in local_inbox(ctx):
+                        print(row["body"])
         return 0
     except KeyboardInterrupt:
         return 130

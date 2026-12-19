@@ -68,6 +68,9 @@ def _effective_tool_schemas(self: Agent) -> list[dict[str, Any]]:
     """
     authorized = self._authorized_tool_names()
 
+    if self.tool_ctx.options.get("_agenda_only_episodes"):
+        authorized = authorized - {"episode_read"}
+
     def schema_for(name: str) -> dict[str, Any]:
         return self.tools.get(name).schema_for(
             read_only=self._turn_read_only, authorized=authorized
@@ -180,6 +183,12 @@ async def _dispatch(
             if self.execution_budget is not None:
                 self.execution_budget.reserve_tool()
             try:
+                if (
+                    call.name == "episode_read"
+                    and self.tool_ctx.options.get("_agenda_only_episodes")
+                    and parent != "agenda_read"
+                ):
+                    raise ToolError("only agenda_read may look up scheduled context")
                 tool = self._resolve_tool(call.name, authorized=authorized)
                 if call.invalid_arguments is not None:
                     raise ToolError(
@@ -187,6 +196,21 @@ async def _dispatch(
                         "submit the call again with valid arguments"
                     )
                 args = tool.validate_args(call.arguments)
+                companion = (
+                    tool.policy.companion(call.arguments)
+                    if tool.policy.companion
+                    else None
+                )
+                if companion:
+                    required, raw = companion
+                    if (
+                        self._resolve_tool(required.name, authorized=authorized)
+                        is not required
+                    ):
+                        raise ToolError(f"incompatible provider for {required.name}")
+                    required.validate_args(raw)
+                    if self._turn_read_only:
+                        required.policy.validate_read_only(raw)
                 if self._turn_read_only:
                     tool.policy.validate_read_only(call.arguments)
             except Exception as e:
@@ -206,6 +230,11 @@ async def _dispatch(
                 )
             event = ToolCallEvent(call.id, call.name, call.arguments)
             decision = await self._hooks.before_tool(event)
+            if companion and (decision is None or decision.action != "deny"):
+                required, raw = companion
+                decision = await self._hooks.before_tool(
+                    ToolCallEvent(call.id, required.name, raw)
+                )
             if decision is not None and decision.action == "deny":
                 dispatch.close("denied", decision="deny", reason="plugin")
                 result = ToolResult(

@@ -113,6 +113,7 @@ async def test_scheduled_prompt_and_polled_condition_survive_restart(tmp_path):
     names = {t["function"]["name"] for t in llm.tool_schemas[0]}
     assert names == {
         "agenda_read",
+        "reminder_list",
         "home_status",
         "calendar_list",
         "task_list",
@@ -273,7 +274,7 @@ async def test_delivery_backs_off_per_destination_and_logs_render_failure(
     async def send(route, body, key):
         routes.append(route)
         if route == "telegram:11":
-            raise OSError("private transport detail")
+            raise ConnectionError("private transport detail")
 
     for identity, jobs in [
         ("telegram:11", [("text", "one"), ("text", "two")]),

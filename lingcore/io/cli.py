@@ -41,11 +41,13 @@ from lingcore.io._cli.editor import _completions as _completions
 from lingcore.io._cli.editor import _input_key_bindings as _input_key_bindings
 from lingcore.io._cli.editor import _InputCompleter as _InputCompleter
 from lingcore.io._cli.presentation import SessionSwitch as SessionSwitch
-from lingcore.io._cli.presentation import _stable_prefix as _stable_prefix
 from lingcore.io._cli.presentation import (
+    _MarkdownBuffer,
+    _Tail,
     _UsageTotals,
     _Working,
 )
+from lingcore.io._cli.presentation import _stable_prefix as _stable_prefix
 from lingcore.io._cli.presentation import rel_time as rel_time
 from lingcore.io._cli.presentation import session_table as session_table
 from lingcore.message import ToolCall, ToolResult, UserInput
@@ -79,8 +81,8 @@ class CLIFrontend:
         self._context_tokens = 0
         # Streamed reply text not yet committed to the scrollback (the block in
         # progress), and whether this reply segment has committed anything.
-        self._pending = ""
-        self._segment_text = ""
+        self._pending = _MarkdownBuffer()
+        self._segment_text: list[str] = []
         self._segment_open = False
         self._segment_committed = False
         # What the transcript printed last ("text", "tool", or None at turn
@@ -179,7 +181,7 @@ class CLIFrontend:
     @property
     def _rich_prompt(self) -> bool:
         """Use the prompt_toolkit editor (a real terminal on both ends)."""
-        return self._tty and self.console.is_terminal
+        return self._tty and self._interactive
 
     def _sessions(self) -> tuple[PromptSession[str], PromptSession[str]]:
         return terminal_input._sessions(self)
@@ -274,9 +276,9 @@ class CLIFrontend:
 
     # --- streamed reply -------------------------------------------------
 
-    def _reply_block(self, text: str, *, first: bool, tail: bool = False) -> Table:
+    def _reply_block(self, text: str | _Tail, *, first: bool) -> Table:
         """A reply block with the ``●`` marker gutter on a segment's first block."""
-        return rendering._reply_block(self, text, first=first, tail=tail)
+        return rendering._reply_block(self, text, first=first)
 
     def _open_segment(self) -> None:
         return rendering._open_segment(self)

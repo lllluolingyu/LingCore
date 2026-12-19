@@ -2,38 +2,56 @@
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import stat
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
-from typing import TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
 from lingcore.errors import ConfigError, ToolError
 from lingcore.paths import PathEscapeError, profile_file_directory
 from lingcore.tools import ToolContext
 
+if TYPE_CHECKING:
+    from lingcore.config import AgentProfile
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, title TEXT NOT NULL, due TEXT, done INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS calendar_feeds(name TEXT PRIMARY KEY, source TEXT NOT NULL, fetched REAL NOT NULL, payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS checkpoint(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS schedules(id TEXT PRIMARY KEY, kind TEXT NOT NULL, definition TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS outbox(key TEXT PRIMARY KEY, route TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL, delivered REAL);
+CREATE INDEX IF NOT EXISTS pending_notifications ON outbox(route, created, key) WHERE delivered IS NULL;
+CREATE INDEX IF NOT EXISTS local_notifications ON outbox(created DESC, key) WHERE route='local' AND delivered IS NOT NULL;
+CREATE INDEX IF NOT EXISTS delivered_notifications ON outbox(delivered) WHERE delivered IS NOT NULL;
 """
 
 
-# Additive extension for v1 stores. Older clients still see title, due and
-# done. A cancellation is also closed in that view.
+# Tables sharing the daily state transaction.
 _TASK_TABLES = """
 CREATE TABLE IF NOT EXISTS task_meta(
     task_id INTEGER PRIMARY KEY REFERENCES tasks(id), revision INTEGER NOT NULL,
     priority TEXT NOT NULL, cancelled INTEGER NOT NULL, calendar TEXT,
-    remind_at REAL, repeat_days INTEGER
+    remind_at REAL, repeat_days INTEGER, repeat_mode TEXT, reminder_days_before INTEGER, reminder_time TEXT, archived INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS task_reminders ON task_meta(remind_at) WHERE remind_at IS NOT NULL;
 CREATE TABLE IF NOT EXISTS task_history(
     task_id INTEGER REFERENCES tasks(id), revision INTEGER, changed_at REAL NOT NULL,
     action TEXT NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(task_id, revision)
+);
+CREATE TABLE IF NOT EXISTS sent_tasks(
+    task_id INTEGER PRIMARY KEY REFERENCES tasks(id), fired REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS delivery_parts(
+    key TEXT PRIMARY KEY REFERENCES outbox(key) ON DELETE CASCADE,
+    route TEXT NOT NULL, digest TEXT NOT NULL, sent INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inbox_state(
+    key TEXT PRIMARY KEY REFERENCES outbox(key) ON DELETE CASCADE,
+    read_at REAL, cleared INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS delivery_failures(
     key TEXT PRIMARY KEY REFERENCES outbox(key) ON DELETE CASCADE,
@@ -44,6 +62,15 @@ CREATE TABLE IF NOT EXISTS delivery_failures(
 
 # Seconds a connection waits for another writer (the home tick, an inbox read).
 BUSY_TIMEOUT = 5.0
+
+
+def context(profile: AgentProfile) -> ToolContext:
+    """Use the scoped profile's state paths for both the scheduler and inbox."""
+    return ToolContext(
+        profile.workspace_path(),
+        options=profile.tool_options,
+        profile_dir=getattr(profile, "_source_dir", None),
+    )
 
 
 def _enable_wal(conn: sqlite3.Connection) -> None:
@@ -107,10 +134,12 @@ def database(ctx: ToolContext) -> Iterator[sqlite3.Connection]:
                         "BEGIN IMMEDIATE;\n"
                         + _SCHEMA
                         + _TASK_TABLES
-                        + "\nPRAGMA user_version=1; COMMIT;"
+                        + "\nPRAGMA user_version=2; COMMIT;"
                     )
-                elif version != 1:
-                    raise ToolError(f"unsupported daily state schema version {version}")
+                elif version != 2:
+                    raise ToolError(
+                        f"unsupported daily state schema version {version}, use a fresh database"
+                    )
                 elif (
                     conn.execute(
                         "SELECT count(*) FROM sqlite_master WHERE type='table' "
@@ -119,7 +148,9 @@ def database(ctx: ToolContext) -> Iterator[sqlite3.Connection]:
                     != 3
                 ):
                     conn.executescript(
-                        "BEGIN IMMEDIATE;\n" + _TASK_TABLES + "\nCOMMIT;"
+                        "BEGIN IMMEDIATE;\n"
+                        + _TASK_TABLES
+                        + "\nPRAGMA user_version=2; COMMIT;"
                     )
                 conn.row_factory = sqlite3.Row
                 with conn:
@@ -129,16 +160,68 @@ def database(ctx: ToolContext) -> Iterator[sqlite3.Connection]:
 
 
 class Notification(TypedDict):
+    id: str
     created: float
     body: str
+    read_at: float | None
+
+
+def _public_id(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+_LOCAL = """FROM outbox o LEFT JOIN inbox_state i USING(key)
+    WHERE route='local' AND delivered IS NOT NULL AND coalesce(i.cleared,0)=0"""
+
+
+def inbox_page(ctx: ToolContext) -> tuple[list[Notification], int]:
+    """One snapshot of the latest visible local messages and total unread."""
+    with database(ctx) as db:
+        db.execute("BEGIN")
+        unread = db.execute(
+            "SELECT count(*) " + _LOCAL + " AND read_at IS NULL"
+        ).fetchone()[0]
+        rows = db.execute(
+            "SELECT o.key,created,body,read_at "
+            + _LOCAL
+            + " ORDER BY created DESC,o.key LIMIT 100"
+        )
+        return [
+            Notification(
+                id=_public_id(row["key"]),
+                created=row["created"],
+                body=row["body"],
+                read_at=row["read_at"],
+            )
+            for row in rows
+        ], unread
 
 
 def local_inbox(ctx: ToolContext) -> list[Notification]:
-    """The last 100 delivered local notifications in this principal's store."""
+    return inbox_page(ctx)[0]
+
+
+def mark_inbox(
+    ctx: ToolContext, notification_id: str | None, *, clear: bool = False
+) -> int:
+    """Hide or acknowledge local deliveries without erasing delivery receipts."""
     with database(ctx) as db:
-        return [
-            {"created": row["created"], "body": row["body"]}
-            for row in db.execute(
-                "SELECT created,body FROM outbox WHERE route='local' AND delivered IS NOT NULL ORDER BY created DESC,key LIMIT 100"
-            )
-        ]
+        db.create_function("public_id", 1, _public_id, deterministic=True)
+        return db.execute(
+            """INSERT INTO inbox_state(key,read_at,cleared)
+               SELECT o.key,coalesce(i.read_at,?),? """
+            + _LOCAL
+            + """ AND (? IS NULL OR public_id(o.key)=?)
+               ON CONFLICT(key) DO UPDATE SET read_at=excluded.read_at,cleared=excluded.cleared""",
+            (time.time(), int(clear), notification_id, notification_id),
+        ).rowcount
+
+
+def inbox_status(ctx: ToolContext) -> tuple[int, int, float | None, int | None]:
+    """Cheap change detection without reading notification bodies."""
+    with database(ctx) as db:
+        total, unread, latest, row_id = db.execute(
+            "SELECT count(*),count(*) FILTER(WHERE read_at IS NULL),max(delivered),max(o.rowid) "
+            + _LOCAL
+        ).fetchone()
+        return total, unread, latest, row_id

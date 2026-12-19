@@ -38,6 +38,7 @@ from lingcore.core_memory import (
 )
 from lingcore.errors import ConfigError, ToolError
 from lingcore.paths import PathEscapeError
+from lingcore.search_text import search_text
 from lingcore.tools import ToolContext, ToolPolicy, tool
 
 # The installed package root — writing memory there is forbidden.
@@ -211,14 +212,14 @@ def _read(args: MemoryArgs, text: str, ctx: ToolContext) -> str:
         end = args.offset + 4000
         more = f"\nContinue with offset={end}." if end < len(item.text) else ""
         return f"## {item.key}\n{item.text[args.offset : end]}{more}"
-    query = (args.query or "").strip().casefold()
+    query = search_text(args.query or "").strip()
     if args.query is not None and not query:
         raise ToolError("give a nonempty query or omit it")
     matches = [
         e
         for e in active_entries(text, today)
         if e.key is not None
-        and (query in e.key.casefold() or query in e.text.casefold())
+        and (query in search_text(e.key) or query in search_text(e.text))
     ]
     if not matches:
         return "(no matching entries)" if query else "(memory is empty)"
