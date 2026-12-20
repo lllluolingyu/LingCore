@@ -79,12 +79,7 @@ def _is_blocked_ip(
 
 
 async def _resolve_ips(host: str, port: int) -> list[str]:
-    """Resolve *host* to its IP literals.
-
-    getaddrinfo also parses numeric literals — decimal/hex/octal IPv4 and IPv6 —
-    so this is what closes encoding-based bypasses (e.g. http://2130706433/ for
-    127.0.0.1); those never reach the network. Real hostnames do a DNS lookup.
-    """
+    """Resolve a hostname or numeric literal to its IP addresses."""
     loop = asyncio.get_running_loop()
     try:
         infos = await asyncio.wait_for(
@@ -181,6 +176,13 @@ async def _vet_url(
 
     port = 443 if parsed.scheme == "https" else 80
     pinned: str | None = None
+    # Darwin getaddrinfo and inet_aton can disagree on leading zeroes.
+    # Normalize numeric IPv4 before policy checks and pin that same address.
+    if re.fullmatch(r"[0-9][0-9a-fx.]*", host):
+        try:
+            host = socket.inet_ntoa(socket.inet_aton(host))
+        except OSError:
+            pass  # A hostname can also start with a digit.
     for addr in await _resolve_ips(host, port):
         try:
             ip = ipaddress.ip_address(addr)

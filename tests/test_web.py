@@ -21,13 +21,13 @@ def ctx(tmp_path):
 def fake_dns(monkeypatch):
     """Resolve hosts deterministically so tests never touch real DNS.
 
-    Numeric IP literals (including decimal/hex/octal) are resolved by the real
-    resolver — which never hits the network for them — so the literal-bypass
-    tests exercise the production code path. Named hosts use a fixed mapping.
+    The policy normalizes numeric IPv4 before resolution. Named hosts use a
+    fixed mapping and numeric literals use the local resolver.
     """
     import socket as _socket
 
     names = {
+        "localhost": ["127.0.0.1", "::1"],
         "example.com": ["93.184.216.34"],
         "private.example": ["10.0.0.5"],
         # What a TUN-mode fake-IP proxy (Clash/mihomo, Surge) hands out.
@@ -37,7 +37,9 @@ def fake_dns(monkeypatch):
     async def _fake(host: str, port: int) -> list[str]:
         if host in names:
             return names[host]
-        infos = _socket.getaddrinfo(host, port, proto=_socket.IPPROTO_TCP)
+        infos = _socket.getaddrinfo(
+            host, port, proto=_socket.IPPROTO_TCP, flags=_socket.AI_NUMERICHOST
+        )
         return [info[4][0].split("%", 1)[0] for info in infos]
 
     monkeypatch.setattr("lingcore.tools.builtin.web._resolve_ips", _fake)
@@ -229,6 +231,14 @@ async def test_fetch_rejects_private_or_credentialed_urls(ctx, url):
 async def test_fetch_rejects_alt_encoded_loopback(ctx, url):
     with pytest.raises(ToolError, match="private/local"):
         await fetch_url(FetchArgs(url=url), ctx)
+
+
+async def test_fetch_normalizes_numeric_ipv4_before_resolution(ctx, monkeypatch):
+    resolver = AsyncMock(return_value=["127.0.0.1"])
+    monkeypatch.setattr("lingcore.tools.builtin.web._resolve_ips", resolver)
+    with pytest.raises(ToolError, match="private/local"):
+        await fetch_url(FetchArgs(url="http://0177.0.0.1/"), ctx)
+    resolver.assert_awaited_once_with("127.0.0.1", 80)
 
 
 async def test_fetch_rejects_dns_resolving_to_private(ctx):
