@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -70,10 +71,18 @@ def copied_suite(
     return tmp_path / "suite.yaml"
 
 
+@pytest.mark.parametrize("aliased_temp", [False, True])
 async def test_local_fixture_runs_with_fake_client_and_fresh_state(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, aliased_temp
 ):
     example_env(monkeypatch)
+    if aliased_temp:
+        # macOS can expose TMPDIR through /var, an alias for /private/var.
+        root = tmp_path / "scratch"
+        root.mkdir()
+        alias = tmp_path / "tmp-alias"
+        alias.symlink_to(root, target_is_directory=True)
+        monkeypatch.setattr(tempfile, "tempdir", str(alias))
     seen_workspaces = []
 
     class CheckingClient(FakeLLMClient):

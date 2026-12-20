@@ -436,7 +436,11 @@ async def candidate_identity(
         )
         for name in sorted(required_environment_names(profile))
     ]
-    with tempfile.TemporaryDirectory(prefix="lingcore-identity-") as temporary:
+    # macOS normally points TMPDIR through /var -> /private/var. Canonicalize
+    # the system temp root before creating the confined state directory.
+    with tempfile.TemporaryDirectory(
+        prefix="lingcore-identity-", dir=Path(tempfile.gettempdir()).resolve()
+    ) as temporary:
         measured = profile.model_copy(deep=True)
         measured.workspace = str(Path(temporary) / "workspace")
         measured.tracing = measured.tracing.model_copy(update={"enabled": False})

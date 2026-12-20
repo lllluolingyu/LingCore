@@ -116,7 +116,7 @@ async def _trial(
     case = next(c for c in resolved.cases if c.id == spec.case_id)
     execution_id = str(uuid4())
     result_dir = destination / execution_id
-    scratch = Path(tempfile.gettempdir()) / ("lingcore-eval-" + execution_id)
+    scratch = Path(tempfile.gettempdir()).resolve() / ("lingcore-eval-" + execution_id)
     plan_digest = value_digest(identity_body(plan))
     trial = jobs.TrialRecord(
         **spec.model_dump(),

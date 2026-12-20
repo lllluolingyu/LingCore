@@ -206,7 +206,7 @@ async def run_trial(
     task = next(t for t in plan.source.tasks if t.id == spec.case_id)
     execution_id = str(uuid4())
     root = destination / execution_id
-    scratch = Path(tempfile.gettempdir()) / ("lingcore-eval-" + execution_id)
+    scratch = Path(tempfile.gettempdir()).resolve() / ("lingcore-eval-" + execution_id)
     plan_digest = value_digest(identity_body(plan))
     await finish_io(
         write_json,
