@@ -50,6 +50,35 @@ def test_every_template_file_is_packaged_into_the_wheel():
             assert (root / source).is_file(), source
 
 
+def test_daily_siwc_keeps_keyed_provider_settings_separate(tmp_path, monkeypatch):
+    root = initialize_profile("daily", destination=tmp_path / "daily")
+    monkeypatch.setenv("LINGCORE_DAILY_BACKEND", "openai")
+    keyed = (
+        "LINGCORE_MODEL=original\n"
+        "LINGCORE_BASE_URL=https://example.org/v1\n"
+        "LINGCORE_API_KEY_ENV=EXAMPLE_KEY\n"
+        "LINGCORE_SEARCH_PROVIDER=deepseek\n"
+    )
+    env = root / ".env"
+    env.write_text(keyed)
+    previous = AgentProfile.load(root)
+    assert previous.llm.model == "original"
+    assert previous.llm.api_key_env == "EXAMPLE_KEY"
+    assert previous.llm.sampling.as_kwargs() == {"temperature": 0.6}
+    env.write_text(
+        keyed + "LINGCORE_DAILY_BACKEND=openai-siwc\n"
+        "LINGCORE_SIWC_MODEL=gpt-6.3-astra\n"
+        "LINGCORE_REASONING_EFFORT=xhigh\n"
+    )
+    active = AgentProfile.load(root)
+    assert active.llm.backend == "openai-siwc"
+    assert active.llm.base_url == "https://api.openai.com/v1"
+    assert active.llm.api_key_env is None
+    assert active.llm.model == "gpt-6.3-astra"
+    assert active.llm.sampling.as_kwargs() == {"reasoning": {"effort": "xhigh"}}
+    assert active.model_dump(exclude={"llm"}) == previous.model_dump(exclude={"llm"})
+
+
 async def test_daily_ships_its_slash_commands(tmp_path, monkeypatch):
     from lingcore.agent import Agent
     from tests.fakes import FakeLLMClient

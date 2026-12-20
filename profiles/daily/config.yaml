@@ -1,6 +1,6 @@
-# LingCore general daily-assistant profile (keyed provider).
+# LingCore general daily-assistant profile (API key or Sign in with ChatGPT).
 # Secrets never live here — api_key_env only *names* the env var holding the key.
-# Copy .env.example to .env for local configuration.
+# Copy .env.example to .env to choose a provider locally.
 #
 # A general-purpose everyday assistant: research, planning, note-taking,
 # keeping your calendar, and remembering your preferences across sessions.
@@ -16,21 +16,25 @@ home:
 workspace: ${LINGCORE_WORKSPACE:-}
 
 llm:
-  model: ${LINGCORE_MODEL:-deepseek-flash}
-  base_url: ${LINGCORE_BASE_URL:-https://api.deepseek.com}
-  api_key_env: ${LINGCORE_API_KEY_ENV:-DEEPSEEK_API_KEY}
-  # Modality registration: attachment kinds the model accepts natively as
-  # content parts. DeepSeek V4.1 Flash takes images and files, so both are
-  # registered (this is also the default when the key is omitted). For a
-  # text-only model set `modalities: []` — attached images/PDFs then degrade
-  # to text via media_fallback below instead of erroring mid-turn.
-  modalities: [image, file]
-  # DeepSeek thinking mode: keep each reply's streamed reasoning_content and
-  # send it back on later requests — the API rejects (400) a tool-bearing
-  # request whose earlier assistant messages omit it.
-  preserve_reasoning: true
-  sampling:
-    temperature: 0.6
+  select: ${LINGCORE_DAILY_BACKEND:-openai}
+  options:
+    openai:
+      model: ${LINGCORE_MODEL:-deepseek-flash}
+      base_url: ${LINGCORE_BASE_URL:-https://api.deepseek.com}
+      api_key_env: ${LINGCORE_API_KEY_ENV:-DEEPSEEK_API_KEY}
+      # For a text-only model, use modalities: [] and the fallback below.
+      modalities: [image, file]
+      # DeepSeek thinking mode requires replay of reasoning on tool turns.
+      preserve_reasoning: true
+      sampling:
+        temperature: 0.6
+    openai-siwc:
+      backend: openai-siwc
+      model: ${LINGCORE_SIWC_MODEL:-gpt-6.3-astra}
+      modalities: [image, file]
+      sampling:
+        reasoning:
+          effort: ${LINGCORE_REASONING_EFFORT:-medium}
 
 # Experimental: polish completed replies with a separate model request.
 # These settings are independent of llm above; defaults use the same provider.

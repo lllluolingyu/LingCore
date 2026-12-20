@@ -52,6 +52,30 @@ def test_load_valid_profile(tmp_path, monkeypatch):
     assert prof.loop.max_iters == 5
 
 
+def test_llm_selection_expands_only_selected_settings(tmp_path, monkeypatch):
+    monkeypatch.delenv("UNUSED_LLM_MODEL", raising=False)
+    path = _write(
+        tmp_path,
+        """
+llm:
+  select: ${TEST_PROVIDER:-first}
+  options:
+    first:
+      model: test
+    second:
+      model: ${UNUSED_LLM_MODEL}
+""",
+    )
+    monkeypatch.delenv("TEST_PROVIDER", raising=False)
+    assert AgentProfile.load(path).llm.model == "test"
+    monkeypatch.setenv("TEST_PROVIDER", "invalid")
+    with pytest.raises(ConfigError, match="llm.select"):
+        AgentProfile.load(path)
+    monkeypatch.setenv("TEST_PROVIDER", "second")
+    with pytest.raises(ConfigError, match="UNUSED_LLM_MODEL"):
+        AgentProfile.load(path)
+
+
 @pytest.mark.parametrize(
     "backend, expected_url",
     [
