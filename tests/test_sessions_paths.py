@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import pytest
@@ -10,6 +9,7 @@ import pytest
 from lingcore.config import AgentProfile, LLMCfg
 from lingcore.errors import ConfigError
 from lingcore.message import Message
+from lingcore.profiles import initialize_profile
 from lingcore.sessions import (
     new_session_id,
     open_store,
@@ -85,8 +85,8 @@ def test_bundled_profiles_live_outside_package_and_persist(tmp_path: Path):
 
     repo_profiles = Path(__file__).parent.parent / "profiles"
     assert not repo_profiles.resolve().is_relative_to(sessions_mod._PACKAGE_DIR)
-    copy = tmp_path / "daily"
-    shutil.copytree(repo_profiles / "daily", copy)
+    # Copy only the shipped template, never a user's .env or live Home socket.
+    copy = initialize_profile("daily", destination=tmp_path / "daily")
     store, notice = open_store(AgentProfile.load(copy))
     assert store is not None and notice is None
     store.close()

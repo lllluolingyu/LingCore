@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -14,14 +16,35 @@ from lingcore.superagent.core.models import State
 
 T = TypeVar("T")
 U = TypeVar("U")
+_PROC_FD = Path("/proc/self/fd")
 
 
 class SuperagentStore:
     def __init__(self, path: Path) -> None:
         self.path = path
-        self._directory_context = confined_directory(path.parent, ".", create=True)
-        self._directory = self._directory_context.__enter__()
-        for name in (path.name, path.name + "-wal", path.name + "-shm"):
+        self.lock = threading.Lock()
+        with ExitStack() as resources:
+            self._directory = resources.enter_context(confined_directory(path.parent))
+            self.conn = self._connect(path.name)
+            resources.callback(self.conn.close)
+            self._check_directory()
+            self._initialize()
+            self._resources = resources.pop_all()
+        self._cached: State | None = None
+        self._version: int | None = None
+
+    def _check_directory(self) -> None:
+        self._directory.ensure_anchored()
+        # SQLite also opens sidecars by pathname. Check that the original
+        # directory is still reachable before using that path.
+        if not os.path.samestat(
+            self._directory.path.lstat(), os.fstat(self._directory._fd)
+        ):
+            raise ValueError("superagent database directory changed")
+
+    def _connect(self, filename: str) -> sqlite3.Connection:
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            name = filename + suffix
             if (
                 self._directory.entry_exists(name)
                 and self._directory.regular_size(name) is None
@@ -29,13 +52,20 @@ class SuperagentStore:
                 raise ValueError(
                     "superagent database and sidecars must be regular files"
                 )
-        if not self._directory.entry_exists(path.name):
-            with self._directory.open_exclusive(path.name, mode=0o600):
+        if not self._directory.entry_exists(filename):
+            with self._directory.open_exclusive(filename, mode=0o600):
                 pass
-        self.conn = sqlite3.connect(
-            f"/proc/self/fd/{self._directory._fd}/{path.name}", check_same_thread=False
+        # macOS has no procfs directory aliases. Use the validated absolute
+        # path there and open only the file we already created or checked.
+        parent = self._directory.path
+        if _PROC_FD.is_dir():
+            parent = _PROC_FD / str(self._directory._fd)
+        self._check_directory()
+        return sqlite3.connect(
+            (parent / filename).as_uri() + "?mode=rw", uri=True, check_same_thread=False
         )
-        self.lock = threading.Lock()
+
+    def _initialize(self) -> None:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA busy_timeout=5000")
         self.conn.execute(
@@ -53,8 +83,6 @@ class SuperagentStore:
                 f"CREATE TABLE IF NOT EXISTS {table} (id TEXT PRIMARY KEY,payload TEXT NOT NULL)"
             )
         self.conn.commit()
-        self._cached: State | None = None
-        self._version: int | None = None
 
     def _load(self) -> State:
         version = self.conn.execute("PRAGMA data_version").fetchone()[0]
@@ -66,12 +94,12 @@ class SuperagentStore:
 
     def read(self) -> State:
         with self.lock:
-            self._directory.ensure_anchored()
+            self._check_directory()
             return self._load().model_copy(deep=True)
 
     def transact(self, factory: Callable[[State], U], command: Callable[[U], T]) -> T:
         with self.lock, self.conn:
-            self._directory.ensure_anchored()
+            self._check_directory()
             self.conn.execute("BEGIN IMMEDIATE")
             before = self._load()
             state = before.model_copy(deep=True)
@@ -105,8 +133,7 @@ class SuperagentStore:
             return result
 
     def close(self) -> None:
-        self.conn.close()
-        self._directory_context.__exit__(None, None, None)
+        self._resources.close()
 
 
 def _tables(state: State) -> dict[str, dict[str, Any]]:
