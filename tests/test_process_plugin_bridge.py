@@ -6,6 +6,7 @@ import asyncio
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -29,16 +30,20 @@ from tests.support.process_plugin import host_launcher as host_launcher
 
 
 @pytest.mark.parametrize(
-    ("sandbox", "message"),
+    ("host", "sandbox", "message"),
     [
-        ({"backend": "bubblewrap", "network": True}, "network off"),
-        ({**OCI, "network": True}, "network off"),
-        (WINDOWS_OCI, "Linux containers on a Linux host"),
+        ("linux", {"backend": "bubblewrap", "network": True}, "network off"),
+        ("linux", {**OCI, "network": True}, "network off"),
+        ("linux", WINDOWS_OCI, "Linux containers on a Linux host"),
+        ("darwin", OCI, "Linux containers on a Linux host"),
     ],
 )
 async def test_port_is_refused_where_it_cannot_be_bridged(
-    tmp_path, host_launcher, sandbox, message
+    tmp_path, host_launcher, host, sandbox, message, monkeypatch
 ):
+    from lingcore.bundled_plugins.process import actions
+
+    monkeypatch.setattr(actions, "sys", SimpleNamespace(platform=host))
     ctx, hooks, asked = make_ctx(tmp_path)
     ctx.options["process"] = {"sandbox": sandbox}
     with pytest.raises(ToolError, match=message):

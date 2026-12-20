@@ -100,7 +100,9 @@ async def test_cli_restores_draft_and_cursor_after_monitor_interrupt(monkeypatch
 
     cli = CLIFrontend()
     cli._tty = True
-    cli.console = Console(file=StringIO(), force_terminal=True)
+    cli.console = Console(
+        file=StringIO(), force_terminal=True, _environ={"TERM": "xterm"}
+    )
     with create_pipe_input() as pipe:
         editor = PromptSession(
             input=pipe, output=DummyOutput(), key_bindings=_input_key_bindings()
@@ -250,7 +252,9 @@ async def test_cli_sends_a_message_accepted_just_before_a_monitor_wakeup(
 
     cli = CLIFrontend()
     cli._tty = True
-    cli.console = Console(file=StringIO(), force_terminal=True)
+    cli.console = Console(
+        file=StringIO(), force_terminal=True, _environ={"TERM": "xterm"}
+    )
     with create_pipe_input() as pipe:
         editor = PromptSession(
             input=pipe, output=DummyOutput(), key_bindings=_input_key_bindings()

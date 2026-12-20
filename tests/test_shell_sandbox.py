@@ -7,6 +7,7 @@ import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
@@ -188,6 +189,8 @@ async def test_bubblewrap_launcher_never_receives_guest_variable_names(
 ):
     import lingcore.sandbox as sandbox_module
 
+    # The launcher is simulated, including its Linux host requirement.
+    monkeypatch.setattr(sandbox_module, "sys", SimpleNamespace(platform="linux"))
     captured_argv: tuple[str, ...] = ()
     captured_environment: Mapping[str, str] = {}
 
@@ -223,6 +226,16 @@ async def test_bubblewrap_launcher_never_receives_guest_variable_names(
     assert len(aliases) == 1
     assert captured_environment[aliases[0]] == "/workspace/host-loader-escape.so"
     assert "/workspace/host-loader-escape.so" not in captured_argv
+
+
+async def test_bubblewrap_rejects_non_linux_host(tmp_path, monkeypatch):
+    import lingcore.sandbox as sandbox_module
+
+    monkeypatch.setattr(sandbox_module, "sys", SimpleNamespace(platform="darwin"))
+    with pytest.raises(ToolError, match="only on Linux"):
+        await sandbox_module._launch_bubblewrap(
+            "true", tmp_path, BubblewrapSandbox(backend="bubblewrap"), {}
+        )
 
 
 def test_watchdog_uses_isolated_known_script(monkeypatch):

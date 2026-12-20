@@ -14,6 +14,12 @@ from tests.support.harbor_evaluation import harbor_plan as harbor_plan
 from tests.support.harbor_evaluation import trusted_release as trusted_release
 
 
+@pytest.fixture
+def native_benchmark(monkeypatch):
+    """The synthetic benchmark requires native x86 execution to award a score."""
+    monkeypatch.setattr("platform.machine", lambda: "x86_64")
+
+
 def test_bundled_terminal_bench_release():
     from lingcore.evaluation.harbor.provenance import release_manifest
 
@@ -142,7 +148,9 @@ async def test_benchmark_refuses_modified_policy(harbor_plan, trusted_release, c
     assert exc.value.diagnostic.code == "benchmark_policy"
 
 
-async def test_complete_benchmark_and_regrade_eligibility(harbor_plan, trusted_release):
+async def test_complete_benchmark_and_regrade_eligibility(
+    harbor_plan, trusted_release, native_benchmark
+):
     from lingcore.evaluation.regrade import regrade
 
     benchmark_suite(harbor_plan)
@@ -168,8 +176,22 @@ async def test_complete_benchmark_and_regrade_eligibility(harbor_plan, trusted_r
     assert graded["benchmark_eligibility"]["reasons"] == ["regraded"]
 
 
-async def test_benchmark_credentials_can_be_supplied_after_resolve(
+async def test_emulated_benchmark_withholds_score(
     harbor_plan, trusted_release, monkeypatch
+):
+    monkeypatch.setattr("platform.machine", lambda: "arm64")
+    benchmark_suite(harbor_plan)
+    _, path, bridge = await frozen(harbor_plan)
+    _, report = await run_locked(
+        path, path.parent / "jobs", bridge=bridge, client_factory=client()
+    )
+    assert report["complete"] and not report["benchmark_compatible"]
+    assert report["benchmark_score"] is None
+    assert report["benchmark_eligibility"]["reasons"] == ["emulated_platform"]
+
+
+async def test_benchmark_credentials_can_be_supplied_after_resolve(
+    harbor_plan, trusted_release, native_benchmark, monkeypatch
 ):
     benchmark_suite(harbor_plan)
     monkeypatch.delenv("FIXTURE_API_KEY")
@@ -193,7 +215,7 @@ async def test_benchmark_credentials_can_be_supplied_after_resolve(
 
 
 async def test_runner_diagnostic_withholds_benchmark_until_resume(
-    harbor_plan, trusted_release, monkeypatch
+    harbor_plan, trusted_release, native_benchmark, monkeypatch
 ):
     from lingcore.evaluation import jobs
 
