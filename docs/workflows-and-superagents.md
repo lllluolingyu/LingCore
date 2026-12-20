@@ -76,8 +76,9 @@ host to retain and hash bounded copies.
   uses a bounded metadata copy without repository configuration or helpers.
   Tracked symlinks are skipped and reported at capture. Symlinks created by a worker
   explicitly fail patch finalization. Unborn Git repositories are supported.
-  Confined snapshot Git operations require Linux procfs; unsupported platforms
-  fail closed. Non-Git workspaces use a confined
+  On Linux, Git opens snapshot directories through procfs. On macOS, a child
+  process enters the opened directory by file descriptor before starting Git.
+  Unsupported platforms fail closed. Non-Git workspaces use a confined
   copy. Patches are never auto-applied.
 - `scratch`: an empty retained worker directory.
 - `ticket`: host-only persistent superagent workspace.

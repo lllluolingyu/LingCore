@@ -8,6 +8,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
@@ -28,6 +29,14 @@ def safe_id(value: str) -> str:
     return value
 
 
+def _check_git_directory(directory: ConfinedDirectory) -> None:
+    directory.ensure_anchored()
+    # The macOS child uses the descriptor for cwd, but Git may resolve
+    # absolute paths internally, particularly for a separate work tree.
+    if not os.path.samestat(directory.path.lstat(), os.fstat(directory._fd)):
+        raise ToolError("snapshot Git directory changed")
+
+
 def git(
     directory: Path,
     *args: str,
@@ -35,8 +44,11 @@ def git(
     cap: int = 268435456,
     worktree: Path | None = None,
 ) -> bytes:
-    if not Path("/proc/self/fd").is_dir():
-        raise ToolError("confined snapshot Git operations require Linux procfs")
+    darwin = sys.platform == "darwin"
+    if not darwin and not Path("/proc/self/fd").is_dir():
+        raise ToolError(
+            "confined snapshot Git operations require macOS or Linux procfs"
+        )
     env = {
         "PATH": os.defpath,
         "HOME": str(directory),
@@ -60,17 +72,35 @@ def git(
     ):
         # Keep cwd pinned even if a sibling replaces a pathname. No shell,
         # inherited credentials, global Git config, hooks, or network protocols.
-        opened.ensure_anchored()
+        _check_git_directory(opened)
+        cwd = None if darwin else f"/proc/self/fd/{opened._fd}"
         if args[0] not in {"clone", "init"}:
-            env["GIT_DIR"] = f"/proc/self/fd/{opened._fd}/.git"
-            env["GIT_WORK_TREE"] = f"/proc/self/fd/{opened._fd}"
+            env["GIT_DIR"] = ".git" if darwin else f"{cwd}/.git"
+            env["GIT_WORK_TREE"] = cwd or "."
         descriptors = [opened._fd]
+        source = None
         if worktree is not None:
             source = stack.enter_context(confined_directory(worktree, "."))
-            env["GIT_WORK_TREE"] = f"/proc/self/fd/{source._fd}"
+            _check_git_directory(source)
+            env["GIT_WORK_TREE"] = (
+                str(source.path) if darwin else f"/proc/self/fd/{source._fd}"
+            )
             descriptors.append(source._fd)
+        launcher = []
+        if darwin:
+            # Keep directory changes out of the threaded parent. The isolated
+            # child switches directories by descriptor, then replaces itself.
+            launcher = [
+                sys.executable,
+                "-I",
+                "-S",
+                str(Path(__file__).with_name("_git_child.py")),
+                str(opened._fd),
+                str(source._fd if source else -1),
+            ]
         proc = subprocess.run(
             [
+                *launcher,
                 "git",
                 "-c",
                 "core.hooksPath=/dev/null",
@@ -80,7 +110,7 @@ def git(
                 "protocol.file.allow=always",
                 *args,
             ],
-            cwd=f"/proc/self/fd/{opened._fd}",
+            cwd=cwd,
             pass_fds=tuple(descriptors),
             env=env,
             input=data,
@@ -88,7 +118,9 @@ def git(
             stderr=subprocess.PIPE,
             timeout=60,
         )
-        opened.ensure_anchored()
+        _check_git_directory(opened)
+        if source is not None:
+            _check_git_directory(source)
         if proc.returncode:
             raise ToolError(f"workspace git operation failed ({args[0]})")
         if output.tell() > cap:

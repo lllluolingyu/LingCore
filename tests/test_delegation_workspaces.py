@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
+import sys
+from types import SimpleNamespace
 
 import pytest
 
+from lingcore.delegation import workspaces
 from lingcore.delegation.config import WorkspaceConfig
 from lingcore.delegation.workspaces import WorkspaceManager, git
 from lingcore.errors import ToolError
@@ -15,6 +19,42 @@ def checkout(path):
     (path / "tracked").write_text("base\n")
     git(path, "add", "-A")
     git(path, "commit", "-m", "base")
+
+
+def test_macos_child_uses_the_open_repository_and_separate_tree(tmp_path, monkeypatch):
+    # Exercise the real fchdir/exec path on Linux CI as well as macOS.
+    monkeypatch.setattr(
+        workspaces, "sys", SimpleNamespace(platform="darwin", executable=sys.executable)
+    )
+    repository = tmp_path / "host baseline"
+    checkout(repository)
+    tree = tmp_path / "other tree"
+    tree.mkdir()
+    (tree / "tracked").write_text("separate\n")
+    assert b"+separate" in git(repository, "diff", "HEAD", worktree=tree)
+    assert git(repository, "diff", "HEAD") == b""
+
+
+def test_macos_child_refuses_a_replaced_worktree(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        workspaces, "sys", SimpleNamespace(platform="darwin", executable=sys.executable)
+    )
+    repository = tmp_path / "baseline"
+    checkout(repository)
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    run = subprocess.run
+
+    def replace_before_launch(*args, **kwargs):
+        tree.rename(tmp_path / "old")
+        tree.mkdir()
+        result = run(*args, **kwargs)
+        assert result.returncode != 0
+        return result
+
+    monkeypatch.setattr(subprocess, "run", replace_before_launch)
+    with pytest.raises(ToolError, match="directory changed"):
+        git(repository, "add", "-A", worktree=tree)
 
 
 def test_snapshot_carries_dirty_input_but_patch_only_contains_worker_edits(tmp_path):
