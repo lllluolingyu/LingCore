@@ -5,6 +5,8 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-20
+
 ### Breaking changes
 
 - Daily state uses schema 2 and requires a fresh database per principal.
@@ -65,6 +67,10 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ### Fixed
 
+- Git snapshot capture and worker patches now work on macOS. Git enters
+  the opened repository directory in an isolated child process.
+- `fetch_url` normalizes numeric IPv4 addresses before checking the
+  network policy so macOS and Linux agree on addresses with leading zeros.
 - Superagent databases and the LingChat approval panel now open on macOS
   and other supported platforms without Linux procfs.
 - Offline evaluation accepts the standard macOS temporary directory even
@@ -915,7 +921,8 @@ Notable user-facing changes to LingCore are documented here. The project uses
 - The `v0.1.0` tag still reports `0.0.1` in both the package metadata and
   `lingcore.__version__`.
 
-[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.7.4...HEAD
+[0.7.4]: https://github.com/lllluolingyu/LingCore/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/lllluolingyu/LingCore/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/lllluolingyu/LingCore/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/lllluolingyu/LingCore/compare/v0.7.0...v0.7.1
