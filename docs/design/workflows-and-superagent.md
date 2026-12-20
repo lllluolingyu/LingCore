@@ -1185,7 +1185,7 @@ existing wording feature.
 
 ## 9. Invariant amendments
 
-Text to add to `CLAUDE.md` as each phase lands.
+Text to add to [AGENTS.md](../../AGENTS.md) as each phase lands.
 
 **New 19. Delegation never widens authority.** A worker's ceiling is
 `role.tools ∩ the delegating call's batch authorization snapshot ∩ requested

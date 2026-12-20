@@ -5,11 +5,11 @@ dynamic = ["version"]
 description = "A lightweight, config-driven async agent framework"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { file = "LICENSE" }
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE", "NOTICE", "LICENSES/Apache-2.0.txt"]
 keywords = ["ai", "agents", "llm", "openai", "tool-calling"]
 classifiers = [
     "Development Status :: 3 - Alpha",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -32,8 +32,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# pymupdf is AGPL-3.0 (LingCore is Apache-2.0): kept out of the base install on
-# purpose. Only the pdf2md tool / PDF modality fallback need it.
+# PyMuPDF is AGPL-3.0. Only the pdf2md tool and PDF modality fallback need it.
 pdf = ["pymupdf==1.27.2.3"]
 telegram = ["python-telegram-bot[rate-limiter,webhooks]==22.8"]
 lark = ["lark-channel-sdk==1.4.0"]

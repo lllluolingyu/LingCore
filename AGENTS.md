@@ -1,6 +1,7 @@
-# CLAUDE.md
+# AGENTS.md
 
-Guidance for Claude Code when working in this repository.
+Guidance for coding agents working in LingCore. If this file is truncated,
+read the Invariants and Conventions sections below before making changes.
 
 ## What LingCore is
 

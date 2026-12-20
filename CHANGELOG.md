@@ -23,6 +23,8 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ### Added
 
+- Daily can switch between an API key and Sign in with ChatGPT through
+  `LINGCORE_DAILY_BACKEND` in its local `.env`.
 - [Daily Home](docs/daily-home.md) adds task and schedule reminders in
   agendas, keyword searches across closed sessions, episode aliases, task
   archiving, recurring alerts and a single approval for a task with a reason.
@@ -49,6 +51,9 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ### Changed
 
+- LingCore and its Harbor bridge now use the
+  [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). See [NOTICE](NOTICE)
+  for earlier Apache-2.0 grants.
 - The CLI loads providers on demand and incrementally parses streaming
   Markdown. Basic terminals and pipes retain line-oriented input.
 
@@ -60,6 +65,10 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ### Fixed
 
+- Superagent databases and the LingChat approval panel now open on macOS
+  and other supported platforms without Linux procfs.
+- Offline evaluation accepts the standard macOS temporary directory even
+  when its path includes a symlink.
 - Forgetting a preference refreshes affected snapshots on their next use,
   including after resume or fork. Temporary read failures preserve the
   saved snapshot, and warnings clear when the file fits again.

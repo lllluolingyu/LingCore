@@ -216,6 +216,9 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 
+# macOS Finder metadata
+.DS_Store
+
 ## LingChat
 /LingChat/
 style.css

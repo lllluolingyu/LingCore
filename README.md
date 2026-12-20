@@ -151,9 +151,8 @@ are copied atomically and never overwrite an existing profile. Use
 the installed default with, for example, `lingcore profile init frontend --name coding`.
 
 PDF text extraction (the `pdf2md` tool and the automatic PDF→text fallback)
-needs PyMuPDF, which is AGPL-3.0 while LingCore is Apache-2.0 — so it ships as
-an optional extra rather than a base dependency. A dev clone already gets it
-via `uv sync` (dev group); a plain install opts in with:
+needs PyMuPDF, an optional dependency licensed under AGPL-3.0. The dev group
+includes it with `uv sync`. For a plain install, enable the PDF extra.
 
 ```bash
 pip install 'lingcore[pdf]'
@@ -617,8 +616,23 @@ lingcore siwc login
 lingcore siwc models
 ```
 
-Choose a model returned by the account-specific catalog, then select the
-backend in the profile:
+For the Daily template, set the following in its local `.env` after checking
+the model catalog. Adjust the model and effort to suit your account.
+
+```dotenv
+LINGCORE_DAILY_BACKEND=openai-siwc
+LINGCORE_SIWC_MODEL=gpt-6.3-astra
+LINGCORE_REASONING_EFFORT=xhigh
+```
+
+Daily's `llm.select` chooses one complete block from `llm.options` before
+expanding that block's variables. The default `openai` option uses the
+API-key settings. The `openai-siwc` option uses the selected ChatGPT
+account and the OpenAI Responses endpoint. Web search and optional output
+rewriting have separate provider settings.
+
+For a profile with a single `llm` block, set the backend and a model from
+your account's catalog directly in the YAML.
 
 ```yaml
 llm:
@@ -1024,8 +1038,8 @@ integrations/lark/      Lark/Feishu WebSocket channel + isolated conversation st
 
 Two seams keep the design open: the loop talks only to an `LLMClient`-shaped
 object (a different backend can drop in), and frontends consume only
-`AgentEvent`s (a web/chat frontend can drop in). See `CLAUDE.md` for the full
-set of invariants.
+`AgentEvent`s (a web/chat frontend can drop in). See [AGENTS.md](AGENTS.md)
+for the full set of invariants.
 
 ## Roadmap
 
@@ -1252,4 +1266,6 @@ privileged user.
 
 ## License
 
-See [LICENSE](LICENSE).
+LingCore uses the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).
+It permits commercial use and excludes Anthropic and the other parties
+defined in Section 2. See [NOTICE](NOTICE) for prior licensing terms.
