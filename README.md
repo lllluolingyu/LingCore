@@ -628,8 +628,9 @@ LINGCORE_REASONING_EFFORT=xhigh
 Daily's `llm.select` chooses one complete block from `llm.options` before
 expanding that block's variables. The default `openai` option uses the
 API-key settings. The `openai-siwc` option uses the selected ChatGPT
-account and the OpenAI Responses endpoint. Web search and optional output
-rewriting have separate provider settings.
+account and reuses a [WebSocket connection](#websockets-and-session-routing)
+to the OpenAI Responses endpoint, with HTTP fallback. Web search and
+optional output rewriting have separate provider settings.
 
 For a profile with a single `llm` block, set the backend and a model from
 your account's catalog directly in the YAML.

@@ -63,6 +63,7 @@ def test_daily_siwc_keeps_keyed_provider_settings_separate(tmp_path, monkeypatch
     env.write_text(keyed)
     previous = AgentProfile.load(root)
     assert previous.llm.model == "original"
+    assert previous.llm.transport == "http"
     assert previous.llm.api_key_env == "EXAMPLE_KEY"
     assert previous.llm.sampling.as_kwargs() == {"temperature": 0.6}
     env.write_text(
@@ -72,6 +73,7 @@ def test_daily_siwc_keeps_keyed_provider_settings_separate(tmp_path, monkeypatch
     )
     active = AgentProfile.load(root)
     assert active.llm.backend == "openai-siwc"
+    assert active.llm.transport == "websocket"
     assert active.llm.base_url == "https://api.openai.com/v1"
     assert active.llm.api_key_env is None
     assert active.llm.model == "gpt-6.3-astra"
