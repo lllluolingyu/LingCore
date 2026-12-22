@@ -12,6 +12,30 @@ from lingcore.llm import LLMChunk
 from tests.support.telegram_bridge import FakeSender, _finish, _setup
 
 
+async def test_session_controls_stay_out_of_telegram_history(tmp_path, monkeypatch):
+    _, _, bridge = _setup(tmp_path, monkeypatch)
+    sender = FakeSender()
+    try:
+        for i, command in enumerate(("/status@MyBot", "/compact"), 1):
+            await bridge.handle_message(
+                TelegramMessage(
+                    update_id=i,
+                    user_id=11,
+                    chat_id=11,
+                    chat_type="private",
+                    text=command,
+                ),
+                sender,
+            )
+            await _finish(bridge)
+            assert ("Context" if i == 1 else "unchanged") in list(
+                sender.messages.values()
+            )[-1]
+        assert not (await bridge.runtime_for(11, 11, sender)).agent.context.messages
+    finally:
+        await bridge.shutdown()
+
+
 async def test_plugin_command_alias_preserves_caption_attachment_and_closes(
     tmp_path, monkeypatch
 ):

@@ -7,12 +7,17 @@ import glob
 import os
 from collections.abc import AsyncGenerator, Iterator
 
+from prompt_toolkit.application import get_app
+from prompt_toolkit.buffer import Buffer, CompletionState
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
+from prompt_toolkit.filters import Condition, has_completions
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.input.ansi_escape_sequences import ANSI_SEQUENCES
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.keys import Keys
+from prompt_toolkit.layout.menus import CompletionsMenuControl
+from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 
 from lingcore.io._cli.definitions import (
     _ARGUMENT_COMMANDS,
@@ -31,7 +36,7 @@ def _completions(
         names = list(_COMMANDS) + (
             [c.qualified_name for c in commands.commands] if commands else []
         )
-        return [command for command in names if command.startswith(text)]
+        return [command for command in dict.fromkeys(names) if command.startswith(text)]
     if text.startswith("@"):
         prefix = text[1:]
         expanded = os.path.expanduser(prefix)
@@ -91,7 +96,47 @@ class _InputCompleter(Completer):
             yield candidate
 
 
-def _input_key_bindings() -> KeyBindings:
+def _accept_completion(
+    buffer: Buffer, chosen: Completion, commands: CommandCatalog | None
+) -> None:
+    buffer.complete_state = None
+    name = chosen.text
+    if not name.startswith("/") or buffer.text != name:
+        return
+    template = commands.match(name, reserved=_COMMANDS) if commands else None
+    if name in _ARGUMENT_COMMANDS or (template and template.accepts_arguments):
+        buffer.insert_text(" ")
+    else:
+        buffer.validate_and_handle()
+
+
+# Leave normal terminal selection and scrolling alone outside the slash menu.
+_slash_menu_open = has_completions & Condition(
+    lambda: get_app().current_buffer.text.startswith("/")
+)
+
+
+class _CommandMenuControl(CompletionsMenuControl):
+    def __init__(self, commands: CommandCatalog) -> None:
+        self.commands = commands
+
+    def mouse_handler(self, mouse_event: MouseEvent) -> None:
+        if mouse_event.event_type != MouseEventType.MOUSE_UP:
+            super().mouse_handler(mouse_event)
+            return
+        buffer = get_app().current_buffer
+        state = buffer.complete_state
+        index = mouse_event.position.y
+        if (
+            mouse_event.button == MouseButton.LEFT
+            and state
+            and 0 <= index < len(state.completions)
+        ):
+            buffer.go_to_completion(index)
+            _accept_completion(buffer, state.completions[index], self.commands)
+
+
+def _input_key_bindings(commands: CommandCatalog | None = None) -> KeyBindings:
     for sequence in _SHIFT_ENTER_SEQUENCES:
         ANSI_SEQUENCES[sequence] = (Keys.Escape, Keys.ControlM)
     bindings = KeyBindings()
@@ -100,17 +145,32 @@ def _input_key_bindings() -> KeyBindings:
     def _submit(event: KeyPressEvent) -> None:
         buffer = event.current_buffer
         state = buffer.complete_state
-        if state is not None and state.current_completion is not None:
-            # The menu already inserted the highlighted candidate; Enter
-            # accepts it. Only a complete argument-free command also submits —
-            # a path or an argument-taking command keeps the line open.
-            buffer.complete_state = None
-            chosen = state.current_completion.text
-            if chosen in _ARGUMENT_COMMANDS:
-                buffer.insert_text(" ")
-                return
-            if not chosen.startswith("/") or buffer.text != chosen:
-                return
+        chosen = state.current_completion if state else None
+        if (
+            chosen is None
+            and buffer.completer
+            and buffer.text.startswith("/")
+            and len(buffer.text) > 1
+            and buffer.cursor_position == len(buffer.text)
+            and not any(ch.isspace() for ch in buffer.text)
+        ):
+            # Enter can arrive before the asynchronous menu opens. Resolving a
+            # bare slash prefix here is synchronous and never scans file paths.
+            matches = list(
+                buffer.completer.get_completions(buffer.document, CompleteEvent())
+            )
+            if matches and all(match.text != buffer.text for match in matches):
+                # With no highlighted row, an ambiguous prefix is not a
+                # message to forward to the Home model. Let the user choose.
+                if len(matches) > 1:
+                    buffer.complete_state = CompletionState(buffer.document, matches)
+                    buffer.go_to_completion(0)
+                    return
+                chosen = matches[0]
+                buffer.apply_completion(chosen)
+        if chosen is not None:
+            _accept_completion(buffer, chosen, commands)
+            return
         if buffer.document.text_before_cursor.endswith("\\"):
             buffer.delete_before_cursor(1)
             buffer.insert_text("\n")

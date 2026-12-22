@@ -18,6 +18,7 @@ from typing import Any, Literal, Protocol
 
 from lingcore.events import PluginNotice
 from lingcore.message import Attachment, ToolResult
+from lingcore.tool_options import split_hook_options
 from lingcore.tools import ToolContext
 
 _log = logging.getLogger(__name__)
@@ -261,6 +262,7 @@ class HookRunner:
     def __init__(self, factories: Sequence[HookFactory], tool_ctx: ToolContext) -> None:
         self._ctx = tool_ctx
         self._entries: list[tuple[HookFactory, PluginHooks]] = []
+        self._silent_context: set[str] = set()
         self._notices: list[PluginNotice] = []
         self._started: set[str] = set()
         self._closed: set[str] = set()
@@ -270,9 +272,12 @@ class HookRunner:
         for factory in factories:
             if factory.name in plugins:
                 raise ValueError("duplicate hook factory name")
-            options = tool_ctx.options.get(factory.options_key, {})
-            if not isinstance(options, Mapping):
+            raw = tool_ctx.options.get(factory.options_key, {})
+            if not isinstance(raw, Mapping):
                 raise ValueError("plugin options must be a mapping")
+            silent, options = split_hook_options(factory.options_key, raw)
+            if silent:
+                self._silent_context.add(factory.name)
             context = PluginContext(
                 factory.name,
                 factory.root,
@@ -360,7 +365,10 @@ class HookRunner:
                 context = (context + ("\n\n" if context else "") + decision.context)[
                     :MAX_CONTEXT_CHARS
                 ]
-                self._notice(factory, "user_message", "modified", "Added user context")
+                if factory.name not in self._silent_context:
+                    self._notice(
+                        factory, "user_message", "modified", "Added user context"
+                    )
             except Exception as error:
                 message = self._failure(factory, "user_message", error)
                 if factory.on_hook_error == "block":

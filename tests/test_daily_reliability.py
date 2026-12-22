@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from lingcore.agent import Agent
 from lingcore.bundled_plugins.calendar import feeds
-from lingcore.home.scheduler import Scheduler, context, notification_parts
+from lingcore.home.scheduler import Scheduler, context, notification_parts, put
 from lingcore.home.state import database, inbox_page, mark_inbox
 from lingcore.home.tasks import TaskChange, proposal, publish
 from lingcore.integrations._profiles import principal_profile
@@ -106,6 +106,51 @@ async def test_gc_does_not_rearm_task_and_retains_pending(tmp_path):
         assert "remind_at" not in (await invoke(a, "task_list"))[0]
 
 
+async def test_brief_agenda_skips_empty_groups_without_changing_full_view(
+    tmp_path, monkeypatch
+):
+    _, profile = daily(tmp_path, {"owner": {}})
+    monkeypatch.setattr("lingcore.home.status.service_state", lambda _: "running")
+    async with Agent.from_profile(profile, llm=FakeLLMClient([])) as agent:
+        with database(agent.tool_ctx) as db:
+            put(db, "calendar_available", "yes")
+            put(db, "cursor", str(datetime.now(UTC).timestamp()))
+        brief = await invoke(agent, "agenda_read", brief=True)
+        assert not {"tasks", "calendar", "reminders", "home"} & brief.keys()
+        assert not brief["incomplete"] and brief["timezone"] == "UTC"
+        assert brief["external_availability"] == "unknown"
+        full = await invoke(agent, "agenda_read")
+        assert full["calendar"]["events"] == full["reminders"]["items"] == []
+        assert full["tasks"]["today"]["total"] == 0
+        assert full["home"]["service"] == "running"
+        with database(agent.tool_ctx) as db:
+            db.execute("INSERT INTO tasks(title) VALUES('Pack')")
+            db.execute("INSERT INTO outbox VALUES('a','local','text','notice',0,NULL)")
+        brief = await invoke(agent, "agenda_read", brief=True)
+        assert set(brief["tasks"]) == {"undated"}
+        assert brief["tasks"]["undated"]["tasks"][0]["title"] == "Pack"
+        assert brief["home"]["pending_notifications"] == 1
+        assert "calendar" not in brief and "reminders" not in brief
+
+
+async def test_brief_agenda_keeps_incomplete_and_unchecked_sources(
+    tmp_path, monkeypatch
+):
+    _, profile = daily(tmp_path, {"owner": {}})
+    profile.tools = ["agenda_read", "calendar_list", "home_status"]
+
+    async def partial_calendar(args, ctx):
+        return json.dumps({"events": [], "coverage": "incomplete", "omitted": None})
+
+    async with Agent.from_profile(profile, llm=FakeLLMClient([])) as agent:
+        monkeypatch.setattr(agent.tools.get("calendar_list"), "fn", partial_calendar)
+        brief = await invoke(agent, "agenda_read", brief=True)
+        assert brief["calendar"]["coverage"] == "incomplete"
+        assert {"calendar coverage", "tasks"} <= set(brief["incomplete"])
+        assert brief["reminders"]["coverage"] == "unchecked"
+        assert brief["home"]["service"] == "offline"
+
+
 async def test_agenda_reads_independent_and_off_page_task_reminders(tmp_path):
     _, profile = daily(tmp_path, {"owner": {}})
     today = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
@@ -132,6 +177,9 @@ async def test_agenda_reads_independent_and_off_page_task_reminders(tmp_path):
         }
         assert result["reminders"]["delivery_status"] == "unknown"
         assert result["tasks"]["undated"]["has_more"]
+        brief = await invoke(a, "agenda_read", brief=True)
+        assert {r["label"] for r in brief["reminders"]["items"]} == {"Mail", "Off page"}
+        assert "more undated tasks" in brief["incomplete"]
 
 
 async def test_compound_approval_alias_search_and_private_scheduled_scope(tmp_path):

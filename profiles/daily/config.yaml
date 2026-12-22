@@ -94,6 +94,8 @@ tools:
 
 tool_options:
   clock:
+    # Send the time with each message without showing a context notice.
+    silent: true
     # IANA name such as Asia/Shanghai or Europe/Berlin; blank uses the host's
     # timezone. The calendar uses the same zone unless calendar.timezone is set.
     timezone: ${LINGCORE_TIMEZONE:-}
@@ -109,8 +111,9 @@ tool_options:
     # Optional providers: exa (EXA_API_KEY), deepseek (DEEPSEEK_API_KEY).
     provider: ${LINGCORE_SEARCH_PROVIDER:-searxng}
   fetch_url:
-    # Public-web research. A private/loopback target asks for approval first
-    # (confirm_private_hosts: false refuses it outright).
+    # Trust the TUN proxy to resolve fake IPs. It can hide a hostname's
+    # private destination. Set [] to require approval for these ranges too.
+    allowed_networks: [198.18.0.0/15, "2001:2::/48"]
     max_bytes: 1048576
     offload_over_chars: 8000
   memory:
@@ -146,7 +149,7 @@ tool_options:
 context:
   # Keep searches and verified source pages across a multi-turn research task.
   max_messages: 200
-  max_tokens: 64000
+  max_tokens: 128000
   evict_to_ratio: 0.5
   compaction:
     enabled: true

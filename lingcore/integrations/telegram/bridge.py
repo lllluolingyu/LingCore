@@ -136,6 +136,7 @@ class TelegramBridge:
             return
         if (
             command is not None
+            and command not in {"status", "compact"}
             and self.commands.resolve(message.text, reserved=_RESERVED_COMMANDS) is None
         ):
             await sender.send_message(message.chat_id, "Unknown command. Use /help.")

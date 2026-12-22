@@ -334,6 +334,8 @@ def create_telegram_application(
                 ("help", "Show help"),
                 ("new", "Start a session"),
                 ("sessions", "List sessions"),
+                ("status", "Show the model, context usage and cache hit rate"),
+                ("compact", "Summarize older messages and keep the latest exchange"),
                 ("resume", "Resume a session"),
                 ("stop", "Stop the active turn"),
             )

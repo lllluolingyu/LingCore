@@ -132,6 +132,7 @@ def _rollback_turn(
             if self._turn_user_message is not None:
                 restored.append(self._turn_user_message)
             self.context.replace(restored)
+            self._metrics.compactions = self._turn_compactions
         if self._turn_index_checkpoint is not None:
             self._turn_index = self._turn_index_checkpoint
         if self.skill_state is not None and self._turn_skills_checkpoint is not None:
@@ -206,6 +207,7 @@ def _finish_turn_stats(
     stats = clock.finish(
         self.usage_meter.close_tally(), self.usage_meter.close_delegated_tally()
     )
+    self._metrics.record(stats.usage)
     committed, self._turn_stats_committed = self._turn_stats_committed, False
     seq, self._turn_stats_seq = self._turn_stats_seq, None
     if not committed:

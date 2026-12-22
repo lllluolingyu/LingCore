@@ -24,7 +24,13 @@ from lingcore.errors import SessionError
 from lingcore.message import Message
 from lingcore.session_leases import SessionLease
 from lingcore.todos import TodoItem, todos_from_payload, todos_payload
-from lingcore.usage import TurnStats, turn_stats_from_payload, turn_stats_payload
+from lingcore.usage import (
+    TokenUsage,
+    TurnStats,
+    turn_stats_from_payload,
+    turn_stats_payload,
+    usage_payload,
+)
 
 
 class SessionEvents(SessionDatabase):
@@ -205,6 +211,7 @@ class SessionEvents(SessionDatabase):
         after_tokens: int,
         turn_index: int | None = None,
         retained_seqs: list[int] | None = None,
+        manual_usage: tuple[TokenUsage, ...] = (),
         lease: SessionLease | None = None,
     ) -> SessionEvent:
         """Persist a compacted working set at the current transcript watermark."""
@@ -272,6 +279,11 @@ class SessionEvents(SessionDatabase):
                     "summarized_messages": summarized_messages,
                     "before_tokens": before_tokens,
                     "after_tokens": after_tokens,
+                    **(
+                        {"manual_usage": [usage_payload(u) for u in manual_usage]}
+                        if manual_usage
+                        else {}
+                    ),
                 },
             )
 

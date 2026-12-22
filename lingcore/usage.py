@@ -183,6 +183,7 @@ class UsageMeter:
 
     def __init__(self) -> None:
         self._pending: list[tuple[TokenUsage, str]] = []
+        self._purpose: str | None = None
         self._tally: list[TokenUsage] | None = None
         self._delegated_pending: list[DelegatedUsage] = []
         self._delegated_tally: list[DelegatedUsage] | None = None
@@ -200,7 +201,17 @@ class UsageMeter:
         tally, self._delegated_tally = self._delegated_tally or [], None
         return tuple(tally)
 
+    @contextmanager
+    def purpose(self, value: str) -> Iterator[None]:
+        """Label requests on this agent's shared client, including stopped work."""
+        previous, self._purpose = self._purpose, value
+        try:
+            yield
+        finally:
+            self._purpose = previous
+
     def record(self, usage: TokenUsage, *, purpose: str | None = None) -> None:
+        purpose = purpose or self._purpose
         if purpose is not None and purpose != usage.purpose:
             usage = replace(usage, purpose=purpose)
         observer = request_usage_observer.get()
@@ -221,9 +232,23 @@ class UsageMeter:
         self._tally = []
         self._delegated_tally = []
 
+    def mark(self) -> int:
+        """Position in the turn tally, independent of frontend drains."""
+        return len(self._tally) if self._tally is not None else 0
+
+    def single_request_since(self, mark: int) -> TokenUsage | None:
+        """Only attribute an unambiguous report to the attempted stream."""
+        if self._tally is None or len(self._tally) != mark + 1:
+            return None
+        return self._tally[mark]
+
     def close_tally(self) -> tuple[TokenUsage, ...]:
         tally, self._tally = self._tally or [], None
         return tuple(tally)
+
+    def summary_usage(self) -> tuple[TokenUsage, ...]:
+        """Manual compaction has no user row to carry a turn_stats event."""
+        return tuple(u for u in self._tally or () if u.purpose == "summary")
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,7 +273,7 @@ class TurnStats:
     delegated: tuple[DelegatedUsage, ...] = ()
 
 
-def _usage_payload(u: TokenUsage) -> dict[str, Any]:
+def usage_payload(u: TokenUsage) -> dict[str, Any]:
     return {
         "model": u.model,
         "input_tokens": u.input_tokens,
@@ -262,7 +287,7 @@ def _usage_payload(u: TokenUsage) -> dict[str, Any]:
 def turn_stats_payload(stats: TurnStats) -> dict[str, Any]:
     """JSON payload persisted as a ``turn_stats`` session event."""
     payload = {
-        "usage": [_usage_payload(u) for u in stats.usage],
+        "usage": [usage_payload(u) for u in stats.usage],
         "started_at": stats.started_at.isoformat(),
         "ended_at": stats.ended_at.isoformat(),
         "elapsed_ms": stats.elapsed_ms,
@@ -274,7 +299,7 @@ def turn_stats_payload(stats: TurnStats) -> dict[str, Any]:
                 "run_id": d.run_id,
                 "worker_id": d.worker_id,
                 "role": d.role,
-                "usage": _usage_payload(d.usage),
+                "usage": usage_payload(d.usage),
             }
             for d in stats.delegated
         ]
@@ -285,7 +310,7 @@ def _is_ms(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def _read_usage(raw_usage: Any) -> tuple[TokenUsage, ...] | None:
+def usage_from_payload(raw_usage: Any) -> tuple[TokenUsage, ...] | None:
     if not isinstance(raw_usage, list):
         return None
     usage: list[TokenUsage] = []
@@ -312,7 +337,7 @@ def turn_stats_from_payload(payload: Any) -> TurnStats | None:
     """Validate a stored payload; ``None`` for anything malformed, never raises."""
     if not isinstance(payload, dict):
         return None
-    usage = _read_usage(payload.get("usage"))
+    usage = usage_from_payload(payload.get("usage"))
     if usage is None:
         return None
     raw_delegated = payload.get("delegated", [])
@@ -325,7 +350,7 @@ def turn_stats_from_payload(payload: Any) -> TurnStats | None:
             for key in ("run_id", "worker_id", "role")
         ):
             return None
-        worker_usage = _read_usage([item.get("usage")])
+        worker_usage = usage_from_payload([item.get("usage")])
         if worker_usage is None:
             return None
         delegated.append(

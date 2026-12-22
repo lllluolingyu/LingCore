@@ -15,6 +15,7 @@ from lingcore.tool_options import (
     NETWORK_POLICY_KEYS,
     bool_option,
     int_option,
+    split_hook_options,
 )
 
 if TYPE_CHECKING:
@@ -108,6 +109,7 @@ def parse_browser_options(raw: object) -> BrowserOptions:
         return BrowserOptions()
     if not isinstance(raw, Mapping):
         raise ConfigError(f"{OPTION_PATH} must be a mapping")
+    _, raw = split_hook_options("browser", raw)
     moved = sorted(str(name) for name in raw if name in NETWORK_POLICY_KEYS)
     if moved:
         raise ConfigError(

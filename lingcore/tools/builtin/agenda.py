@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from lingcore._agent.dispatch import (
     authorized_provider,
@@ -23,6 +23,10 @@ from lingcore.tools import ToolContext, ToolPolicy, tool
 
 class AgendaArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    brief: bool = Field(
+        default=False,
+        description="For daily summaries, omit checked empty groups and routine Home status.",
+    )
 
 
 def _call(name: str, **arguments: Any) -> ToolCall:
@@ -72,6 +76,55 @@ def _merge_reminders(
     )
     del items[50:]
     return not alerts["has_more"] and alerts["task_coverage"] == "included"
+
+
+def _brief(result: dict[str, Any]) -> None:
+    """Trim only proven empty sections after all reads and coverage checks."""
+    calendar = result.get("calendar", {})
+    if (
+        calendar.get("events") == []
+        and calendar.get("coverage") == "local_only"
+        and calendar.get("omitted") == 0
+    ):
+        del result["calendar"]
+
+    if "tasks" in result:
+        result["tasks"] = {
+            window: page
+            for window, page in result["tasks"].items()
+            if not (
+                page["tasks"] == []
+                and page.get("total") == 0
+                and page.get("has_more") is False
+            )
+        }
+        if not result["tasks"]:
+            del result["tasks"]
+
+    alerts = result["reminders"]
+    if (
+        alerts.get("items") == []
+        and "coverage" not in alerts
+        and alerts.get("task_coverage") == "included"
+        and alerts.get("has_more") is False
+    ):
+        del result["reminders"]
+
+    home = result.get("home", {})
+    if (
+        home.get("service") == "running"
+        and home.get("scan_recent") is True
+        and home.get("calendar_alarm_scanning") == "enabled"
+        and home.get("last_alarm_scan") == "yes"
+        and home.get("pending_notifications") == 0
+        and home.get("pending_after_failure") == 0
+        and home.get("paused_deliveries") == 0
+    ):
+        del result["home"]
+    result["notice"] += (
+        " Brief view omits checked empty groups and routine service status."
+        " Check incomplete for gaps. Delivery is unknown."
+    )
 
 
 @tool(
@@ -230,4 +283,6 @@ async def agenda_read(args: AgendaArgs, ctx: ToolContext) -> str:
         else:
             missing.append("linked context")
     result["incomplete"] = list(dict.fromkeys(missing))
+    if args.brief:
+        _brief(result)
     return json.dumps(result, ensure_ascii=False, separators=(",", ":"))

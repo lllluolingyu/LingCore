@@ -10,8 +10,9 @@ import pytest
 import lingcore.timezones as timezones
 from lingcore.agent import Agent
 from lingcore.config import AgentProfile
+from lingcore.doctor import diagnose_profile
 from lingcore.errors import ConfigError
-from lingcore.events import Final
+from lingcore.events import Final, PluginNotice
 from lingcore.plugins import PluginContext, UserMessageEvent
 from lingcore.plugins.discovery import discover_plugins
 from lingcore.profiles import initialize_profile
@@ -82,6 +83,20 @@ def test_bad_options_fail_when_the_agent_is_built(options, message):
         hooks(options, datetime.now(timezone.utc))
 
 
+@pytest.mark.parametrize("value", ["false", 1, None])
+def test_silent_setting_requires_a_boolean_at_startup_and_in_doctor(tmp_path, value):
+    profile = AgentProfile.load(
+        initialize_profile("daily", destination=tmp_path / "daily")
+    )
+    profile.tool_options["clock"]["silent"] = value
+    message = "tool_options.clock.silent must be a boolean"
+    assert message in [finding.message for finding in diagnose_profile(profile).errors]
+    with pytest.raises(ConfigError, match=message):
+        Agent.from_profile(
+            profile, llm=FakeLLMClient([]), rewrite_llm=FakeLLMClient([])
+        )
+
+
 def test_blank_timezone_uses_the_host_zone(monkeypatch):
     monkeypatch.setenv("TZ", "America/Chicago")
     zone = timezones.resolve_zone("  ")
@@ -114,6 +129,7 @@ async def test_daily_sends_the_clock_with_the_message_not_the_system_prompt(
         initialize_profile("daily", destination=tmp_path / "daily")
     )
     assert profile.plugins == ["search", "clock"]
+    assert profile.tool_options["clock"]["silent"] is True
     fake = FakeLLMClient([ScriptedTurn(text="one"), ScriptedTurn(text="two")])
     async with Agent.from_profile(
         profile,
@@ -123,6 +139,8 @@ async def test_daily_sends_the_clock_with_the_message_not_the_system_prompt(
         for text in ("hello", "again"):
             events = [event async for event in agent.run(text)]
             assert isinstance(events[-1], Final)
+            assert not any(isinstance(e, PluginNotice) for e in events)
+            assert not agent.drain_plugin_notices()
     first, second = fake.calls
     system = first[0]
     assert system.role == "system" and "Asia/Tokyo" not in system.content

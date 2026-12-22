@@ -27,6 +27,7 @@ from lingcore.plugins import (
     UserMessageEvent,
 )
 from lingcore.timezones import WEEKDAYS, Zone, format_offset, resolve_zone
+from lingcore.tool_options import split_hook_options
 
 
 class ClockOptions(BaseModel):
@@ -39,6 +40,7 @@ class ClockOptions(BaseModel):
 
 
 def parse_clock_options(raw: Mapping[str, object]) -> tuple[ClockOptions, Zone]:
+    _, raw = split_hook_options("clock", raw)
     try:
         options = ClockOptions.model_validate(dict(raw))
     except ValidationError as exc:

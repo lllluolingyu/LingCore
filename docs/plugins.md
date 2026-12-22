@@ -203,6 +203,14 @@ even in ignore mode. Cancellation is never treated as a hook error.
 `PluginNotice(plugin, hook, action, message)` is transient and rendered by every
 frontend; actions are `denied`, `blocked`, `asked`, `modified` and `failed`.
 
+To hide the routine notice when a hook adds context to a user message,
+set `silent: true` under that plugin's `tool_options` key (the manifest's
+`options_key`, which defaults to the plugin name with hyphens replaced by
+underscores). The default is `false`. The runner consumes this boolean
+before passing the remaining options to `PluginContext`. The model and
+stored message still receive the context. Failures, blocked input, approval
+requests, denials and changes to tool results still produce notices.
+
 Embedding applications should `await agent.aclose()` or use `async with agent`.
 Stop an active turn using cancel → await → `finalize_cancelled_turn()` before
 closing. Before finalization, capture `agent.drain_plugin_notices()` and render
@@ -445,6 +453,7 @@ data. The `clock` plugin adds one line to every user message:
 plugins: [clock]                 # a hooks-only plugin: needs this entry
 tool_options:
   clock:
+    silent: true                        # Daily's default. Set false to show the notice.
     timezone: ${LINGCORE_TIMEZONE:-}   # IANA name; blank uses the host's zone
 ```
 

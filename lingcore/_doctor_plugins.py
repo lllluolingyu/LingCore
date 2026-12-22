@@ -15,6 +15,7 @@ from lingcore.config import AgentProfile
 from lingcore.errors import ConfigError
 from lingcore.outer_agents import OUTER_AGENTS
 from lingcore.plugins.discovery import DiscoveredPlugin
+from lingcore.tool_options import split_hook_options
 
 
 def _add_requirement(
@@ -77,6 +78,11 @@ def _plugin_environment_requirements(
         if not isinstance(raw_options, Mapping):
             errors.append(f"tool_options.{manifest.options_key} must be a mapping")
             continue
+        if manifest.hooks and name in profile.plugins:
+            try:
+                split_hook_options(manifest.options_key or manifest.prefix, raw_options)
+            except ConfigError as exc:
+                errors.append(str(exc))
         for entry in manifest.environment:
             if isinstance(entry, EnvironmentName):
                 env_name: object = entry.name

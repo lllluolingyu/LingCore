@@ -14,8 +14,10 @@ from rich.text import Text
 from lingcore.events import UsageReported
 from lingcore.io._cli.attachments import _parse_attachments
 from lingcore.io._cli.editor import _InputCompleter
+from lingcore.io._cli.status import show_status
 from lingcore.io.cli import CLIFrontend
 from lingcore.plugins.commands import discover_commands
+from lingcore.session_commands import SESSION_COMMANDS, SessionStatus
 from lingcore.usage import TokenUsage
 
 if TYPE_CHECKING:
@@ -33,11 +35,25 @@ async def interactive_chat(
     if not cli._rich_prompt:
         return False
     # Commands run on the daemon. Attachments are read on the client.
-    builtins = ["/sessions", "/new", "/resume", "/fork", "/exit", "/quit", "/help"]
+    builtins = [
+        "/sessions",
+        "/new",
+        "/resume",
+        "/fork",
+        *SESSION_COMMANDS,
+        "/exit",
+        "/quit",
+        "/help",
+    ]
     commands = builtins.copy()
     if profile:
-        commands.extend(c.qualified_name for c in discover_commands(profile).commands)
-    completer = _InputCompleter(words=commands)
+        cli.set_commands(discover_commands(profile))
+        commands.extend(
+            c.qualified_name
+            for c in cli._commands.commands
+            if c.qualified_name not in builtins
+        )
+    completer = _InputCompleter(cli._commands, words=commands)
     cli._session_label = principal
     prompt = 0
     stopping = False
@@ -102,6 +118,11 @@ async def interactive_chat(
                         await send(reply)
                     cli._start_turn()
                     turn.enter_context(cli.interrupt_scope(partial(stop, prompt)))
+                elif kind == "status":
+                    turn.close()
+                    cli._flush()
+                    if not stopping:
+                        await show_status(SessionStatus(**json.loads(text)))
                 elif kind == "usage":
                     cli.render(UsageReported(TokenUsage(**json.loads(text))))
                 elif kind == "confirm":

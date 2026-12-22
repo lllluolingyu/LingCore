@@ -28,9 +28,17 @@ Long profile paths use a short socket address under the account-private
 Use `lingcore home chat --principal NAME -p profiles/daily` to select a
 configured principal for the connection. The default is `owner`.
 The console supports profile commands such as `/today`, fresh approvals,
-`/sessions`, `/new`, `/resume PREFIX`, `/fork PREFIX`, and `/exit`.
-On an interactive terminal, use `/help` to list commands, Tab to complete
-them and Shift/Alt-Enter or Ctrl-J to add a line. Ctrl-C stops a running
+`/sessions`, `/new`, `/resume PREFIX`, `/fork PREFIX`, `/status`, `/compact` and `/exit`.
+`/status` shows the model, context budget and latest measured prompt cache hit
+rate without calling the model. Press **Esc** to return to the console, or use
+**↑** and **↓** to scroll on a small screen. Piped sessions receive plain text.
+`/compact` requests a summary of older messages
+while keeping the current task and the stored transcript. Summary calls may
+incur usage charges. Both commands are available in all profiles.
+On an interactive terminal, use `/help` to list commands. Enter or a click on
+a suggestion runs argument-free commands like `/status` immediately. Use Tab
+to complete without running, and Shift/Alt-Enter or Ctrl-J to add a line.
+Ctrl-C stops a running
 turn, including a pending approval, and returns to the same session.
 Use `@path` to complete and attach local files. The interactive client renders
 Markdown and displays reported token usage. Only `y` or `yes` approves a
@@ -105,8 +113,13 @@ in an ordinary message. Specify one occurrence or the entire series.
 Cancelling a moved meeting uses its original start and leaves its siblings
 and saved history intact.
 
-`agenda_read` builds today's view through the authorized calendar, task,
-reminder, home and episode tools. It combines up to 50 of today's local
+`/today` uses `agenda_read(brief=true)` to skip empty local groups and
+routine service details. On an empty day, expect one short sentence.
+Incomplete reads and delivery problems stay visible to the assistant.
+Ask for a full breakdown to include empty categories and service status.
+
+`agenda_read` defaults to the full view through the authorized calendar,
+task, reminder, home and episode tools. It combines up to 50 of today's local
 one-time reminders, scheduled commands and task alerts. The task alert
 query is independent of task pagination. Check `has_more`, `task_coverage`
 and `incomplete` before drawing conclusions. An event's `saved_alarm_minutes`

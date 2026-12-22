@@ -78,6 +78,65 @@ async def test_decisions_run_in_order_and_first_block_stops_later_plugins(tmp_pa
     assert hooks.drain_notices()[-1].action == "blocked"
 
 
+async def test_silent_only_suppresses_that_plugins_context_notice(tmp_path):
+    class Context(PluginHooks):
+        async def user_message(self, event):
+            return UserMessageDecision.add_context(self.ctx.name)
+
+    options = {
+        "custom_key": {"silent": True, "locale": "zh"},
+        "loud": {"silent": False},
+    }
+    ctx = ToolContext(tmp_path, options=options)
+    hooks = HookRunner(
+        [
+            HookFactory("quiet", tmp_path, Context, "custom_key"),
+            HookFactory("visible", tmp_path, Context, "loud"),
+            HookFactory("default", tmp_path, Context, "other"),
+        ],
+        ctx,
+    )
+    assert ctx.plugins["quiet"].ctx.options == {"locale": "zh"}
+    assert options["custom_key"]["silent"] is True
+    for _ in range(2):
+        decision = await hooks.user_message(UserMessageEvent("hello", "hello"))
+        assert decision.context == "quiet\n\nvisible\n\ndefault"
+        assert [(n.plugin, n.action) for n in hooks.drain_notices()] == [
+            ("visible", "modified"),
+            ("default", "modified"),
+        ]
+
+
+async def test_silent_preserves_failures_policy_and_tool_notices(tmp_path):
+    class Policy(PluginHooks):
+        async def user_message(self, event):
+            if event.text == "error":
+                raise ValueError("private")
+            return UserMessageDecision.block("blocked")
+
+        async def before_tool(self, event):
+            return ToolDecision.ask("Approve?")
+
+        async def after_tool(self, event, result):
+            return ToolResultPatch.append_note("checked")
+
+    hooks, _ = runner(tmp_path, Policy, options={"0": {"silent": True}})
+    for text in ("error", "stop"):
+        decision = await hooks.user_message(UserMessageEvent(text, text))
+        assert decision.action == "block"
+    assert (await hooks.before_tool(call())).action == "deny"
+    await hooks.after_tool(
+        call(), ToolResult(call_id="c1", name="read_file", content="ok")
+    )
+    assert [(n.hook, n.action) for n in hooks.drain_notices()] == [
+        ("user_message", "failed"),
+        ("user_message", "blocked"),
+        ("before_tool", "asked"),
+        ("before_tool", "denied"),
+        ("after_tool", "modified"),
+    ]
+
+
 async def test_allow_cannot_override_a_later_denial(tmp_path):
     class Allow(PluginHooks):
         async def before_tool(self, event):

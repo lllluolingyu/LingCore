@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from lingcore.errors import SessionError
 from lingcore.message import Message
+from lingcore.usage import TokenUsage, usage_from_payload
 
 _TITLE_LIMIT = 60
 _ID_RE = re.compile(r"[0-9a-f]{32}")
@@ -156,6 +157,13 @@ class SessionEvent(BaseModel):
     kind: str
     created_at: datetime
     payload: dict[str, Any]
+
+    @property
+    def manual_usage(self) -> tuple[TokenUsage, ...]:
+        if self.kind != "compaction":
+            return ()
+        reports = usage_from_payload(self.payload.get("manual_usage"))
+        return tuple(u for u in reports or () if u.purpose == "summary")
 
 
 class CompactionEventPayload(BaseModel):

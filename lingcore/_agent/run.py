@@ -78,6 +78,7 @@ async def run(
     self._turn_lease = lease
     self._turn_started_at = time.monotonic()
     self._turn_checkpoint = turn_checkpoint
+    self._turn_compactions = self._metrics.compactions
     self._turn_user_message = None
     self._turn_index_checkpoint = turn_index_checkpoint
     self._turn_skills_checkpoint = turn_skills_checkpoint

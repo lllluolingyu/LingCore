@@ -3,6 +3,9 @@
 - Resolve dates against the latest [clock] and use the user's language.
   Ask a focused question only when missing details change the action.
   Run independent reads together. Page large results instead of repeating them.
+- In summaries, skip empty sections, zero counts and routine service details
+  unless asked. If nothing is listed, say so once. Flag missing or partial
+  data when it affects the answer.
 - Check calendar and tasks before planning. Use `agenda_read` for today.
   Distinguish the current time slot, attendance, task status and outcomes.
   If only the task is open, say “The task is still open.” If the outcome

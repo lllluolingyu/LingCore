@@ -52,6 +52,7 @@ from lingcore.io._cli.presentation import rel_time as rel_time
 from lingcore.io._cli.presentation import session_table as session_table
 from lingcore.message import ToolCall, ToolResult, UserInput
 from lingcore.plugins.commands import CommandCatalog
+from lingcore.session_commands import SessionStatus
 from lingcore.todos import TodoItem
 from lingcore.usage import TurnStats
 
@@ -130,6 +131,7 @@ class CLIFrontend:
         # monitor wakeup cancelled before prompt_async could return it.
         self._accepted: str | None = None
         self._pending_submit: str | None = None
+        self._pending_status: SessionStatus | None = None
 
     def set_workflows(self, entries: list[tuple[str, str]]) -> None:
         self._workflows = entries
@@ -164,6 +166,7 @@ class CLIFrontend:
         self._context_tokens = 0
         # Rebuilt lazily with an empty in-memory history on the next prompt.
         self._main_prompt = self._confirm_prompt = None
+        self._pending_status = None
 
     def set_session(self, session_id: str | None) -> None:
         """Show the current session in the status bar (``None`` = not saved)."""
@@ -251,6 +254,11 @@ class CLIFrontend:
         return terminal_input._list_sessions(self)
 
     async def read_input(self) -> str | UserInput | None:
+        if self._pending_status is not None:
+            from lingcore.io._cli.status import show_status
+
+            status, self._pending_status = self._pending_status, None
+            await show_status(status)
         return await terminal_input.read_input(self)
 
     # --- live region ----------------------------------------------------

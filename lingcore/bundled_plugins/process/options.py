@@ -6,11 +6,12 @@ from collections.abc import Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from lingcore.errors import ToolError
+from lingcore.errors import ConfigError, ToolError
 from lingcore.sandbox import (
     SandboxConfig,
     parse_shell_options,
 )
+from lingcore.tool_options import split_hook_options
 
 OPTION_PATH = "tool_options.process"
 _DEFAULT_TAIL = 200
@@ -50,7 +51,10 @@ def parse_process_options(
     if not isinstance(raw, Mapping):
         raise ToolError(f"{OPTION_PATH} must be a mapping")
     try:
+        _, raw = split_hook_options("process", raw)
         options = ProcessOptions.model_validate(raw)
+    except ConfigError as exc:
+        raise ToolError(str(exc)) from None
     except ValidationError as exc:
         raise ToolError(f"invalid {OPTION_PATH}: {_errors(exc)}") from None
     sandbox = options.sandbox

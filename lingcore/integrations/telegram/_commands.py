@@ -17,6 +17,8 @@ Send text, one photo, or one document.
 
 /new — start a new session
 /sessions — show your 10 most recent sessions
+/status — show the model, context usage and cache hit rate
+/compact — summarize older messages and keep the latest exchange
 /resume <id-prefix> — switch to a stored session
 /fork <id-prefix> — continue a copy on this end
 /stop — cancel your active turn

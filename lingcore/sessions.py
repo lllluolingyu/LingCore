@@ -70,7 +70,8 @@ from lingcore.session_leases import SessionLease
 
 if TYPE_CHECKING:
     from lingcore.config import AgentProfile
-    from lingcore.context import ConversationContext
+    from lingcore.context import ConversationContext, SummarizingContext
+    from lingcore.usage import UsageMeter
 
 
 __all__ = [
@@ -131,6 +132,7 @@ class SessionContext:
         lease: SessionLease | None = None,
     ) -> None:
         self._inner = inner
+        self.usage_window = getattr(inner, "usage_window", None)
         self._store = store
         self._session_id = session_id
         self.lease = lease if lease is not None else store.acquire_session(session_id)
@@ -217,7 +219,12 @@ class SessionContext:
         return await self.compact_for_request(system_prompt, [])
 
     async def compact_for_request(
-        self, system_prompt: str, tools: list[dict[str, Any]]
+        self,
+        system_prompt: str,
+        tools: list[dict[str, Any]],
+        *,
+        manual: SummarizingContext | None = None,
+        usage_meter: UsageMeter | None = None,
     ) -> Compacted | None:
         # The transcript remains lossless, while the derived working-set
         # snapshot is anchored separately so resume can start from it and replay
@@ -227,12 +234,17 @@ class SessionContext:
         original = self._inner.messages
         from lingcore.context import SummarizingContext
 
-        if isinstance(self._inner, SummarizingContext) and any(
-            tool.get("function", {}).get("name") == "history_read" for tool in tools
-        ):
-            sequences = {id(msg): seq for seq, msg in self._canonical.items()}
-            event = await self._inner.compact_for_request(
-                system_prompt, tools, sequences=sequences
+        compactor = manual or self._inner
+        if isinstance(compactor, SummarizingContext):
+            if compactor.usage_window is not self.usage_window:
+                raise ValueError("compactor belongs to another session")
+            sequences = None
+            if any(
+                tool.get("function", {}).get("name") == "history_read" for tool in tools
+            ):
+                sequences = {id(msg): seq for seq, msg in self._canonical.items()}
+            event = await compactor.compact_for_request(
+                system_prompt, tools, sequences=sequences, manual=manual is not None
             )
         else:
             event = await compact_for_request(self._inner, system_prompt, tools)
@@ -258,6 +270,9 @@ class SessionContext:
                 summarized_messages=event.summarized_messages,
                 before_tokens=event.before_tokens,
                 after_tokens=event.after_tokens,
+                manual_usage=usage_meter.summary_usage()
+                if manual and usage_meter
+                else (),
                 turn_index=turn_index,
                 lease=self.lease,
             )

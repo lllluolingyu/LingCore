@@ -62,7 +62,11 @@ by pointing at a different `base_url`.
   ordering and coverage; heavy `search` / `run_shell` / `fetch_url` output is
   offloaded to a workspace file and read back on demand);
   profiles with conversation compaction enabled check the system prompt, active
-  tool schemas and history before every model request. They keep the current
+  tool schemas and history before every model request. After a completed main
+  request, the window uses reported input and output tokens as a baseline
+  and estimates only the new messages. A changed prompt, tool set, model,
+  restored session or rewritten history starts a fresh local estimate.
+  Daily uses a 128,000-token window and up to 200 messages. Compaction keeps the current
   task, live todos and the newest tool batch when it fits. Older records are
   summarized in bounded batches. If the system prompt and tools leave too little
   room for even a minimal summary, `context.max_tokens` applies to the
@@ -343,9 +347,29 @@ state are discarded) and a second Ctrl-C quits. In-session commands:
 | `/sessions` | list stored sessions for the profile |
 | `/resume <id>` | switch to a stored session by id prefix |
 | `/usage` | token usage for the current session |
+| `/status` | show the model, context headroom, recent and session cache hit rates, and compaction history |
+| `/compact` | summarize older messages now, keeping the latest exchange when it fits |
 | `/init [focus]` | coding profile: inspect the environment and save an approved snapshot |
 | `/help` | list commands |
 | `/exit` | quit (also `/quit`, `/q`, Ctrl-D) |
+
+Every profile supports `/status` and `/compact`. Send either command on its own.
+Press Enter on a unique prefix like `/sta`, select a suggestion with the arrow
+keys and Enter, or click it in a mouse-capable terminal. Commands that accept
+arguments leave the editor open. Tab always completes without running.
+Their results stay out of the model conversation. `/status` runs locally.
+The meter marks the automatic compaction threshold and shows how many tokens
+or messages remain before reaching it. **Last input** uses the latest measured
+chat request. **Session average** divides all cached input tokens by all
+reported input tokens for this agent on the current branch, including summary
+requests. The compaction count includes both manual and automatic summaries.
+The latest entry shows when it ran and the context size before and after.
+In an interactive terminal, use **↑** and **↓** to scroll the status panel and
+press **Esc** to return to chat. Piped sessions print a plain text snapshot.
+`/compact` can make billed, tool-free summary requests even when automatic
+compaction is off. It skips histories too short to shrink. With session storage
+enabled, the full transcript stays available and resuming restores the summary.
+Compacting changes the prompt prefix, so cache hits can drop on the next request.
 
 By default the agent works in a `workspace/` folder inside the profile
 directory (auto-created) — point it at a real project with
@@ -1247,10 +1271,11 @@ Narrower exemptions go in `tool_options.fetch_url.allowed_networks`, a list of
 CIDR ranges whose addresses are accepted without asking while every other check
 (and the pinning) stays on. Its main use is a TUN-mode fake-IP proxy
 (Clash/mihomo, Surge, ...), which answers every DNS query from the
-`198.18.0.0/15` and `2001:2::/48` benchmarking ranges, so without an exemption
-every fetch asks for approval (the prompt says why). Exempting them hands the
-final address choice to the proxy: a hostname whose real record is private is
-then no longer flagged, though IP literals and `localhost` still are.
+`198.18.0.0/15` and `2001:2::/48` benchmarking ranges. The bundled `coding`,
+`frontend` and `daily` profiles exempt these two ranges by default. The proxy
+chooses the final address, so a private destination behind a proxied hostname
+can go undetected. Other private addresses and `localhost` still require
+approval. Set `allowed_networks: []` to remove the exemptions.
 
 These three keys are the network policy for the bundled browser plugin too, so
 one setting covers both tools. They are strict booleans/lists: a quoted

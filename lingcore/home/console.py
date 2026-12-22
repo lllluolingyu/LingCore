@@ -43,6 +43,7 @@ class _Control:
 class _Hello:
     principal: str
     usage: bool
+    status: bool = False
 
 
 async def conversation(
@@ -62,9 +63,11 @@ async def conversation(
     await emit(writer, "input", "You")
     first = await queue.get()
     report_usage = False
+    report_status = False
     if isinstance(first, _Hello):
         profile = principal_profile(profile, first.principal)
         report_usage = first.usage
+        report_status = first.status
         first = await queue.get()
     store, notice = open_store(profile)
 
@@ -144,6 +147,7 @@ async def conversation(
                 control.stopped,
                 streaming=profile.guardrail.policy == "noop",
                 report_usage=report_usage,
+                report_status=report_status,
             )
     finally:
         try:
@@ -164,6 +168,7 @@ async def _respond(
     *,
     streaming: bool,
     report_usage: bool = False,
+    report_status: bool = False,
 ) -> None:
     streamed = False
 
@@ -176,6 +181,12 @@ async def _respond(
                 elif streaming and isinstance(event, TextDelta):
                     await emit(writer, "delta", event.text)
                     streamed = True
+                elif (
+                    isinstance(event, Final)
+                    and event.status is not None
+                    and report_status
+                ):
+                    await emit(writer, "status", json.dumps(asdict(event.status)))
                 elif isinstance(event, Final):
                     await emit(writer, "message", "" if streamed else event.content)
                 elif streamed and isinstance(event, (ToolCallStarted, StreamRetry)):
@@ -237,7 +248,9 @@ async def connection(
             if isinstance(text, dict) and text.get("hello") == 2:
                 await queue.put(
                     _Hello(
-                        str(text.get("principal", "owner")), text.get("usage") is True
+                        str(text.get("principal", "owner")),
+                        text.get("usage") is True,
+                        text.get("status") is True,
                     )
                 )
                 continue
@@ -289,7 +302,14 @@ async def chat(
         if interactive or principal != "owner":
             writer.write(
                 (
-                    json.dumps(dict(hello=2, principal=principal, usage=interactive))
+                    json.dumps(
+                        dict(
+                            hello=2,
+                            principal=principal,
+                            usage=interactive,
+                            status=interactive,
+                        )
+                    )
                     + "\n"
                 ).encode()
             )
@@ -300,6 +320,11 @@ async def chat(
             if await interactive_chat(frames, writer, profile, principal):
                 return
         async for kind, text in frames:
+            if kind == "status":
+                from lingcore.session_commands import SessionStatus
+
+                print(SessionStatus(**json.loads(text)).text())
+                continue
             if kind == "usage":
                 continue
             if kind in {"input", "confirm"}:

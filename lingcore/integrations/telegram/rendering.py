@@ -151,7 +151,7 @@ class TelegramTurnRenderer:
             action = "activated" if event.active else "deactivated"
             self._activity.append(f"skill {event.name}: {action}")
             await self._render_status()
-        elif isinstance(event, Compacted):
+        elif isinstance(event, Compacted) and not event.manual:
             self._activity.append(
                 f"context compacted: {event.summarized_messages} messages"
             )

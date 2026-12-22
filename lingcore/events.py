@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from lingcore.message import ToolCall, ToolResult
+from lingcore.session_commands import SessionStatus
 from lingcore.todos import TodoItem
 from lingcore.usage import DelegatedUsage, TokenUsage, TurnStats
 
@@ -56,6 +57,9 @@ class Final:
     """The assistant produced its final, tool-free reply for this turn."""
 
     content: str
+    # A local command result is transient and has no assistant transcript row.
+    command: str | None = None
+    status: SessionStatus | None = None
 
 
 @dataclass(slots=True)
@@ -107,6 +111,7 @@ class Compacted:
     summarized_messages: int
     before_tokens: int
     after_tokens: int
+    manual: bool = False
 
 
 @dataclass(slots=True)

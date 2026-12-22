@@ -12,6 +12,7 @@ import yaml
 from lingcore.errors import ConfigError
 from lingcore.message import UserInput
 from lingcore.paths import PathEscapeError, confined_directory
+from lingcore.session_commands import SESSION_COMMANDS, session_command
 
 _NAME = re.compile(r"[a-z0-9][a-z0-9_-]*\Z")
 _NAMESPACE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}\Z")
@@ -77,6 +78,11 @@ class Command:
         return f"/{self.namespace}:{self.name}" if self.namespace else f"/{self.name}"
 
     @property
+    def accepts_arguments(self) -> bool:
+        # The hint is optional even in templates that consume the user's text.
+        return bool(self.argument_hint.strip()) or "$ARGUMENTS" in self.body
+
+    @property
     def telegram_name(self) -> str:
         return (
             f"{self.namespace}_{self.name}" if self.namespace else self.name
@@ -88,6 +94,7 @@ class Command:
             "description": self.description,
             "argument_hint": self.argument_hint,
             "telegram_name": self.telegram_name,
+            "completion": "insert" if self.accepts_arguments else "submit",
         }
 
 
@@ -118,7 +125,23 @@ class CommandCatalog:
         self._commands.update(other._commands)
 
     def metadata(self) -> list[dict[str, str]]:
-        return [command.metadata() for command in self.commands]
+        # Session controls are interactive only. They have no model prompt,
+        # tool grant or schedulable entry in the template catalog.
+        return [
+            command.metadata()
+            for command in self.commands
+            if command.qualified_name not in SESSION_COMMANDS
+        ] + [
+            {
+                "name": name,
+                "description": description,
+                "argument_hint": "",
+                "telegram_name": name[1:],
+                "kind": "session",
+                "completion": "submit",
+            }
+            for name, description in SESSION_COMMANDS.items()
+        ]
 
     def telegram_commands(self, *, reserved: Iterable[str] = ()) -> tuple[Command, ...]:
         blocked = {name.lstrip("/") for name in reserved}
@@ -159,6 +182,8 @@ class CommandCatalog:
         return command
 
     def resolve(self, raw: str, *, reserved: Iterable[str]) -> UserInput | None:
+        if session_command(raw):
+            return None
         command = self.match(raw, reserved=reserved)
         if command is None:
             return None

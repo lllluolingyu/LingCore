@@ -244,8 +244,101 @@ async def test_prompt_enter_submits_and_ctrl_c_clears_then_quits():
 
 
 @pytest.mark.parametrize(
+    ("keys", "expected"),
+    [
+        ("/sta\r", "/status"),
+        ("/compa\r", "/compact"),
+        ("/status\r", "/status"),
+        ("/re\r1234\r", "/resume 1234"),
+        ("/sta example\r", "/sta example"),
+        (" /sta\r", " /sta"),
+        ("/sta\nnext\r", "/sta\nnext"),
+    ],
+)
+async def test_prompt_enter_completes_unique_command_before_menu_opens(keys, expected):
+    assert await _prompt_with_keys(keys) == expected
+
+
+async def test_ambiguous_prefix_waits_for_a_choice_instead_of_sending_partial_text():
+    # /s matches /sessions and /status. Select the second row and run it.
+    assert await _prompt_with_keys("/s\r\x1b[B\r") == "/status"
+
+
+async def test_prompt_enter_distinguishes_templates_with_arguments():
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    from lingcore.plugins.commands import Command, CommandCatalog
+
+    catalog = CommandCatalog(
+        [
+            Command("plan", "Plan $ARGUMENTS"),
+            Command("review", "Review", argument_hint="[file]"),
+            Command("brief", "Brief me", namespace="work"),
+        ]
+    )
+    with (
+        create_pipe_input() as pipe,
+        create_app_session(input=pipe, output=DummyOutput()),
+    ):
+        editor, _ = CLIFrontend(commands=catalog)._sessions()
+        for keys, expected in (
+            ("/pl\rtrip\r", "/plan trip"),
+            ("/rev\rfile\r", "/review file"),
+            ("/work:b\r", "/work:brief"),
+        ):
+            pipe.send_text(keys)
+            assert await editor.prompt_async(handle_sigint=False) == expected
+
+
+@pytest.mark.parametrize(
+    ("prefix", "option", "suffix", "expected"),
+    [("/s", "/status", "", "/status"), ("/pl", "/plan", "trip\r", "/plan trip")],
+)
+async def test_terminal_click_accepts_command(
+    monkeypatch, prefix, option, suffix, expected
+):
+    import asyncio
+
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    from lingcore.plugins.commands import Command, CommandCatalog
+
+    monkeypatch.setenv("TERM", "xterm-256color")
+    catalog = CommandCatalog([Command("plan", "Plan $ARGUMENTS")])
+    with (
+        create_pipe_input() as pipe,
+        create_app_session(input=pipe, output=DummyOutput()),
+    ):
+        editor, _ = CLIFrontend(commands=catalog)._sessions()
+
+        def click_option(app):
+            if not app.current_buffer.complete_state:
+                return
+            screen = app.renderer.last_rendered_screen
+            for row in range(screen.height):
+                line = "".join(screen.data_buffer[row][x].char for x in range(80))
+                if option in line:
+                    app.after_render -= click_option
+                    x = line.index(option) + 1
+                    y = row + app.renderer.rows_above_layout + 1
+                    pipe.send_text(f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m" + suffix)
+                    return
+
+        editor.app.after_render += click_option
+        pipe.send_text(prefix)
+        result = await asyncio.wait_for(editor.prompt_async(handle_sigint=False), 3)
+        assert result == expected
+
+
+@pytest.mark.parametrize(
     ("typed", "chosen", "keys", "expected"),
     [
+        ("/s", "/status", "\r", "/status"),
+        ("/co", "/compact", "\r", "/compact"),
         ("/he", "/help", "\r", "/help"),  # argument-free command: accept + send
         ("/re", "/resume", "\r1234\r", "/resume 1234"),  # waits for its argument
         ("/fo", "/fork", "\r1234\r", "/fork 1234"),
@@ -315,7 +408,7 @@ def test_status_bar_shows_session_and_usage_and_fits_width():
     )
     wide = bar(cli, 120)
     assert (
-        "daily · m1 · session abcd1234 · ctx 10.5k · ↑10.0k ↓500 (80% cached)" in wide
+        "daily · m1 · session abcd1234 · ctx 10.5k · ↑10.0k ↓500 (80.0% cached)" in wide
     )
     assert wide.endswith("/help ") and len(wide) == 120
     for width in (90, 60, 30, 8):

@@ -21,9 +21,10 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from lingcore._agent import dispatch, iteration, lifecycle, run
 from lingcore._agent import profile as profile_builder
+from lingcore._agent.metrics import SessionMetrics
 from lingcore.background import BackgroundInbox
 from lingcore.composer import ComposeContext, PromptComposer, StaticComposer
-from lingcore.context import ConversationContext, WindowContext
+from lingcore.context import ConversationContext, SummarizingContext, WindowContext
 from lingcore.events import (
     AgentEvent,
     DelegatedUsageReported,
@@ -48,6 +49,7 @@ from lingcore.plugins import (
 )
 from lingcore.plugins.commands import CommandCatalog
 from lingcore.plugins.hooks import HookRunner
+from lingcore.session_commands import session_command
 from lingcore.session_leases import SessionLease
 from lingcore.todos import TodoItem, TodoState
 from lingcore.tools import Tool, ToolContext, ToolRegistry
@@ -117,6 +119,9 @@ class _LLMLike(Protocol):
 
 
 class Agent:
+    # Hosts use this before staging a visible user row or editing history.
+    session_command = staticmethod(session_command)
+
     def __init__(
         self,
         llm: _LLMLike,
@@ -209,6 +214,10 @@ class Agent:
         self._closed = False
         self.composer = composer
         self.context: ConversationContext = context or WindowContext()
+        self._manual_compactor: SummarizingContext | None = None
+        self._session_model = str(getattr(llm, "model", "Agent"))
+        self._profile_name = ""
+        self._runtime_label = ""
         self.guardrail = guardrail or NoopGuardrail()
         self.max_iters = max_iters
         self.parallel_tools = parallel_tools
@@ -238,6 +247,12 @@ class Agent:
             raise ValueError(
                 "session_store requires a session id and leased, sequence-reporting context"
             )
+        self._metrics = (
+            SessionMetrics.restore(session_store, session_id)
+            if session_store is not None and session_id and self.context.messages
+            else SessionMetrics()
+        )
+        self._turn_compactions = self._metrics.compactions
         self.tool_ctx.read_history = getattr(self.context, "read_history", None)
         self._turn_index: int = 0
         # Explicit frontend cancellation is a two-step contract: cancel the

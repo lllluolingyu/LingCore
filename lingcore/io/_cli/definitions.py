@@ -7,14 +7,26 @@ import re
 from prompt_toolkit.styles import Style
 from rich.theme import Theme
 
+from lingcore.session_commands import SESSION_COMMANDS
+
 _EXIT_COMMANDS = {"/exit", "/quit", "/q"}
-_COMMANDS = ("/new", "/sessions", "/resume", "/usage", "/help", "/exit", "/quit")
+_COMMANDS = (
+    "/new",
+    "/sessions",
+    "/resume",
+    "/usage",
+    *SESSION_COMMANDS,
+    "/help",
+    "/exit",
+    "/quit",
+)
 _HELP_COMMANDS = (
     ("/new", "start a fresh session"),
     ("/sessions", "list stored sessions for this profile"),
     ("/resume <id>", "switch to a stored session by id prefix"),
     ("/workflows", "List workflows and recent runs"),
     ("/usage", "token usage for this session"),
+    *SESSION_COMMANDS.items(),
     ("/help", "show this help"),
     ("/exit", "quit (also /quit, /q, Ctrl-D)"),
 )

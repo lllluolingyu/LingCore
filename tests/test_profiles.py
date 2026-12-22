@@ -50,6 +50,20 @@ def test_every_template_file_is_packaged_into_the_wheel():
             assert (root / source).is_file(), source
 
 
+def test_daily_only_exempts_tun_proxy_ranges(tmp_path):
+    from lingcore.tool_options import parse_network_policy
+
+    profile = AgentProfile.load(
+        initialize_profile("daily", destination=tmp_path / "daily")
+    )
+    policy = parse_network_policy(profile.tool_options["fetch_url"])
+    assert {str(network) for network in policy.allowed_networks} == {
+        "198.18.0.0/15",
+        "2001:2::/48",
+    }
+    assert policy.confirm_private_hosts and not policy.allow_private_hosts
+
+
 def test_daily_siwc_keeps_keyed_provider_settings_separate(tmp_path, monkeypatch):
     root = initialize_profile("daily", destination=tmp_path / "daily")
     monkeypatch.setenv("LINGCORE_DAILY_BACKEND", "openai")
@@ -72,6 +86,7 @@ def test_daily_siwc_keeps_keyed_provider_settings_separate(tmp_path, monkeypatch
         "LINGCORE_REASONING_EFFORT=xhigh\n"
     )
     active = AgentProfile.load(root)
+    assert active.context.max_tokens == 128_000
     assert active.llm.backend == "openai-siwc"
     assert active.llm.transport == "websocket"
     assert active.llm.base_url == "https://api.openai.com/v1"
@@ -114,6 +129,7 @@ async def test_daily_ships_its_slash_commands(tmp_path, monkeypatch):
     assert "Add to my calendar: dentist friday 3pm" in expanded.text
     assert expanded.display_text == "/event dentist friday 3pm"
     assert agenda is not None
+    assert "agenda_read(brief=true)" in agenda.text
     assert "Optional focus: trip preparation" in agenda.text
     assert agenda.display_text == "/today trip preparation"
 

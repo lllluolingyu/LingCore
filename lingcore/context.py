@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 import tiktoken
@@ -34,6 +35,7 @@ from lingcore.compaction import summarize_history
 from lingcore.errors import CompactionError
 from lingcore.events import Compacted
 from lingcore.message import Message
+from lingcore.usage import TokenUsage
 
 
 class ConversationContext(Protocol):
@@ -74,6 +76,17 @@ def _encoding(model: str) -> tiktoken.Encoding | None:
     return tiktoken.registry.ENCODINGS.get(name)
 
 
+@dataclass(frozen=True, slots=True)
+class _UsageAnchor:
+    """A measured input prefix plus its committed assistant reply."""
+
+    prompt: str
+    schemas: str
+    client_model: str | None
+    count: int
+    tokens: int
+
+
 class WindowContext:
     """Sliding-window context with token + message-count caps, block-aware."""
 
@@ -98,6 +111,7 @@ class WindowContext:
         self._enc: tiktoken.Encoding | None = None
         self._encoding_resolved = False
         self._messages: list[Message] = []
+        self._anchor: _UsageAnchor | None = None
         # Lifetime count of oldest blocks physically evicted (monotonic, only
         # ever increases). Evicted messages are *removed* from ``_messages``, so
         # retention is bounded by the window rather than growing with the whole
@@ -109,6 +123,10 @@ class WindowContext:
 
     def add(self, message: Message) -> None:
         self._messages.append(message)
+
+    @property
+    def usage_window(self) -> WindowContext:
+        return self
 
     def set_pinned_note(self, note: str) -> None:
         """Text that must stay visible to the model after old history goes.
@@ -124,7 +142,68 @@ class WindowContext:
     def replace(self, messages: list[Message]) -> None:
         """Replace the retained working set and begin a fresh cache epoch."""
         self._messages = list(messages)
+        self._anchor = None
         self._floor = 0
+
+    def prepare_usage(self, prompt: str, schemas: str, model: str | None) -> None:
+        """A changed request prefix cannot reuse a previous input count."""
+        a = self._anchor
+        if a and (
+            a.prompt != prompt or a.schemas != schemas or a.client_model != model
+        ):
+            self._anchor = None
+
+    def record_usage(
+        self,
+        request: list[Message],
+        schemas: str,
+        model: str | None,
+        usage: TokenUsage | None,
+        *,
+        rewritten: bool,
+    ) -> None:
+        """Called after committing an assistant. Never infer spend from estimates."""
+        if (
+            usage is None
+            or usage.purpose != "main"
+            or usage.input_tokens <= 0
+            or usage.output_tokens <= 0
+        ):
+            return
+        # An exceptional raw tool view can differ from the durable history
+        # after compaction. Its input count cannot describe this working set.
+        if len(request) != len(self._messages) or any(
+            sent is not kept for sent, kept in zip(request[1:], self._messages)
+        ):
+            self._anchor = None
+            return
+        # Cached input and reasoning are already included. A rewritten reply
+        # differs from the measured output, so estimate that message locally.
+        self._anchor = _UsageAnchor(
+            request[0].content,
+            schemas,
+            model,
+            len(self._messages) - int(rewritten),
+            usage.input_tokens + (0 if rewritten else usage.output_tokens),
+        )
+
+    def _projected_tokens(self, prompt: str) -> int | None:
+        a = self._anchor
+        if a is None:
+            return None
+        if prompt != a.prompt:
+            self._anchor = None
+            return None
+        return a.tokens + sum(map(self._tokens, self._messages[a.count :]))
+
+    @staticmethod
+    def _local_budget(target: int, local: int, projected: int | None) -> int:
+        # Moving the prefix invalidates the measurement. When the provider
+        # counted more than we did, trim a proportional share of local costs
+        # so that even locally small histories make progress toward the target.
+        if projected is not None and projected > local:
+            return target * local // projected
+        return target
 
     def _tokens(self, message: Message) -> int:
         # Approximate but stable: encode content plus any tool-call argument
@@ -209,11 +288,16 @@ class WindowContext:
         return blocks
 
     def render(self, system_prompt: str) -> list[Message]:
-        sys_tokens = self._text_tokens(system_prompt)
-        self._evict(sys_tokens)
+        projected = self._projected_tokens(system_prompt)
+        if (
+            projected is None
+            or projected > self.max_tokens
+            or len(self._messages) > self.max_messages
+        ):
+            self._evict(self._text_tokens(system_prompt), projected)
         return [Message.system(system_prompt), *self._messages]
 
-    def _evict(self, sys_tokens: int) -> None:
+    def _evict(self, sys_tokens: int, projected: int | None = None) -> None:
         """Drop whole oldest blocks from the retained set when a hard cap is
         breached — *physically*, so evicted messages (and any attachment
         payloads they carry) are released rather than retained for the life of
@@ -235,17 +319,18 @@ class WindowContext:
         block_msgs = [len(b) for b in blocks]
         toks = sys_tokens + sum(block_toks)
         msgs = sum(block_msgs)
-        if toks <= self.max_tokens and msgs <= self.max_messages:
+        if (
+            projected if projected is not None else toks
+        ) <= self.max_tokens and msgs <= self.max_messages:
             return  # within budget — prefix stays byte-stable, cache hits
+        target = self._local_budget(self._evict_to_tokens, toks, projected)
         if self._pinned_note:
             # Reserve room for the note re-inserted below, or it would push the
             # window straight back over a cap and re-evict on the next render.
             toks += self._tokens(_pinned_message(self._pinned_note))
             msgs += 1
         drop = 0
-        while drop < n - 1 and (
-            toks > self._evict_to_tokens or msgs > self.max_messages
-        ):
+        while drop < n - 1 and (toks > target or msgs > self.max_messages):
             toks -= block_toks[drop]
             msgs -= block_msgs[drop]
             drop += 1
@@ -258,6 +343,7 @@ class WindowContext:
             if self._pinned_note:
                 retained.insert(0, _pinned_message(self._pinned_note))
             self._messages = retained
+            self._anchor = None
             self._floor += drop
 
     async def maybe_compact(self, system_prompt: str = "") -> Compacted | None:
@@ -299,6 +385,7 @@ class SummarizingContext:
         max_summary_calls: int = 3,
     ) -> None:
         self._w = window
+        self.usage_window = window
         self._summarizer = summarizer
         self._compact_at = compact_at_ratio
         self._keep_recent = keep_recent_ratio
@@ -324,11 +411,10 @@ class SummarizingContext:
         if self._checked_prompt == system_prompt:
             return [system, *(self._request_view or self._w.messages)]
         messages = self._request_view or self._w.messages
-        if (
-            len(messages) > self._w.max_messages
-            or self._w._tokens(system) + sum(map(self._w._tokens, messages))
-            > self._w.max_tokens
-        ):
+        size = self._w._projected_tokens(system_prompt)
+        if size is None:
+            size = self._w._tokens(system) + sum(map(self._w._tokens, messages))
+        if len(messages) > self._w.max_messages or size > self._w.max_tokens:
             raise CompactionError(
                 "Compact the working set before rendering an over-budget request."
             )
@@ -350,10 +436,11 @@ class SummarizingContext:
         tools: list[dict[str, Any]],
         *,
         sequences: dict[int, int] | None = None,
+        manual: bool = False,
     ) -> Compacted | None:
         self._request_view = None
         self._checked_prompt = None
-        result = await self._prepare(system_prompt, tools, sequences)
+        result = await self._prepare(system_prompt, tools, sequences, manual)
         self._checked_prompt = system_prompt
         return result
 
@@ -362,16 +449,27 @@ class SummarizingContext:
         system_prompt: str,
         tools: list[dict[str, Any]],
         sequences: dict[int, int] | None,
+        manual: bool,
     ) -> Compacted | None:
         w = self._w
+        projected = w._projected_tokens(system_prompt)
+        if (
+            not manual
+            and projected is not None
+            and projected < self._compact_at * w.max_tokens
+            and len(w._messages) < self._compact_at * w.max_messages
+        ):
+            return None
         reserved = w._tokens(Message.system(system_prompt))
         if tools:
             reserved += w._text_tokens(json.dumps(tools, ensure_ascii=False))
         blocks = w._blocks()
         costs = [sum(map(w._tokens, block)) for block in blocks]
-        before = reserved + sum(costs)
+        local = reserved + sum(costs)
+        before = projected if projected is not None else local
         if (
-            before < self._compact_at * w.max_tokens
+            not manual
+            and before < self._compact_at * w.max_tokens
             and len(w._messages) < self._compact_at * w.max_messages
         ):
             return None
@@ -385,6 +483,8 @@ class SummarizingContext:
             and block[0].name in (None, "monitor", "schedule")
         ]
         kept = set(tasks[-1:])
+        if manual and not kept:
+            return None
         human = next((i for i in reversed(tasks) if blocks[i][0].name is None), None)
         if human is not None:
             kept.add(human)
@@ -414,7 +514,7 @@ class SummarizingContext:
         if fixed > limit or count > w.max_messages:
             raise CompactionError("The active request exceeds the context window.")
         hard = before > limit or len(w._messages) > w.max_messages
-        if self._deferred and not hard:
+        if self._deferred and not hard and not manual:
             return None
         view = None
         newest = len(blocks) - 1
@@ -452,7 +552,9 @@ class SummarizingContext:
             limit - fixed - overhead,
         )
         keep_budget = min(
-            int(self._keep_recent * w.max_tokens),
+            w._local_budget(
+                int(self._keep_recent * w.max_tokens), sum(costs), before - reserved
+            ),
             limit - fixed - overhead - allowance,
         )
         tail_messages = 0
@@ -460,11 +562,20 @@ class SummarizingContext:
         for i in reversed(range(len(blocks))):
             if i in kept:
                 continue
+            # A manual pass keeps the latest request and answer, even far
+            # below the automatic threshold. Never split a tool batch.
+            if manual and i != newest:
+                break
             if (
                 (view is not None and i == newest)
                 or blocks[i][0].name in ("summary", "pinned", "media")
-                or tail_cost + costs[i] > keep_budget
-                or tail_messages + len(blocks[i]) > self._keep_recent * w.max_messages
+                or (not manual and tail_cost + costs[i] > keep_budget)
+                or (
+                    not manual
+                    and tail_messages + len(blocks[i])
+                    > self._keep_recent * w.max_messages
+                )
+                or (manual and fixed + costs[i] + overhead + 1 > limit)
                 or count + len(blocks[i]) + 1 > w.max_messages
             ):
                 break
@@ -474,9 +585,23 @@ class SummarizingContext:
             count += len(blocks[i])
 
         head = [m for i, block in enumerate(blocks) if i not in kept for m in block]
-        if not head or (len(head) == 1 and head[0].name == "summary" and not hard):
+        if not head or (
+            len(head) == 1 and head[0].name == "summary" and (manual or not hard)
+        ):
             return None
         retained = [m for i, block in enumerate(blocks) if i in kept for m in block]
+        if manual:
+            # Avoid paying for a summary that cannot save any context.
+            allowance = min(
+                allowance,
+                min(local, before)
+                - reserved
+                - sum(map(w._tokens, retained))
+                - overhead
+                - 1,
+            )
+            if allowance < 1:
+                return None
         try:
             if allowance < 1 or count + 1 > w.max_messages:
                 raise CompactionError(
@@ -495,17 +620,24 @@ class SummarizingContext:
             )
             candidate = [note(summary), *retained]
             after = reserved + sum(map(w._tokens, candidate))
-            if after > limit or after >= before or len(candidate) > w.max_messages:
+            if (
+                after > limit
+                or after >= max(local, before)
+                or len(candidate) > w.max_messages
+            ):
                 raise CompactionError(
                     "The completed summary did not reduce the request within its limits."
                 )
         except CompactionError:
-            if hard:
+            if hard or manual:
                 raise
             self._deferred = True
             return None
         self.replace(candidate)
         self._request_view = view
         return Compacted(
-            summarized_messages=len(head), before_tokens=before, after_tokens=after
+            summarized_messages=len(head),
+            before_tokens=before,
+            after_tokens=after,
+            manual=manual,
         )

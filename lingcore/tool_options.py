@@ -151,6 +151,16 @@ def bool_option(
     return raw
 
 
+def split_hook_options(
+    key: str, raw: Mapping[str, Any]
+) -> tuple[bool, Mapping[str, Any]]:
+    """Separate the runner's notice setting from a hook plugin's own options."""
+    if "silent" not in raw:
+        return False, raw
+    silent = bool_option(raw, "silent", False, option_path=f"tool_options.{key}")
+    return silent, {k: v for k, v in raw.items() if k != "silent"}
+
+
 def str_tuple_option(
     options: Mapping[str, Any],
     name: str,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
 
@@ -36,6 +37,7 @@ from lingcore.plugins import (
     TurnEndEvent,
     UserMessageEvent,
 )
+from lingcore.session_commands import SessionStatus, session_command
 from lingcore.tracing.requests import closing_stream
 
 if TYPE_CHECKING:
@@ -47,6 +49,33 @@ async def _run_turn(
 ) -> AsyncGenerator[AgentEvent, None]:
     """Run the acquired turn; :meth:`Agent.run` owns failure containment."""
     from lingcore.agent import _backoff_seconds, _cap_hoist_media
+
+    if command := session_command(user_input):
+        from lingcore._agent.controls import execute
+
+        terminal: Final | Error
+        try:
+            reply, compacted = await execute(self, command, user_input)
+            terminal = (
+                Final(reply.text(), command=command, status=reply)
+                if isinstance(reply, SessionStatus)
+                else Final(reply, command=command)
+            )
+            self._trace_status = "ok"
+            self.execution_outcome = ExecutionOutcome(status="completed")
+            if compacted is not None:
+                # The durable snapshot already exists. A Stop while rendering
+                # this event must not restore the old in-memory history.
+                self._turn_checkpoint = list(self.context.messages)
+                self._turn_compactions = self._metrics.compactions
+                self._turn_committed = terminal
+                yield compacted
+        except CompactionError as exc:
+            terminal = Error(f"Compaction failed. {exc} History is unchanged.")
+            self.execution_outcome = ExecutionOutcome(status="failed", cause="agent")
+        self._clear_turn_state(lease)
+        yield terminal
+        return
 
     await self._hooks.start()
     if isinstance(user_input, BackgroundInput) and self.execution_budget is not None:
@@ -163,11 +192,21 @@ async def _run_turn(
             set_pinned(self.todo_state.pinned_note())
 
         schemas = self._effective_tool_schemas()
+        window = getattr(self.context, "usage_window", None)
+        model = getattr(self.llm, "model", None)
+        schema_key = (
+            json.dumps(schemas, ensure_ascii=False) if window is not None else ""
+        )
+        if window is not None:
+            window.prepare_usage(system_prompt, schema_key, model)
         set_turn_index = getattr(self.context, "set_compaction_turn_index", None)
         if callable(set_turn_index):
             set_turn_index(self._turn_index)
         try:
-            with self.recorder.span("context.compact") as compaction:
+            with (
+                self.usage_meter.purpose("summary"),
+                self.recorder.span("context.compact") as compaction,
+            ):
                 compaction.attributes["input_messages"] = len(self.context.messages)
                 compacted = await compact_for_request(
                     self.context, system_prompt, schemas
@@ -189,6 +228,7 @@ async def _run_turn(
             return
         if compacted is not None:
             self.tool_ctx.compaction_count += 1
+            self._metrics.compactions = self._metrics.compactions.add(compacted)
             yield compacted
 
         self._turn_index += 1
@@ -214,6 +254,7 @@ async def _run_turn(
             dropped_tool_calls = 0
             anthropic_content: list[dict[str, Any]] | None = None
             responses_content: list[dict[str, Any]] | None = None
+            usage_mark = self.usage_meter.mark()
             try:
                 async with closing_stream(
                     self.llm.stream(messages, tools=schemas)
@@ -320,6 +361,7 @@ async def _run_turn(
                 return
 
         incomplete = finish_reason in INCOMPLETE_FINISH_REASONS
+        main_usage = self.usage_meter.single_request_since(usage_mark)
         content = "".join(content_parts)
         if incomplete:
             assert finish_reason is not None
@@ -349,6 +391,14 @@ async def _run_turn(
             final = await self.guardrail.post_output(rewritten)
             replace_reply_text(assistant, final)
         self.context.add(assistant)
+        if window is not None and not incomplete:
+            window.record_usage(
+                messages,
+                schema_key,
+                model,
+                main_usage,
+                rewritten=assistant.content != content,
+            )
         self._capture_committed(
             "message",
             {

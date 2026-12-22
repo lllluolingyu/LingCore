@@ -31,6 +31,8 @@ from lingcore.sessions import SessionStore, new_session_id
 
 _LOG = logging.getLogger(__name__)
 _RESERVED = {
+    "status",
+    "compact",
     "start",
     "help",
     "new",
@@ -45,6 +47,8 @@ _HELP = """LingCore Lark / Feishu
 Send text, a rich-text post, one image or one file.
 /new — start a new session
 /sessions — list recent sessions
+/status — show the model, context usage and cache hit rate
+/compact — summarize older messages and keep the latest exchange
 /resume <id-prefix> — resume a session
 /fork <id-prefix> — continue a copy on this end
 /stop — cancel the active turn

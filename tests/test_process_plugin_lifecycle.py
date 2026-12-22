@@ -41,7 +41,7 @@ def test_options_require_a_sandbox_and_prefer_their_own():
     assert sandbox.backend == "bubblewrap" and options.max_processes == 3
     own = {"backend": "bubblewrap", "network": True}
     _, sandbox = process.parse_process_options(
-        {"run_shell": {}, "process": {"sandbox": own}}
+        {"run_shell": {}, "process": {"sandbox": own, "silent": True}}
     )
     assert sandbox.network is True
     with pytest.raises(ToolError, match="max_ready_timeout"):

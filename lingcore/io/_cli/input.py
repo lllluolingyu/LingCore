@@ -17,6 +17,7 @@ from prompt_toolkit.document import Document
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples
 from prompt_toolkit.formatted_text.utils import fragment_list_width
 from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.layout.menus import CompletionsMenuControl
 from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
@@ -31,9 +32,16 @@ from lingcore.io._cli.definitions import (
     _PROMPT,
     _PROMPT_STYLE,
 )
-from lingcore.io._cli.editor import _continuation, _input_key_bindings, _InputCompleter
+from lingcore.io._cli.editor import (
+    _CommandMenuControl,
+    _continuation,
+    _input_key_bindings,
+    _InputCompleter,
+    _slash_menu_open,
+)
 from lingcore.io._cli.presentation import SessionSwitch, _tokens, session_table
 from lingcore.message import UserInput
+from lingcore.session_commands import session_command
 
 if TYPE_CHECKING:
     from lingcore.io.cli import CLIFrontend
@@ -44,7 +52,8 @@ def _sessions(self: CLIFrontend) -> tuple[PromptSession[str], PromptSession[str]
         self._main_prompt = PromptSession(
             message=self._prompt_message,
             multiline=True,
-            key_bindings=_input_key_bindings(),
+            key_bindings=_input_key_bindings(self._commands),
+            mouse_support=_slash_menu_open,
             history=InMemoryHistory(),
             completer=_InputCompleter(self._commands),
             complete_while_typing=True,
@@ -53,6 +62,9 @@ def _sessions(self: CLIFrontend) -> tuple[PromptSession[str], PromptSession[str]
             prompt_continuation=_continuation,
             style=_PROMPT_STYLE,
         )
+        for window in self._main_prompt.layout.find_all_windows():
+            if isinstance(window.content, CompletionsMenuControl):
+                window.content = _CommandMenuControl(self._commands)
         self._track_accept(self._main_prompt)
         # Separate history: confirmation answers are not messages.
         self._confirm_prompt = PromptSession(style=_PROMPT_STYLE)
@@ -95,8 +107,8 @@ def _status_fragments(self: CLIFrontend, width: int) -> StyleAndTextTuples:
     if usage.requests:
         spent = f"↑{_tokens(usage.input_tokens)} ↓{_tokens(usage.output_tokens)}"
         if usage.cached_input_tokens and usage.input_tokens:
-            share = usage.cached_input_tokens * 100 // usage.input_tokens
-            spent += f" ({share}% cached)"
+            share = usage.cached_input_tokens / usage.input_tokens
+            spent += f" ({share:.1%} cached)"
         items.append(spent)
     left: StyleAndTextTuples = [("class:status.agent", f" {self.agent_name}")]
     for item in items:
@@ -221,6 +233,8 @@ def _command(self: CLIFrontend, line: str) -> bool | None:
     if not parts:
         return False
     name, rest = parts[0], parts[1:]
+    if session_command(line):
+        return False
     if name in _EXIT_COMMANDS:
         return None
     if name == "/help":
@@ -291,6 +305,8 @@ def _print_help(self: CLIFrontend) -> None:
     for key, description in _HELP_COMMANDS:
         grid.add_row(Text("  " + key), description)
     for command in self._commands.commands:
+        if session_command(command.qualified_name):
+            continue
         label = command.qualified_name + (
             " " + command.argument_hint if command.argument_hint else ""
         )
@@ -335,6 +351,11 @@ async def read_input(self: CLIFrontend) -> str | UserInput | None:
                 continue
         if line.strip():
             break
+    if command := session_command(line):
+        self._start_turn()
+        if command == "/compact":
+            self._show_working("compacting context")
+        return line
     try:
         incoming, warnings = _parse_attachments(line)
     except Exception as e:

@@ -45,6 +45,7 @@ def test_bundled_manifest_declares_tools_hooks_and_module_requirement():
 
 def test_options_are_strict():
     assert browser.parse_browser_options(None) == browser.BrowserOptions()
+    assert browser.parse_browser_options({"silent": True}) == browser.BrowserOptions()
     parsed = browser.parse_browser_options({"timeout": 5, "headless": False})
     assert parsed.timeout_ms == 5000 and not parsed.headless
     with pytest.raises(ConfigError, match="unknown tool_options.browser option"):

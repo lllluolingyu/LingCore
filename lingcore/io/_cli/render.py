@@ -206,6 +206,9 @@ def render(self: CLIFrontend, event: AgentEvent) -> None:
             self._note(f"[dim]◆ skill {verb}: {escape(name)}[/]")
             self._show_working("thinking")
         case Compacted(summarized_messages, before_tokens, after_tokens):
+            self._context_tokens = after_tokens
+            if event.manual:
+                return  # The following command result contains the full breakdown.
             self._note(
                 f"[dim]⊞ compacted {summarized_messages} earlier message(s) → "
                 f"summary (~{_tokens(before_tokens)} → ~{_tokens(after_tokens)} "
@@ -248,12 +251,17 @@ def render(self: CLIFrontend, event: AgentEvent) -> None:
         case UsageReported(usage, purpose):
             self._turn_usage.add(usage)
             self._session_usage.add(usage)
-            if purpose != "output_rewrite":
+            if purpose == "main":
                 self._context_tokens = usage.input_tokens + usage.output_tokens
         case TurnStatsReported(stats):
             self._turn_stats = stats
-        case Final(_):
+        case Final(content, command):
             self._flush()
+            if event.status is not None and self._rich_prompt:
+                self._pending_status = event.status
+                self._turn_started = None
+            elif command:
+                self.console.print(Text(content))
             self._end_turn()
         case Error(message, partial_content=partial):
             if partial is not None and partial != "".join(self._segment_text):

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from lingcore.composer import PromptComposer, StaticComposer
-from lingcore.context import ConversationContext, WindowContext
+from lingcore.context import ConversationContext, SummarizingContext, WindowContext
 from lingcore.core_memory import MemoryOptions
 from lingcore.execution import ExecutionBudget
 from lingcore.plugins.commands import CommandCatalog
@@ -328,18 +328,18 @@ def from_profile(
         )
         context: ConversationContext = window
         # Summaries use the same instrumented client and execution budget as generation.
-        if profile.context.compaction.enabled:
-            from lingcore.context import SummarizingContext
-
-            cc = profile.context.compaction
-            context = SummarizingContext(
-                window,
-                summarizer=instrument(raw_client, profile.llm, "summary"),
-                compact_at_ratio=cc.compact_at_ratio,
-                keep_recent_ratio=cc.keep_recent_ratio,
-                max_summary_chars=cc.max_summary_chars,
-                max_summary_calls=cc.max_summary_calls,
-            )
+        # Manual summaries are available even when automatic compaction is off.
+        cc = profile.context.compaction
+        compactor = SummarizingContext(
+            window,
+            summarizer=instrument(raw_client, profile.llm, "summary"),
+            compact_at_ratio=cc.compact_at_ratio,
+            keep_recent_ratio=cc.keep_recent_ratio,
+            max_summary_chars=cc.max_summary_chars,
+            max_summary_calls=cc.max_summary_calls,
+        )
+        if cc.enabled:
+            context = compactor
         sid = session_id
         restored_turn_index = 0
         if session_store is not None:
@@ -607,6 +607,21 @@ def from_profile(
             output_rewriter=output_rewriter,
             terminal_tools=terminal_tools,
         )
+        if not cc.enabled:
+            agent._manual_compactor = compactor
+        agent._profile_name = profile.name
+        agent._session_model = profile.llm.model
+        label: list[str] = [profile.llm.backend, profile.llm.transport]
+        sampling = profile.llm.sampling.as_kwargs()
+        reasoning = sampling.get("reasoning")
+        effort = (
+            reasoning.get("effort")
+            if isinstance(reasoning, dict)
+            else sampling.get("reasoning_effort")
+        )
+        if isinstance(effort, str) and effort:
+            label.append(f"{effort} effort")
+        agent._runtime_label = " · ".join(label)
         from lingcore.delegation.roles import DELEGATION_TOOLS
 
         if set(profile.tools) & DELEGATION_TOOLS or profile.superagent is not None:

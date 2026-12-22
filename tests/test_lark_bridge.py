@@ -220,6 +220,11 @@ async def test_profile_commands_and_help(tmp_path, monkeypatch):
     try:
         await bridge.handle_message(message("om_help", "/help"))
         assert "/greet" in sender.sent[-1][1]
+        for i, command in enumerate(("/status", "/compact")):
+            await bridge.handle_message(message(f"om_control{i}", command))
+            await finish(bridge)
+            assert ("Context" if i == 0 else "unchanged") in sender.sent[-1][1]
+            assert not runtime.agent.context.messages
         await bridge.handle_message(message("om_cmd", "/greet Jane"))
         await finish(bridge)
         row = runtime.agent.context.messages[0]
