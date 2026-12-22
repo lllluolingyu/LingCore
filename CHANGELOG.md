@@ -5,6 +5,28 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-22
+
+### Added
+
+- Every profile supports `/status` and `/compact`. Check context headroom,
+  cache hits for the latest chat request and the whole session, and recent
+  compaction history. Manual summaries keep the latest exchange when it fits.
+- Select an argument-free slash command to run it. Tab still inserts the
+  command. Press Esc to return from the terminal status panel.
+- Hook plugins can set `silent: true` to hide routine context notices.
+  Errors and blocked actions remain visible.
+
+### Changed
+
+- Context estimates use reported usage for an unchanged request prefix and
+  estimate only new messages. Billing totals still use provider reports.
+- Daily uses a 128,000-token window, SIWC WebSocket transport, a silent clock
+  and a shorter `/today` briefing that skips verified empty groups.
+- Daily allows the TUN proxy fake-IP ranges by default. The proxy controls
+  how those hostnames resolve. Set `tool_options.fetch_url.allowed_networks`
+  to `[]` to restore approval prompts for those addresses.
+
 ## [0.7.4] - 2026-12-20
 
 ### Breaking changes
@@ -921,7 +943,8 @@ Notable user-facing changes to LingCore are documented here. The project uses
 - The `v0.1.0` tag still reports `0.0.1` in both the package metadata and
   `lingcore.__version__`.
 
-[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.7.4...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.7.5...HEAD
+[0.7.5]: https://github.com/lllluolingyu/LingCore/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/lllluolingyu/LingCore/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/lllluolingyu/LingCore/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/lllluolingyu/LingCore/compare/v0.7.1...v0.7.2
