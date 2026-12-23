@@ -5,6 +5,15 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
+### Upgrade notes
+
+- Close all frontends before upgrading. Opening a session database with
+  LingCore 0.8.0 migrates it to schema v5. Older versions cannot reopen
+  the migrated database. Upgrade [LingChat](https://github.com/lllluolingyu/LingChat)
+  to 0.8.0 if you share profiles with the web app.
+
 ### Added
 
 - The [coding CLI](docs/coding-cli.md) accepts steering while the agent
@@ -14,16 +23,19 @@ Notable user-facing changes to LingCore are documented here. The project uses
   for command reviews and asks the user when uncertain.
 - A workspace session picker and cross-profile resume. The selected profile
   receives a new conversation branch with its own permissions.
+- [Telegram](docs/telegram.md) and [Lark](docs/lark.md) acknowledge accepted
+  messages with a reaction when the channel permits it.
 
 ### Changed
 
 - `-c` selects the most recent workspace-bound CLI conversation. Older local
-  sessions can be selected with `--resume`. Stop all frontends before opening
-  a session database with the automatic schema v5 migration.
+  sessions can be selected with `--resume`.
 - The CLI lists `/exit` once in help and completion. Stopping a running
   command returns queued input, including `/exit`, to the editor as a draft.
 - File summaries show permission changes. Temporary files removed during
   the turn and edits fully undone by commands leave no stale rewind entries.
+- The [documentation index](docs/README.md) groups setup, usage, extension
+  and contributor guides. The README now includes a short first session.
 
 ## [0.7.5] - 2026-12-22
 
@@ -963,7 +975,8 @@ Notable user-facing changes to LingCore are documented here. The project uses
 - The `v0.1.0` tag still reports `0.0.1` in both the package metadata and
   `lingcore.__version__`.
 
-[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.7.5...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/lllluolingyu/LingCore/compare/v0.7.5...v0.8.0
 [0.7.5]: https://github.com/lllluolingyu/LingCore/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/lllluolingyu/LingCore/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/lllluolingyu/LingCore/compare/v0.7.2...v0.7.3
