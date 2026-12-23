@@ -27,6 +27,7 @@ from lingcore.bundled_plugins.process.runtime import (
     _url,
 )
 from lingcore.errors import ToolError
+from lingcore.permissions import AccessMode, confirm_command
 from lingcore.sandbox import (
     BubblewrapSandbox,
     OciSandbox,
@@ -91,16 +92,22 @@ async def _start_process(
     async with hooks.use():
         hooks.prune(options.max_exited)
         hooks.check_capacity(options, args.port)
-    if options.require_confirmation and not matches_allowlist(
-        command, options.allow_patterns
+    if (
+        ctx.access_mode is not AccessMode.FULL_ACCESS
+        and options.require_confirmation
+        and not matches_allowlist(command, options.allow_patterns)
     ):
         if ctx.confirm is None:
             raise ToolError(
                 "process_start requires confirmation but no confirmation handler is "
                 "available on this frontend; command refused"
             )
-        if not await ctx.confirm(command):
+        tool = "process_monitor" if monitor_timeout is not None else "process_start"
+        if not await confirm_command(
+            ctx, tool, command, sandbox.backend, sandbox.network
+        ):
             raise ToolError(f"user declined to start process: {command!r}")
+    await ctx.before_command()
     async with hooks.use():
         hooks.check_capacity(options, args.port)
         proc = await hooks.launch(

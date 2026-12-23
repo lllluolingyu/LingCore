@@ -24,6 +24,11 @@ SID_A = "aa" + "0" * 30
 SID_B = "ab" + "0" * 30
 
 
+@pytest.fixture(autouse=True)
+def isolated_cli_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LINGCORE_STATE_HOME", str(tmp_path / "state"))
+
+
 def _write_profile(tmp_path: Path) -> Path:
     d = tmp_path / "prof"
     d.mkdir(exist_ok=True)

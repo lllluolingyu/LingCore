@@ -11,6 +11,7 @@ from lingcore.composer import ComposeContext, LayeredComposer
 from lingcore.context import SummarizingContext, WindowContext
 from lingcore.events import Compacted
 from lingcore.message import Message, UserInput
+from lingcore.permissions import access_prompt
 from lingcore.session_commands import SessionStatus
 from lingcore.sessions import SessionContext
 
@@ -104,6 +105,7 @@ async def execute(
             active_skills=tuple(agent.skill_state.active) if agent.skill_state else (),
         )
     )
+    prompt = access_prompt(prompt, agent.tool_ctx.access_mode)
     tools = agent._effective_tool_schemas()
     schemas = json.dumps(tools, ensure_ascii=False)
     if command == "/status":

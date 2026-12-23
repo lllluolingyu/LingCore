@@ -5,6 +5,22 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+### Added
+
+- The [coding CLI](docs/coding-cli.md) accepts steering while the agent
+  works. A running command finishes before the next message takes effect.
+- Local file summaries and `/rewind` for chat, tracked file edits or both.
+- Ask, Edit, Auto and Full_access modes. Auto uses the main model by default
+  for command reviews and asks the user when uncertain.
+- A workspace session picker and cross-profile resume. The selected profile
+  receives a new conversation branch with its own permissions.
+
+### Changed
+
+- `-c` selects the most recent workspace-bound CLI conversation. Older local
+  sessions can be selected with `--resume`. Stop all frontends before opening
+  a session database with the automatic schema v5 migration.
+
 ## [0.7.5] - 2026-12-22
 
 ### Added

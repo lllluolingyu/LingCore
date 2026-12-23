@@ -98,6 +98,14 @@ def finalize_cancelled_turn(
         self._clear_turn_state()
         self._finish_turn_stats()
         return committed
+    if self.tool_ctx.steering.is_set() and self._steer_index is not None:
+        # Complete history already exists in both stores. Stop would truncate
+        # tools whose effects the next request needs to know about.
+        self._turn_index = self._steer_index
+        self._trace_status = "cancelled"
+        self._clear_turn_state()
+        self._finish_turn_stats()
+        return TurnCancelled(reason="steered · completed work kept")
     try:
         self._rollback_turn()
     except Exception as exc:
@@ -253,6 +261,8 @@ def _clear_turn_state(self: Agent, lease: object | None = None) -> None:
     self._turn_todos_checkpoint = None
     self._turn_message_seq = None
     self._turn_cancel_requested = False
+    self.tool_ctx.steering.clear()
+    self._steer_index = None
     self._turn_committed = None
 
 
@@ -279,6 +289,7 @@ async def _turn_end(
     cancel -> await -> finalize handshake, but finalization then returns
     ``terminal`` instead of restoring the checkpoint.
     """
+    self._steer_index = None
     self._trace_status = (
         "ok"
         if isinstance(terminal, Final)

@@ -60,6 +60,10 @@ if TYPE_CHECKING:
 
 
 def _show_live(self: CLIFrontend, renderable: RenderableType) -> None:
+    if self._steering is not None:
+        # The input editor owns the cursor while a turn is running.
+        self._steering.refresh()
+        return
     if not self._interactive:
         return
     if self._live is None:
@@ -84,6 +88,8 @@ def _stop_live(self: CLIFrontend) -> None:
 
 def _show_working(self: CLIFrontend, label: str) -> None:
     self._working.label = label
+    if self._steering is not None:
+        self._steering.progress = []
     self._show_live(self._working)
 
 
@@ -134,6 +140,8 @@ def _feed(self: CLIFrontend, text: str) -> None:
     self._segment_text.append(text)
     new_block = not self._pending.chunks
     done = self._pending.feed(text)
+    if self._steering is not None:
+        self._steering.refresh()
     if done:
         self._commit(done)
     if (done or new_block) and self._interactive:
@@ -240,9 +248,15 @@ def render(self: CLIFrontend, event: AgentEvent) -> None:
 
             from lingcore.delegation.presentation import progress_text
 
-            tree = Tree(Text(progress_text(payload)))
+            summary = progress_text(payload)
+            tree = Tree(Text(summary))
+            details = []
             for node in payload.get("nodes", [])[-12:]:
-                tree.add(Text(f"{node['role']} · {node['id']} · {node['status']}"))
+                detail = f"{node['role']} · {node['id']} · {node['status']}"
+                tree.add(Text(detail))
+                details.append(detail)
+            if self._steering is not None:
+                self._steering.progress = [summary, *details[-3:]]
             self._show_live(tree)
         case DelegatedUsageReported(records):
             for record in records:
@@ -253,6 +267,8 @@ def render(self: CLIFrontend, event: AgentEvent) -> None:
             self._session_usage.add(usage)
             if purpose == "main":
                 self._context_tokens = usage.input_tokens + usage.output_tokens
+            elif purpose == "approval_review":
+                self._review_usage.add(usage)
         case TurnStatsReported(stats):
             self._turn_stats = stats
         case Final(content, command):
@@ -330,7 +346,9 @@ def _render_call(self: CLIFrontend, call: ToolCall) -> None:
     self._tool_gap()
     self.console.print(_call_text(call))
     diff = _diff_lines(call)
-    if diff is None or not isinstance(call.arguments.get("path"), str):
+    if diff is None or (
+        call.name != "apply_patch" and not isinstance(call.arguments.get("path"), str)
+    ):
         return
     for line in diff[:_DIFF_PREVIEW_LINES]:
         self.console.print("    " + _style_diff_line(line), soft_wrap=True)
@@ -372,6 +390,7 @@ def show_banner(
     grid.add_row("agent", Text(self.agent_name, style="bold cyan"))
     grid.add_row("model", Text(model))
     grid.add_row("workspace", Text(_tilde(workspace)))
+    grid.add_row("mode", Text(self.mode.label))
     self.console.print(
         Panel(
             grid,
@@ -384,6 +403,10 @@ def show_banner(
     )
     if notice:
         self.console.print(Text(notice, style="dim"))
+    if self.mode.value != "edit":
+        from lingcore.io._cli.modes import describe
+
+        describe(self)
     self.console.print(
         "[dim]/help commands · @file attach · shift/alt-enter new line · "
         "ctrl-c stop turn · ctrl-d quit[/]"

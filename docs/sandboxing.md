@@ -14,6 +14,11 @@ never retries the command on the host. Every result includes `runner: ...`.
 Confirmation remains independent. Sandboxing limits what approved code can do;
 confirmation controls whether that code may run at all.
 
+The interactive CLI's [Full_access mode](coding-cli.md#choose-permissions)
+explicitly selects the host runner for foreground `run_shell` calls and
+skips routine command approval. Ask, Edit and Auto keep the configured
+runner. Switching back restores the original policy.
+
 ## Bubblewrap (Linux)
 
 The bundled `coding` profile uses this configuration (`frontend` differs only

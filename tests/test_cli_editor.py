@@ -187,7 +187,7 @@ async def test_cli_input_continuation_and_leading_space(monkeypatch):
 
 
 def test_completions_cover_commands_and_paths(tmp_path, monkeypatch):
-    assert _completions("/re", at_line_start=True) == ["/resume"]
+    assert _completions("/re", at_line_start=True) == ["/resume", "/rewind"]
     assert _completions("/re", at_line_start=False) == []
     (tmp_path / "notes.txt").write_text("x")
     (tmp_path / "docs").mkdir()
@@ -249,7 +249,7 @@ async def test_prompt_enter_submits_and_ctrl_c_clears_then_quits():
         ("/sta\r", "/status"),
         ("/compa\r", "/compact"),
         ("/status\r", "/status"),
-        ("/re\r1234\r", "/resume 1234"),
+        ("/res\r1234\r", "/resume 1234"),
         ("/sta example\r", "/sta example"),
         (" /sta\r", " /sta"),
         ("/sta\nnext\r", "/sta\nnext"),
@@ -381,7 +381,7 @@ def test_input_completer_offers_commands_with_descriptions():
         )
         return [(c.text, c.display_meta_text) for c in found]
 
-    assert complete("/se") == [("/sessions", "list stored sessions for this profile")]
+    assert complete("/se") == [("/sessions", "list workspace sessions across profiles")]
     assert complete("hi /se") == []  # commands only at the start of the line
     assert complete("plain") == []
 

@@ -137,6 +137,9 @@ class SessionMeta(BaseModel):
     created_at: datetime
     updated_at: datetime
     message_count: int = 0
+    # Local CLI routing data must stay out of frontend API responses.
+    workspace: str | None = Field(default=None, exclude=True, repr=False)
+    profile_path: str | None = Field(default=None, exclude=True, repr=False)
     fork: SessionForkMeta | None = None
     delegation: SessionDelegationMeta | None = None
 
@@ -280,12 +283,16 @@ def _compaction_tail(messages: list[Message]) -> list[Message] | None:
 
 def _row_to_meta(row: tuple) -> SessionMeta:
     sid, title, profile_name, created_at, updated_at, raw_meta, count = row
-    raw_fork = _session_meta(raw_meta).get("fork")
+    meta = _session_meta(raw_meta)
+    cli = meta.get("cli")
+    workspace = cli.get("workspace") if isinstance(cli, dict) else None
+    profile_path = cli.get("profile") if isinstance(cli, dict) else None
+    raw_fork = meta.get("fork")
     try:
         fork = SessionForkMeta.model_validate(raw_fork) if raw_fork else None
     except Exception:
         fork = None
-    raw_delegation = _session_meta(raw_meta).get("delegation")
+    raw_delegation = meta.get("delegation")
     try:
         delegation = (
             SessionDelegationMeta.model_validate(raw_delegation)
@@ -301,6 +308,8 @@ def _row_to_meta(row: tuple) -> SessionMeta:
         created_at=created_at,
         updated_at=updated_at,
         message_count=count,
+        workspace=workspace if isinstance(workspace, str) else None,
+        profile_path=profile_path if isinstance(profile_path, str) else None,
         fork=fork,
         delegation=delegation,
     )

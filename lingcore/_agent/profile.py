@@ -10,6 +10,7 @@ from lingcore.composer import PromptComposer, StaticComposer
 from lingcore.context import ConversationContext, SummarizingContext, WindowContext
 from lingcore.core_memory import MemoryOptions
 from lingcore.execution import ExecutionBudget
+from lingcore.permissions import CommandReviewer
 from lingcore.plugins.commands import CommandCatalog
 from lingcore.plugins.hooks import HookRunner
 from lingcore.session_leases import SessionLease
@@ -630,6 +631,32 @@ def from_profile(
             original_profile = getattr(profile, "_delegation_profile", profile)
             agent.tool_ctx.delegation = Supervisor(agent, original_profile)
         agent._turn_index = restored_turn_index
+
+        def review_client(model: str | None) -> _LLMLike:
+            # Keep each review on a stable, independent route. In particular,
+            # do not displace the main Responses WebSocket's coding prefix.
+            cfg = profile.llm
+            if model:
+                cfg = cfg.model_copy(update={"model": model})
+            if llm is not None:
+                raw = llm
+            else:
+                raw = make_client(
+                    cfg,
+                    usage_sink=partial(usage_meter.record, purpose="approval_review"),
+                )
+                route = f"review-{sid or uuid4().hex}"
+                if cfg.send_session_id:
+                    setattr(raw, "session_id", route)
+                if cfg.send_prompt_cache_key:
+                    setattr(raw, "_prompt_cache_key", route)
+                if closer := getattr(raw, "aclose", None):
+                    agent._client_stack.push_async_callback(closer)
+            return instrument(raw, cfg, "approval_review")
+
+        tool_ctx.reviewer = CommandReviewer(
+            review_client, lambda: agent._turn_user_message, usage_meter
+        )
         for _, owned_client in owned_clients:
             if close := getattr(owned_client, "aclose", None):
                 agent._client_stack.push_async_callback(close)

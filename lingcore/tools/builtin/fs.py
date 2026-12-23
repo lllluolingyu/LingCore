@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import os
 import re
 from pathlib import Path
 from typing import IO
@@ -353,8 +354,13 @@ async def write_file(args: WriteArgs, ctx: ToolContext) -> str:
         # descriptor anchor instead of redirecting the write outside the
         # workspace. The final component is opened O_NOFOLLOW.
         with confined_directory(base, rel.parent, create=True) as directory:
+            changes = ctx.changes
+            before = changes.previous(directory, rel) if changes else None
+            data = args.content.encode("utf-8")
             with directory.open_regular(rel.name, "wb") as stream:
-                stream.write(args.content.encode("utf-8"))
+                stream.write(data)
+            if changes and before is not None:
+                changes.written(rel, before[0], data, before[1], directory)
     except PathEscapeError as exc:
         raise ToolError(str(exc)) from None
     except OSError as exc:
@@ -411,8 +417,12 @@ async def edit_file(args: EditArgs, ctx: ToolContext) -> str:
                         "make it unique to target a single location"
                     )
                 stream.seek(0)
-                stream.write(text.replace(old, new).encode("utf-8"))
+                updated = text.replace(old, new).encode("utf-8")
+                stream.write(updated)
                 stream.truncate()
+                if ctx.changes:
+                    mode = os.fstat(stream.fileno()).st_mode & 0o777
+                    ctx.changes.record(rel, text.encode(), updated, mode, mode)
     except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
         raise ToolError(f"not a file: {args.path!r}") from None
     except PathEscapeError as exc:

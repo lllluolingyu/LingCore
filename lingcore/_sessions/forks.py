@@ -161,6 +161,11 @@ def fork_session(
                 ],
             )
 
+            self._conn.execute(
+                "INSERT INTO file_checkpoints SELECT ?,message_seq,payload "
+                "FROM file_checkpoints WHERE session_id=? AND message_seq<=?",
+                (destination_id, session_id, boundary),
+            )
             event_rows = self._conn.execute(
                 "SELECT event_seq, message_seq, kind, created_at, payload "
                 "FROM session_events "

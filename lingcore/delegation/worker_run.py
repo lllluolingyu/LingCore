@@ -230,6 +230,8 @@ async def run_worker(
                 extra_tools=(submit, *extra_tools),
                 terminal_tools=frozenset({submit.name}),
             )
+            if envelope.workspace == "shared" and not handle.record.background:
+                child.tool_ctx.changes = supervisor.parent.tool_ctx.changes
             child._trace_relation = "delegate"
             if on_idle is not None:
                 frontend.on_idle = lambda: on_idle(child)

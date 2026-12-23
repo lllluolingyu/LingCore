@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import os
-from contextlib import ExitStack
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from lingcore.changes import FileChanges
 from lingcore.errors import ToolError
 from lingcore.paths import ConfinedDirectory, PathEscapeError, confined_directory
 from lingcore.tools import ToolContext, tool
@@ -139,6 +141,7 @@ class Change:
     before: bytes | None
     after: bytes | None
     mode: int | None
+    before_mode: int | None = None
     staged: str = ""
     backup: str = ""
 
@@ -251,14 +254,27 @@ def _temp(
     return name
 
 
-def _apply(base: Path, patch: str) -> str:
-    # Serialize overlapping apply_patch calls across agents sharing the workspace.
-    import fcntl
+@contextmanager
+def locked_workspace(base: Path) -> Iterator[None]:
+    """Serialize multi-file writes and checkpoint restores in this checkout."""
+    try:
+        import fcntl
+    except ImportError:
+        raise ToolError(
+            "Workspace file locking is unavailable on this platform."
+        ) from None
 
-    with ExitStack() as stack:
-        root = stack.enter_context(confined_directory(base))
+    with confined_directory(base) as root:
         fcntl.flock(root._fd, fcntl.LOCK_EX)
-        changes, labels = _plan(base, patch)
+        root.ensure_anchored()
+        yield
+
+
+def commit_files(
+    base: Path, changes: dict[Path, Change], journal: FileChanges | None = None
+) -> None:
+    """Stage a checked write set and roll it back on installation failure."""
+    with ExitStack() as stack:
         parents: dict[Path, ConfinedDirectory] = {}
         for path, change in changes.items():
             if path.parent not in parents:
@@ -269,7 +285,12 @@ def _apply(base: Path, patch: str) -> str:
             if change.after is not None:
                 change.staged = _temp(stack, directory, change.after, change.mode)
             if change.before is not None:
-                change.backup = _temp(stack, directory, change.before, change.mode)
+                old_mode = (
+                    change.before_mode
+                    if change.before_mode is not None
+                    else change.mode
+                )
+                change.backup = _temp(stack, directory, change.before, old_mode)
 
         committed = []
         try:
@@ -279,7 +300,18 @@ def _apply(base: Path, patch: str) -> str:
                 if change.before is None:
                     directory.link_new(change.staged, path.name)
                 else:
-                    if not directory.same_bytes(path.name, change.before):
+                    if change.before_mode is not None:
+                        data, info = directory.read_regular_with_stat(
+                            path.name, max_bytes=MAX_FILE_BYTES
+                        )
+                        if info.st_mode & 0o777 != change.before_mode:
+                            raise ToolError(
+                                f"file permissions changed before restore: {path}"
+                            )
+                        matches = data == change.before
+                    else:
+                        matches = directory.same_bytes(path.name, change.before)
+                    if not matches:
                         raise ToolError(
                             f"file changed before patch could commit: {path}"
                         )
@@ -301,6 +333,17 @@ def _apply(base: Path, patch: str) -> str:
                     else:
                         directory.replace(change.backup, path.name)
             raise
+        if journal is not None:
+            for path, change in changes.items():
+                journal.written(
+                    path, change.before, change.after, change.mode, parents[path.parent]
+                )
+
+
+def _apply(base: Path, patch: str, journal: FileChanges | None = None) -> str:
+    with locked_workspace(base):
+        changes, labels = _plan(base, patch)
+        commit_files(base, changes, journal)
     return "\n".join(labels)
 
 
@@ -309,7 +352,9 @@ def _apply(base: Path, patch: str) -> str:
     description="Apply one multi-file patch. Add, update, move or delete workspace files. All paths and hunks are checked before edits are installed. Use @@ hunks with unique context.",
 )
 async def apply_patch(args: MultiPatchArgs, ctx: ToolContext) -> str:
-    job = asyncio.create_task(asyncio.to_thread(_apply, ctx.workspace, args.patch))
+    job = asyncio.create_task(
+        asyncio.to_thread(_apply, ctx.workspace, args.patch, ctx.changes)
+    )
     try:
         return await asyncio.shield(job)
     except asyncio.CancelledError:

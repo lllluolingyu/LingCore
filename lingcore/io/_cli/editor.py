@@ -33,7 +33,7 @@ def _completions(
 ) -> list[str]:
     """Readline candidates: slash commands at line start, ``@`` file paths."""
     if text.startswith("/") and at_line_start:
-        names = list(_COMMANDS) + (
+        names = [*_COMMANDS, "/plan"] + (
             [c.qualified_name for c in commands.commands] if commands else []
         )
         return [command for command in dict.fromkeys(names) if command.startswith(text)]
@@ -80,8 +80,12 @@ class _InputCompleter(Completer):
             yield Completion(
                 candidate,
                 start_position=-len(word),
-                display_meta=_COMMAND_META.get(candidate, "")
-                or (self._metadata.get(candidate, "")),
+                display_meta=(
+                    self._metadata.get(candidate, "")
+                    if candidate not in _COMMANDS
+                    else ""
+                )
+                or _COMMAND_META.get(candidate, ""),
             )
 
     async def get_completions_async(

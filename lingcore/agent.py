@@ -276,6 +276,9 @@ class Agent:
         self._turn_read_only = False
         self._turn_command_tools: frozenset[str] | None = None
         self._turn_cancel_requested = False
+        # A steer interrupts only an uncommitted model step. Until a whole
+        # batch has landed, retain the request and let its tools finish.
+        self._steer_index: int | None = None
         # time.monotonic() when the current turn acquired its lease; plugins
         # use it to tell a rolled-back turn's side effects from earlier ones.
         self._turn_started_at = 0.0
@@ -451,6 +454,21 @@ class Agent:
         """
         return self._hooks.drain_notices()
 
+    def request_steer(self) -> bool:
+        """Yield to a frontend's next input at the nearest complete history.
+
+        The frontend keeps the input until the current driver finishes, then
+        submits it normally, including all input checks and attachment ingest.
+        Return True for an immediate interrupt, False for a queued submission.
+        """
+        task = self._active_turn_task
+        if task is None or task.done() or self._turn_cancel_requested:
+            return False
+        self.tool_ctx.steering.set()
+        if self._steer_index is None:
+            return False
+        return lifecycle.cancel_turn(self)
+
     def cancel_turn(self) -> bool:
         """Request cancellation of the task currently driving ``run``.
 
@@ -458,6 +476,7 @@ class Agent:
         driver task and then call :meth:`finalize_cancelled_turn` to repair the
         working set and obtain the lifecycle event to render.
         """
+        self.tool_ctx.steering.clear()
         return lifecycle.cancel_turn(self)
 
     def finalize_cancelled_turn(

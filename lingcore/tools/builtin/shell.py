@@ -14,6 +14,7 @@ import shlex
 from pydantic import BaseModel, Field, ValidationError
 
 from lingcore.errors import ToolError
+from lingcore.permissions import AccessMode, confirm_command
 from lingcore.sandbox import ShellExecution, launch_shell, parse_shell_options
 from lingcore.tools import ToolContext, tool
 from lingcore.tools.builtin._offload import offload_text
@@ -113,8 +114,15 @@ async def run_shell(args: ShellArgs, ctx: ToolContext) -> str:
     except (ValidationError, ValueError) as exc:
         raise ToolError(f"invalid run_shell options: {exc}") from None
 
-    needs_confirm = options.require_confirmation and not matches_allowlist(
-        args.command, options.allow_patterns
+    # Explicit local opt-in applies only to this interactive shell. Keep the
+    # profile options intact for workers, process bridges and later modes.
+    if ctx.access_mode is AccessMode.FULL_ACCESS:
+        options = options.model_copy(
+            update={"sandbox": None, "require_confirmation": False}
+        )
+    needs_confirm = ctx.access_mode is AccessMode.ASK or (
+        options.require_confirmation
+        and not matches_allowlist(args.command, options.allow_patterns)
     )
 
     if needs_confirm:
@@ -123,10 +131,18 @@ async def run_shell(args: ShellArgs, ctx: ToolContext) -> str:
                 "run_shell requires confirmation but no confirmation handler is "
                 "available on this frontend; command refused"
             )
-        approved = await ctx.confirm(args.command)
+        sandbox = options.sandbox
+        approved = await confirm_command(
+            ctx,
+            "run_shell",
+            args.command,
+            sandbox.backend if sandbox else "host",
+            sandbox.network if sandbox else True,
+        )
         if not approved:
             raise ToolError(f"user declined to run command: {args.command!r}")
 
+    await ctx.before_command()
     execution = await launch_shell(
         args.command,
         workspace=ctx.workspace,

@@ -7,6 +7,7 @@ where ``edit_file`` would require many sequential calls.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -285,6 +286,11 @@ async def patch_file(args: PatchArgs, ctx: ToolContext) -> str:
                 stream.seek(0)
                 stream.write(patched.encode("utf-8"))
                 stream.truncate()
+                if ctx.changes:
+                    mode = os.fstat(stream.fileno()).st_mode & 0o777
+                    ctx.changes.record(
+                        rel, original.encode(), patched.encode(), mode, mode
+                    )
     except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
         raise ToolError(f"not a file: {args.path!r}") from None
     except PathEscapeError as exc:

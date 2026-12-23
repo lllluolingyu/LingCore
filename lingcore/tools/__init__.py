@@ -12,6 +12,7 @@ concurrent sessions with different workspaces stay isolated.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -36,6 +37,8 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from lingcore.bundled_plugins.calendar.links import CalendarLinkResolver
+    from lingcore.changes import FileChanges
+    from lingcore.permissions import AccessMode, CommandReviewer
     from lingcore.plugins import PluginHooks
     from lingcore.tracing import TraceRecorder
 
@@ -94,6 +97,17 @@ class ToolContext:
     )
 
     compaction_count: int = 0
+    steering: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
+    changes: FileChanges | None = field(default=None, repr=False)
+    access_mode: AccessMode | None = None
+    reviewer: CommandReviewer | None = field(default=None, repr=False)
+
+    async def before_command(self) -> None:
+        """Record the baseline and yield to steering before launching a process."""
+        if self.changes and not self.steering.is_set():
+            await self.changes.observe_external()
+        if self.steering.is_set():
+            raise ToolError("command superseded by new user input before launch")
 
     def progress(self, payload: dict[str, Any]) -> None:
         """Publish transient progress for this invocation; no-op outside a batch."""

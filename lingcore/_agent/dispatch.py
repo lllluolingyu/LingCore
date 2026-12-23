@@ -12,6 +12,7 @@ from lingcore.errors import (
     ToolError,
 )
 from lingcore.message import ToolCall, ToolResult
+from lingcore.permissions import INSPECTION_TOOLS, AccessMode
 from lingcore.plugins import (
     ToolCallEvent,
 )
@@ -195,6 +196,10 @@ async def _dispatch(
                         "not run: tool arguments must be a complete JSON object; "
                         "submit the call again with valid arguments"
                     )
+                if self.tool_ctx.steering.is_set():
+                    raise ToolError(
+                        "tool superseded by new user input before execution"
+                    )
                 args = tool.validate_args(call.arguments)
                 companion = (
                     tool.policy.companion(call.arguments)
@@ -292,6 +297,11 @@ async def _dispatch(
                     )
             end_turn = False
             try:
+                # A hook can yield to the editor after the initial check.
+                if self.tool_ctx.steering.is_set():
+                    raise ToolError(
+                        "tool superseded by new user input before execution"
+                    )
                 phase = dispatch_execution.set(True)
                 try:
                     out = await tool.run(args, self.tool_ctx)
@@ -349,6 +359,8 @@ def _authorized_tool_names(self: Agent) -> frozenset[str]:
     if self.skill_state is not None:
         authorized |= self.skill_state.active_effective_tools()
     authorized &= frozenset(self.tools.names())
+    if self.tool_ctx.access_mode is AccessMode.ASK:
+        authorized &= INSPECTION_TOOLS
     if self._turn_command_tools is not None:
         authorized &= self._turn_command_tools
     if self._turn_read_only:

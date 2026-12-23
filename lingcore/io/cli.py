@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING
 
 from prompt_toolkit import PromptSession
@@ -32,6 +32,7 @@ from lingcore.events import (
 from lingcore.io._cli import confirm as confirmations
 from lingcore.io._cli import input as terminal_input
 from lingcore.io._cli import render as rendering
+from lingcore.io._cli import steering
 from lingcore.io._cli.attachments import _parse_attachments as _parse_attachments
 from lingcore.io._cli.definitions import (
     _THEME,
@@ -40,6 +41,7 @@ from lingcore.io._cli.definitions import COMMAND_TOOLS as COMMAND_TOOLS
 from lingcore.io._cli.editor import _completions as _completions
 from lingcore.io._cli.editor import _input_key_bindings as _input_key_bindings
 from lingcore.io._cli.editor import _InputCompleter as _InputCompleter
+from lingcore.io._cli.history import WorkspaceHistory
 from lingcore.io._cli.presentation import SessionSwitch as SessionSwitch
 from lingcore.io._cli.presentation import (
     _MarkdownBuffer,
@@ -51,14 +53,17 @@ from lingcore.io._cli.presentation import _stable_prefix as _stable_prefix
 from lingcore.io._cli.presentation import rel_time as rel_time
 from lingcore.io._cli.presentation import session_table as session_table
 from lingcore.message import ToolCall, ToolResult, UserInput
+from lingcore.permissions import AccessMode
 from lingcore.plugins.commands import CommandCatalog
 from lingcore.session_commands import SessionStatus
 from lingcore.todos import TodoItem
 from lingcore.usage import TurnStats
 
 if TYPE_CHECKING:
+    from lingcore._sessions.catalog import SessionCatalog
     from lingcore.message import Message
     from lingcore.sessions import SessionMeta, SessionStore
+    from lingcore.tools import ToolContext
 
 
 class CLIFrontend:
@@ -71,10 +76,15 @@ class CLIFrontend:
         store: "SessionStore | None" = None,
         model: str | None = None,
         commands: CommandCatalog | None = None,
+        mode: AccessMode = AccessMode.EDIT,
+        review_model: str | None = None,
+        catalog: SessionCatalog | None = None,
     ) -> None:
         self.console = Console(theme=_THEME)
         self.agent_name = agent_name
         self._model = model
+        self.mode = mode
+        self.review_model = review_model
         self._commands = commands or CommandCatalog()
         # Status-bar state: which session this is and how full the context was
         # after the last model request (its input + output tokens).
@@ -108,12 +118,14 @@ class CLIFrontend:
         self._tool_options: dict = tool_options if tool_options is not None else {}
         # Session store for /sessions and /resume (None = persistence off).
         self._store = store
+        self._catalog = catalog
         # A console.input thread whose awaiting task was cancelled (Stop during
         # a confirmation prompt). The thread still owns stdin, so the next
         # prompt must consume its line first instead of racing it.
         self._stale_input: asyncio.Future[str] | None = None
         self._turn_usage = _UsageTotals()
         self._session_usage = _UsageTotals()
+        self._review_usage = _UsageTotals()
         self._delegated_usage = _UsageTotals()
         self._turn_delegated_usage = _UsageTotals()
         self._workflows: list[tuple[str, str]] = []
@@ -132,6 +144,32 @@ class CLIFrontend:
         self._accepted: str | None = None
         self._pending_submit: str | None = None
         self._pending_status: SessionStatus | None = None
+        self._steering: steering.TurnEditor | None = None
+        self._history: WorkspaceHistory | None = None
+        self.input_interruptible = asyncio.Event()
+        self.input_interruptible.set()
+
+    def bind_workspace(self, ctx: ToolContext, context: object) -> None:
+        self._history = WorkspaceHistory(ctx, context, self._store)
+
+    async def after_turn(self) -> None:
+        if self._history is not None:
+            await self._history.finish(self)
+
+    @asynccontextmanager
+    async def during_turn(self, steer: Callable[[], bool]) -> AsyncIterator[None]:
+        # A host opt-in applies only while this CLI is driving the Agent.
+        history = self._history
+        if history is not None:
+            history.begin()
+            previous = history.ctx.access_mode
+            history.ctx.access_mode = self.mode
+        try:
+            async with steering.during_turn(self, steer):
+                yield
+        finally:
+            if history is not None:
+                history.ctx.access_mode = previous
 
     def set_workflows(self, entries: list[tuple[str, str]]) -> None:
         self._workflows = entries
@@ -145,7 +183,11 @@ class CLIFrontend:
         self._main_prompt = None
 
     def attach(
-        self, tool_options: dict, commands: CommandCatalog | None = None
+        self,
+        tool_options: dict,
+        commands: CommandCatalog | None = None,
+        *,
+        draft: str = "",
     ) -> None:
         """Rebind to a new agent's options after a session switch.
 
@@ -158,6 +200,7 @@ class CLIFrontend:
             self.set_commands(commands)
         self._turn_usage = _UsageTotals()
         self._session_usage = _UsageTotals()
+        self._review_usage = _UsageTotals()
         self._delegated_usage = _UsageTotals()
         self._turn_delegated_usage = _UsageTotals()
         self._workflows = []
@@ -166,6 +209,8 @@ class CLIFrontend:
         self._context_tokens = 0
         # Rebuilt lazily with an empty in-memory history on the next prompt.
         self._main_prompt = self._confirm_prompt = None
+        self._input_draft = Document(draft, cursor_position=len(draft))
+        self._accepted = self._pending_submit = None
         self._pending_status = None
 
     def set_session(self, session_id: str | None) -> None:

@@ -32,6 +32,7 @@ from lingcore.execution import ExecutionOutcome
 from lingcore.ingest import ingest_attachments
 from lingcore.message import Message, ToolCall, UserInput
 from lingcore.output_rewrite import replace_reply_text
+from lingcore.permissions import access_prompt
 from lingcore.plugins import (
     AttachmentView,
     TurnEndEvent,
@@ -166,6 +167,11 @@ async def _run_turn(
             )
 
     for _ in range(self.max_iters):
+        # The user row and all previous tool blocks are complete. Interrupting
+        # here discards only local stream accumulators, never executed tools.
+        self._steer_index = self._turn_index
+        if self.tool_ctx.steering.is_set():
+            raise asyncio.CancelledError
         active = tuple(self.skill_state.active) if self.skill_state else ()
         # Re-compose every iteration so skill activation and memory writes
         # take effect on the next model request, not the next user turn.
@@ -176,7 +182,9 @@ async def _run_turn(
             active_skills=active,
         )
         with self.recorder.span("prompt.compose") as composition:
-            system_prompt = await self.composer.compose(compose_ctx)
+            system_prompt = access_prompt(
+                await self.composer.compose(compose_ctx), self.tool_ctx.access_mode
+            )
             composition.attributes.update(
                 characters=len(system_prompt),
                 layers=len(getattr(self.composer, "layers", ())),
@@ -390,6 +398,7 @@ async def _run_turn(
                 rewritten = await self.output_rewriter.rewrite(assistant.content)
             final = await self.guardrail.post_output(rewritten)
             replace_reply_text(assistant, final)
+        self._steer_index = None
         self.context.add(assistant)
         if window is not None and not incomplete:
             window.record_usage(
@@ -563,6 +572,9 @@ async def _run_turn(
             yield Final(final)
             return
 
+    if self.tool_ctx.steering.is_set():
+        self._steer_index = self._turn_index
+        raise asyncio.CancelledError
     message = f"reached max iterations ({self.max_iters}) without a final reply"
     await self._turn_end(
         TurnEndEvent("", error=message, turn_index=self._turn_index),

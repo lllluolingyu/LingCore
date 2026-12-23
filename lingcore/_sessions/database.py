@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import json
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -26,7 +27,7 @@ from lingcore.errors import SessionError
 from lingcore.message import Message
 from lingcore.session_leases import LEASE_DDL, SessionLease, SessionLeases
 
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 5
 
 _DDL = [
     LEASE_DDL,
@@ -60,6 +61,16 @@ _DDL = [
       payload     TEXT    NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS file_checkpoints (
+      session_id TEXT NOT NULL,
+      message_seq INTEGER NOT NULL,
+      payload BLOB NOT NULL,
+      PRIMARY KEY (session_id, message_seq),
+      FOREIGN KEY (session_id, message_seq) REFERENCES messages(session_id, seq)
+        ON DELETE CASCADE
+    )
+    """,
     "CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_session_events_cursor "
     "ON session_events(session_id, event_seq)",
@@ -80,6 +91,7 @@ class SessionDatabase:
     def __init__(self, db_path: Path, *, profile_name: str = "") -> None:
         self.db_path = db_path
         self._profile_name = profile_name
+        self.cli_identity: dict[str, str] | None = None
         self._lock = threading.Lock()
         self._closed = False
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
@@ -201,9 +213,17 @@ class SessionDatabase:
         now = self._now()
         with self._write(session_id, lease):
             self._conn.execute(
-                "INSERT OR IGNORE INTO sessions (id, title, profile_name, created_at, updated_at)"
-                " VALUES (?, '', ?, ?, ?)",
-                (session_id, self._profile_name, now, now),
+                "INSERT OR IGNORE INTO sessions (id, title, profile_name, created_at, updated_at, meta)"
+                " VALUES (?, '', ?, ?, ?, ?)",
+                (
+                    session_id,
+                    self._profile_name,
+                    now,
+                    now,
+                    json.dumps({"cli": self.cli_identity})
+                    if self.cli_identity
+                    else "{}",
+                ),
             )
             (seq,) = self._conn.execute(
                 "SELECT COALESCE(MAX(seq), -1) + 1 FROM messages WHERE session_id = ?",
@@ -217,6 +237,12 @@ class SessionDatabase:
             self._conn.execute(
                 "UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id)
             )
+            if self.cli_identity and message.role == "user" and message.name is None:
+                self._conn.execute(
+                    "UPDATE sessions SET meta=json_set(meta,'$.cli',json(?)) "
+                    "WHERE id=? AND json_type(meta,'$.cli') IS NULL",
+                    (json.dumps(self.cli_identity), session_id),
+                )
             if message.role == "user":
                 title = _message_title(message)
                 if title:

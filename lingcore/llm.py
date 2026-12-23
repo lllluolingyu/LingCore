@@ -155,6 +155,9 @@ class LLMChunk:
     finish_reason: str | None = None
     anthropic_content: list[dict[str, Any]] | None = None
     responses_content: list[dict[str, Any]] | None = None
+    # A provider-declared refusal can have arbitrary display text. Structured
+    # decisions must never interpret that text as assent.
+    refused: bool = False
 
 
 @dataclass
@@ -326,6 +329,7 @@ class LLMClient:
 
         accumulators: dict[int, _ToolCallAccumulator] = {}
         finish_reason: str | None = None
+        refused = False
         usage: Any = None
         served_model: str | None = None
 
@@ -361,6 +365,7 @@ class LLMClient:
                     continue  # e.g. a trailing usage-only chunk
                 choice = event.choices[0]
                 delta = choice.delta
+                refused |= bool(getattr(delta, "refusal", None))
 
                 if self._preserve_reasoning:
                     reasoning = getattr(delta, "reasoning_content", None)
@@ -423,7 +428,9 @@ class LLMClient:
             if accumulators
             else None
         )
-        yield LLMChunk(tool_calls=tool_calls, finish_reason=finish_reason)
+        yield LLMChunk(
+            tool_calls=tool_calls, finish_reason=finish_reason, refused=refused
+        )
 
     def _report_usage(self, served_model: str | None, usage: Any) -> None:
         if self.usage_sink is None:

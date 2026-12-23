@@ -22,6 +22,7 @@ from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
+from lingcore.errors import SessionError
 from lingcore.io._cli.attachments import _parse_attachments
 from lingcore.io._cli.definitions import (
     _COMMANDS,
@@ -86,6 +87,7 @@ def _prompt_message(self: CLIFrontend) -> StyleAndTextTuples:
     width = get_app().output.get_size().columns
     return [
         ("", "\n"),
+        *(self._steering.preview(width) if self._steering else []),
         ("class:rule", "─" * width + "\n"),
         ("class:prompt", "❯ "),
     ]
@@ -110,13 +112,14 @@ def _status_fragments(self: CLIFrontend, width: int) -> StyleAndTextTuples:
             share = usage.cached_input_tokens / usage.input_tokens
             spent += f" ({share:.1%} cached)"
         items.append(spent)
+    items.insert(len(items) if self.mode.value == "edit" else 0, self.mode.label)
     left: StyleAndTextTuples = [("class:status.agent", f" {self.agent_name}")]
     for item in items:
         if item:
             left += [("class:status.dim", " · "), ("class:status", item)]
     right: StyleAndTextTuples = [
         ("class:status.key", "⏎"),
-        ("class:status.dim", " send  "),
+        ("class:status.dim", " steer  " if self._steering else " send  "),
         ("class:status.key", "⇧⏎"),
         ("class:status.dim", " newline  "),
         ("class:status.key", "/help"),
@@ -258,6 +261,10 @@ def _command(self: CLIFrontend, line: str) -> bool | None:
             )
         else:
             self.console.print("[dim]no usage reported yet[/]")
+        if self._review_usage.requests:
+            self.console.print(
+                "  includes Auto reviews · " + self._review_usage.describe()
+            )
         if self._delegated_usage.requests:
             self.console.print("workers: " + self._delegated_usage.describe())
         return True
@@ -276,10 +283,16 @@ def _command(self: CLIFrontend, line: str) -> bool | None:
                 "[yellow]usage: /resume <id-prefix>[/] [dim](see /sessions for ids)[/]"
             )
             return True
-        from lingcore.errors import SessionError
-
         try:
-            meta = self._store.resolve_prefix(rest[0])
+            if self._catalog:
+                selected = self._catalog.select(rest[0])
+                meta = self._catalog.resume(selected)
+                if selected.meta.id != meta.id:
+                    self.console.print(
+                        f"Branched {selected.meta.id[:8]} into {meta.id[:8]} using the selected profile."
+                    )
+            else:
+                meta = self._store.resolve_prefix(rest[0])
         except SessionError as e:
             self.console.print(f"[yellow]{escape(str(e))}[/]")
             return True
@@ -303,7 +316,9 @@ def _print_help(self: CLIFrontend) -> None:
     grid.add_column()
     grid.add_row(Text("commands", style="bold"), "")
     for key, description in _HELP_COMMANDS:
-        grid.add_row(Text("  " + key), description)
+        if key == "/plan" and self._commands.match("/plan"):
+            continue
+        grid.add_row(Text("  " + key), Text(description))
     for command in self._commands.commands:
         if session_command(command.qualified_name):
             continue
@@ -322,14 +337,59 @@ def _list_sessions(self: CLIFrontend) -> None:
     if self._store is None:
         self.console.print("[dim]sessions are disabled for this profile[/]")
         return
-    sessions = self._store.list()
+    try:
+        sessions = (self._catalog or self._store).list()
+    except SessionError as exc:
+        self.console.print(Text(str(exc), style="yellow"))
+        return
+    if self._catalog and self._catalog.warning:
+        self.console.print(Text(self._catalog.warning, style="yellow"))
     if not sessions:
         self.console.print("[dim]no stored sessions[/]")
         return
     self.console.print(session_table(sessions[:20]))
     if len(sessions) > 20:
         self.console.print(f"[dim]… {len(sessions) - 20} more[/]")
-    self.console.print("[dim]switch with /resume <id>[/]")
+    self.console.print("[dim]switch with /resume <id> or choose with /resume[/]")
+
+
+async def _local_command(self: CLIFrontend, line: str) -> bool | None:
+    name, *args = line.split()
+    if name == "/resume" and not args and self._store is not None:
+        from lingcore.io._cli.history import pick_session
+
+        try:
+            sessions = await asyncio.to_thread((self._catalog or self._store).list)
+            if self._catalog and self._catalog.warning:
+                self.console.print(Text(self._catalog.warning, style="yellow"))
+            selected = await pick_session(self, sessions)
+        except SessionError as exc:
+            self.console.print(Text(str(exc), style="yellow"))
+            return True
+        if not selected:
+            return True
+        line = f"/resume {selected}"
+    if name == "/mode" or (name == "/plan" and not self._commands.match("/plan")):
+        from lingcore.io._cli.modes import select
+
+        await select(self, args if name == "/mode" else ["ask", *args])
+        return True
+    if name == "/rewind":
+        if self._history is None:
+            self.console.print("[dim]Rewind requires a saved session.[/]")
+            return True
+        self._session_switch = await self._history.rewind(self, args)
+        return None if self._session_switch is not None else True
+    if name in {"/sessions", "/resume"} and self._catalog:
+        # A catalog can span many stores. Finish a started branch copy even
+        # when the session driver is cancelled, before closing its store.
+        job = asyncio.create_task(asyncio.to_thread(self._command, line.strip()))
+        try:
+            return await asyncio.shield(job)
+        except asyncio.CancelledError:
+            await job
+            raise
+    return self._command(line.strip())
 
 
 async def read_input(self: CLIFrontend) -> str | UserInput | None:
@@ -344,7 +404,13 @@ async def read_input(self: CLIFrontend) -> str | UserInput | None:
             self.console.print("\n[dim]bye[/]")
             return None
         if line.startswith("/"):
-            handled = self._command(line.strip())
+            # Monitors can wake the normal prompt. Menus, approvals and
+            # durable branch changes keep exclusive input until they finish.
+            self.input_interruptible.clear()
+            try:
+                handled = await _local_command(self, line)
+            finally:
+                self.input_interruptible.set()
             if handled is None:
                 return None
             if handled:

@@ -41,6 +41,7 @@ Design notes:
 from __future__ import annotations
 
 import json as json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -138,6 +139,7 @@ class SessionContext:
         self.lease = lease if lease is not None else store.acquire_session(session_id)
         self._compaction_turn_index: int | None = None
         self._last_sequence: int | None = None
+        self.last_user_sequence: int | None = None
         # A turn checkpoint can restore objects removed by mid-turn compaction.
         # Weak values keep their sequence identity without retaining old media.
         self._canonical: WeakValueDictionary[int, Message] = WeakValueDictionary()
@@ -147,6 +149,8 @@ class SessionContext:
             self._session_id, message, lease=self.lease
         )
         self._canonical[self._last_sequence] = message
+        if message.role == "user" and message.name != "media":
+            self.last_user_sequence = self._last_sequence
         self._inner.add(message)
 
     def close(self) -> None:
@@ -390,6 +394,15 @@ def open_store(
 
     try:
         db_path.parent.mkdir(parents=True, exist_ok=True)
+        # SQLite's default create mode may be world-readable. New profile
+        # stores can hold private transcripts, attachments and original files.
+        # Leave permissions on pre-existing operator-managed stores intact.
+        try:
+            fd = os.open(db_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            os.close(fd)
         return SessionStore(db_path, profile_name=profile.name), None
     except (OSError, sqlite3.DatabaseError) as e:
         raise ConfigError(f"cannot open session store at {db_path}: {e}") from None

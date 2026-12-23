@@ -67,6 +67,9 @@ async def run_session(agent: Agent, frontend: Frontend) -> None:
     but reuse the exact same agent and events.
     """
     background = agent.background
+    bind_workspace = getattr(frontend, "bind_workspace", None)
+    if bind_workspace is not None:
+        bind_workspace(agent.tool_ctx, agent.context)
     catalog_setter = getattr(frontend, "set_workflows", None)
     if catalog_setter and agent.tool_ctx.delegation is not None:
         from lingcore.workflows.catalog import discovery_cards
@@ -109,17 +112,24 @@ async def run_session(agent: Agent, frontend: Frontend) -> None:
             background.paused = False  # the user is back in control
         # The turn runs in its own task so a frontend-requested stop cancels
         # only the turn, never the session loop.
-        task = asyncio.create_task(_drive(agent, incoming, frontend))
+        task: asyncio.Task[None] | None = None
         scope_factory = getattr(frontend, "interrupt_scope", None)
         scope: AbstractContextManager[None] = (
             scope_factory(agent.cancel_turn) if scope_factory else nullcontext()
         )
         try:
             with scope:
-                await task
+                during = getattr(frontend, "during_turn", None)
+                async with during(agent.request_steer) if during else nullcontext():
+                    task = asyncio.create_task(_drive(agent, incoming, frontend))
+                    await task
         except asyncio.CancelledError:
             current = asyncio.current_task()
-            if (current is not None and current.cancelling()) or not task.cancelled():
+            if (
+                (current is not None and current.cancelling())
+                or task is None
+                or not task.cancelled()
+            ):
                 raise  # the session itself is being cancelled
             # The user stopped the turn: repair it, keep the submitted message,
             # and report requests billed before the cancellation landed.
@@ -141,6 +151,10 @@ async def run_session(agent: Agent, frontend: Frontend) -> None:
                 paused = getattr(frontend, "background_paused", None)
                 if paused is not None and background.busy:
                     paused()
+        finally:
+            finished = getattr(frontend, "after_turn", None)
+            if finished is not None:
+                await finished()
 
 
 async def _read_next(agent: Agent, frontend: Frontend) -> str | UserInput | None:
@@ -153,8 +167,13 @@ async def _read_next(agent: Agent, frontend: Frontend) -> str | UserInput | None
         wake = asyncio.create_task(inbox.wait())
         try:
             await asyncio.wait({reader, wake}, return_when=asyncio.FIRST_COMPLETED)
-            if reader.done():  # user input wins a simultaneous arrival
-                return reader.result()
+            # A menu or local branch operation may temporarily own the editor.
+            # Recheck when it releases input, even if the user chose Cancel.
+            interruptible = getattr(frontend, "input_interruptible", None)
+            while not reader.done() and interruptible and not interruptible.is_set():
+                await interruptible.wait()
+            if reader.done():
+                return await reader
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)
             if not reader.cancelled():  # it finished before the cancel landed

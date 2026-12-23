@@ -94,10 +94,13 @@ by pointing at a different `base_url`.
   (`llm.modalities`); anything else degrades to text — PDFs via markdown
   extraction, images via a description from a configured fallback vision model
   (`media_fallback`), and other text files inlined directly.
-- **Session history & resume** — conversations persist to a small SQLite db
-  *inside the profile directory* (each profile keeps its own history). Resume
-  the latest with `-c`, a specific one with `--resume <id-prefix>`, inspect
-  with `--list-sessions`, or opt out with `--no-session` /
+- **[Interactive coding CLI](docs/coding-cli.md)** — steer a running turn,
+  choose between Ask, Edit, Auto and Full_access, review a local change
+  summary and rewind the conversation, file edits or both.
+- **Session history & resume** — each profile stores conversations in SQLite.
+  The CLI finds conversations across profiles for the same workspace. Resume
+  the latest with `-c`, choose with `--resume`, inspect with
+  `--list-sessions`, or opt out with `--no-session` /
   `sessions.enabled: false`. Stable message sequences and explicit rewind/
   truncate primitives let frontends stop a turn safely or edit an earlier user
   message and regenerate its branch. Compacted working-set snapshots and
@@ -338,18 +341,27 @@ success/failure only, never full result bodies. PTB rate-limits requests and
 retries one `RetryAfter`; if rendering still fails, LingCore keeps the completed
 turn and makes a best-effort plain-message delivery instead of rolling it back.
 
-Type a message; the agent streams its reply and shows each tool call, with a
-colored diff preview for `edit_file`/`patch_file` and a dim token-usage footer
-after each turn. Shell commands prompt for confirmation before running; `[A]`
-allows the displayed token prefix for the rest of the session. **Ctrl-C stops
-the running turn** (the submitted message is kept, its partial reply and tool
-state are discarded) and a second Ctrl-C quits. In-session commands:
+### Interactive CLI
+
+Type a message and press **Enter**. On a terminal you can submit another
+message while the agent works. This interrupts generation and keeps completed
+tool results. A running command finishes first. **Ctrl-C** with an empty
+editor stops the turn, keeping your submission and discarding partial
+conversation state. Files already written remain on disk.
+
+Edit is the default. The coding profile asks before shell commands, with
+`A` to allow an eligible prefix for this session. After changes the CLI
+prints a local file summary. See the [coding CLI guide](docs/coding-cli.md)
+for permission boundaries, review costs, and which edits can be restored.
 
 | Command | Effect |
 |---|---|
 | `/new` | start a fresh session |
-| `/sessions` | list stored sessions for the profile |
-| `/resume <id>` | switch to a stored session by id prefix |
+| `/sessions` | list workspace conversations across profiles |
+| `/resume [id]` | choose a conversation or enter a unique id prefix |
+| `/rewind` | choose a prompt, then restore chat, file edits or both |
+| `/mode [name]` | choose Ask, Edit, Auto or Full_access |
+| `/plan` | enter Ask mode when the profile has no `/plan` command |
 | `/usage` | token usage for the current session |
 | `/status` | show the model, context headroom, recent and session cache hit rates, and compaction history |
 | `/compact` | summarize older messages now, keeping the latest exchange when it fits |
@@ -406,13 +418,16 @@ Earlier development versions wrote a managed section into the authored
 that file; new saves neither rewrite nor automatically migrate it. For locked
 evaluations, see the [profile-change migration](docs/evaluation.md#run-lock-and-resume).
 
-Conversations are saved automatically — per profile — and can be picked up
-later:
+Conversations are saved automatically. Use the same project path to pick
+up work with another profile. The selected profile gets a separate branch
+with its own permissions. The original conversation stays intact.
 
 ```bash
-uv run lingcore -p my-agent -c                  # resume the most recent session
-uv run lingcore -p my-agent --resume 3ca5       # resume by unique id prefix
-uv run lingcore -p my-agent --list-sessions     # see what's stored
+uv run lingcore -p profiles/coding -w . --mode ask
+uv run lingcore -p profiles/frontend -w . -c
+uv run lingcore -p profiles/coding -w . --resume
+uv run lingcore -p profiles/coding --resume 3ca5
+uv run lingcore -p profiles/coding --list-sessions --all
 ```
 
 Each session admits one attached agent across CLI and web processes. Close the
@@ -421,12 +436,14 @@ current frontend before resuming elsewhere, or use the frontend's fork action
 renew ownership every 15 seconds; after a crash, ownership expires within
 60 seconds of the last heartbeat. Stale agents cannot write or roll back a new
 owner's messages. Edit releases the previous working set and rebuilds the agent.
-Session schema v3 migrates existing history automatically; stop existing
-frontends before upgrading. Library callers must close agents with `aclose()`
+Stop existing frontends before upgrading. Session schema v5 migrates existing
+history automatically. Library callers must close agents with `aclose()`
 (or use `async with`) before attaching a replacement. Direct `attach_session`
 callers release ownership with the returned context's `close()`.
 
-History lands in `<profile>/sessions.db` — delete the file to wipe it. Checkout
+History and CLI file checkpoints live in `<profile>/sessions.db` by default.
+A private [index of store locations](docs/coding-cli.md#resume-across-profiles)
+enables discovery. Each cross-profile branch holds its own copy. Checkout
 profiles live at the repo root (`profiles/`); wheel templates are copied into
 writable user state by `lingcore profile init`. Both therefore keep history
 without writing into installed package code. A manually selected profile inside

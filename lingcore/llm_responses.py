@@ -348,6 +348,13 @@ class ResponsesLLMClient(LLMClient):
             tool_calls=calls or None,
             finish_reason="tool_calls" if calls else "stop",
             responses_content=output,
+            refused=any(
+                part.get("type") == "refusal"
+                for item in output
+                if item["type"] == "message"
+                for part in item.get("content") or ()
+                if isinstance(part, dict)
+            ),
         )
 
     def _report_usage(self, served_model: str | None, usage: Any) -> None:

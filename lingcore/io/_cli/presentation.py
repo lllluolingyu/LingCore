@@ -100,7 +100,12 @@ def _rate(stats: TurnStats | None) -> str:
     """Output tokens per second of generation time, as LingCore measured it."""
     if stats is None or not stats.model_ms:
         return ""
-    output = sum(usage.output_tokens for usage in stats.usage)
+    # TurnClock excludes the tool batch that owns automatic approval reviews.
+    output = sum(
+        usage.output_tokens
+        for usage in stats.usage
+        if usage.purpose != "approval_review"
+    )
     if not output:
         return ""
     rate = output / (stats.model_ms / 1000)
@@ -109,9 +114,10 @@ def _rate(stats: TurnStats | None) -> str:
 
 @dataclass(frozen=True, slots=True)
 class SessionSwitch:
-    """A ``/new`` or ``/resume`` request for the composition root to act on."""
+    """A new or resumed session, optionally with an unsent rewind draft."""
 
     session_id: str | None  # None = start a fresh session
+    draft: str = ""
 
 
 def _diff_lines(call: ToolCall) -> list[str] | None:
@@ -367,10 +373,16 @@ class _Working:
         return self._spinner
 
 
-def session_table(sessions: Sequence["SessionMeta"]) -> Table:
+def session_table(
+    sessions: Sequence["SessionMeta"], *, show_workspace: bool = False
+) -> Table:
     """Stored-session listing shared by ``/sessions`` and ``--list-sessions``."""
     table = Table(box=None, pad_edge=False, header_style="bold dim")
     table.add_column("id", style="cyan", no_wrap=True)
+    table.add_column("profile", overflow="ellipsis", no_wrap=True)
+    workspaces = show_workspace or len({m.workspace for m in sessions}) > 1
+    if workspaces:
+        table.add_column("workspace", overflow="ellipsis", no_wrap=True)
     table.add_column("title", overflow="ellipsis", no_wrap=True)
     table.add_column("msgs", justify="right", style="dim")
     table.add_column("updated", style="dim", no_wrap=True)
@@ -378,6 +390,12 @@ def session_table(sessions: Sequence["SessionMeta"]) -> Table:
     for meta in sessions:
         table.add_row(
             meta.id[:8],
+            Text(meta.profile_name or "—"),
+            *(
+                [Text(_tilde(meta.workspace) if meta.workspace else "legacy")]
+                if workspaces
+                else []
+            ),
             Text(meta.title or "(untitled)"),
             str(meta.message_count),
             rel_time(meta.updated_at),

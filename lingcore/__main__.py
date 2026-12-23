@@ -11,14 +11,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import copy
 import sys
 from io import TextIOWrapper
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from lingcore.errors import ConfigError, LingCoreError, SessionError
+from lingcore.errors import ConfigError
 from lingcore.io.base import run_session
+from lingcore.permissions import AccessMode
 from lingcore.profiles import (
     PROFILE_TEMPLATE_FILES,
     default_profile_path,
@@ -26,11 +25,6 @@ from lingcore.profiles import (
     user_profiles_dir,
     validate_profile_name,
 )
-
-if TYPE_CHECKING:
-    from lingcore.agent import Agent
-    from lingcore.io.cli import CLIFrontend
-    from lingcore.sessions import SessionMeta, SessionStore
 
 # Source checkouts use their repository example; installed wheels use the
 # writable copy created by ``lingcore profile init`` in the user state dir.
@@ -84,18 +78,30 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Override the profile's workspace directory.",
     )
+    parser.add_argument(
+        "--mode",
+        type=AccessMode.parse,
+        choices=list(AccessMode),
+        help="Terminal permissions (default edit). full_access opts into unprompted host shell execution.",
+    )
+    parser.add_argument(
+        "--review-model",
+        help="Reviewer model for Auto, using the main provider (default: main model).",
+    )
     g = parser.add_mutually_exclusive_group()
     g.add_argument(
         "--continue",
         "-c",
         dest="continue_",
         action="store_true",
-        help="Resume the most recent session for this profile.",
+        help="Continue the latest CLI session for this workspace across profiles.",
     )
     g.add_argument(
         "--resume",
         metavar="ID",
-        help="Resume a stored session by unique id prefix.",
+        nargs="?",
+        const="",
+        help="Choose a stored session or resume by unique id prefix.",
     )
     g.add_argument(
         "--no-session",
@@ -105,12 +111,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--all",
         action="store_true",
-        help="Include delegated worker sessions in --list-sessions",
+        help="Include all workspaces and local workers in --list-sessions",
     )
     g.add_argument(
         "--list-sessions",
         action="store_true",
-        help="List stored sessions for this profile and exit.",
+        help="List sessions for this workspace across profiles and exit.",
     )
     parser.add_argument(
         "--lark-config",
@@ -130,6 +136,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Override the Telegram config's polling/webhook mode.",
     )
     args = parser.parse_args(argv)
+    if args.command and (args.mode or args.review_model):
+        parser.error("--mode and --review-model are interactive CLI options")
     if args.command == "profile":
         parser.error(
             "use profile management as `lingcore profile init|list|diff|upgrade`"
@@ -150,7 +158,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         conflicts = []
         if args.continue_:
             conflicts.append("--continue")
-        if args.resume:
+        if args.resume is not None:
             conflicts.append("--resume")
         if args.no_session:
             conflicts.append("--no-session")
@@ -260,26 +268,6 @@ def _profile_command(argv: list[str]) -> int:
     else:
         print(f"  lingcore doctor --profile {destination}")
         print(f"  lingcore --profile {destination}")
-    return 0
-
-
-def _print_sessions(
-    store: SessionStore | None, notice: str | None, *, include_delegated: bool = False
-) -> int:
-    """``--list-sessions``: print a table and exit (never builds an Agent)."""
-    from rich.console import Console
-
-    from lingcore.io._cli.presentation import session_table
-
-    console = Console()
-    if store is None:
-        console.print(f"[dim]{notice or 'sessions are disabled for this profile'}[/]")
-        return 0
-    sessions = store.list(include_delegated=include_delegated)
-    if not sessions:
-        console.print("[dim]no stored sessions[/]")
-        return 0
-    console.print(session_table(sessions))
     return 0
 
 
@@ -425,21 +413,6 @@ def _plugin_command(argv: list[str]) -> int:
         return 2
 
 
-def _print_saved_session(
-    frontend: CLIFrontend, store: SessionStore | None, agent: Agent
-) -> None:
-    if store is None:
-        return
-    sid = getattr(agent.context, "session_id", None)
-    if not isinstance(sid, str):
-        raise RuntimeError("session-backed context did not expose its id")
-    if store.get(sid) is not None:  # row exists only if something was said
-        frontend.console.print(
-            f"\n[dim]session [/][cyan]{sid[:8]}[/][dim] saved · resume with[/] "
-            f"[bold]lingcore --resume {sid[:8]}[/]"
-        )
-
-
 async def _main_async(args: argparse.Namespace) -> int:
     from lingcore.config import AgentProfile
 
@@ -511,139 +484,9 @@ async def _main_async(args: argparse.Namespace) -> int:
         print_doctor_report(report)
         return report.exit_code
 
-    from lingcore.sessions import open_store
+    from lingcore.io._cli.launch import interactive
 
-    try:
-        store, notice = (None, None) if args.no_session else open_store(profile)
-    except (ConfigError, SessionError) as e:
-        print(f"config error: {e}", file=sys.stderr)
-        return 2
-
-    try:
-        if args.list_sessions:
-            return _print_sessions(store, notice, include_delegated=args.all)
-
-        resume_meta: SessionMeta | None = None
-        if args.continue_ or args.resume:
-            if store is None:
-                reason = notice or "sessions are disabled for this profile"
-                print(f"cannot resume: {reason}", file=sys.stderr)
-                return 2
-            if args.resume:
-                try:
-                    resume_meta = store.resolve_prefix(args.resume)
-                except SessionError as e:
-                    print(str(e), file=sys.stderr)
-                    return 2
-            else:
-                resume_meta = store.latest()
-                if resume_meta is None:
-                    print(
-                        f"no sessions to continue for profile {profile.name!r}",
-                        file=sys.stderr,
-                    )
-                    return 2
-
-        from lingcore.agent import Agent
-        from lingcore.io.cli import CLIFrontend
-
-        frontend = CLIFrontend(
-            agent_name=profile.name, store=store, model=profile.llm.model
-        )
-        session_id = resume_meta.id if resume_meta else None
-        agent: Agent | None = None
-        first = True
-        try:
-            while True:
-                if (
-                    agent is None
-                    or session_id is None
-                    or session_id != getattr(agent.context, "session_id", None)
-                ):
-                    # Build and acquire the target before retiring the current
-                    # agent. Failed switches preserve its lease and frontend state.
-                    tool_options = copy.deepcopy(profile.tool_options)
-                    try:
-                        replacement = Agent.from_profile(
-                            profile,
-                            confirm=frontend.confirm,
-                            base_dir=Path.cwd(),
-                            tool_options=tool_options,
-                            session_store=store,
-                            session_id=session_id,
-                        )
-                    except LingCoreError as e:
-                        if agent is None:
-                            print(f"failed to build agent: {e}", file=sys.stderr)
-                            return 2
-                        frontend.console.print(
-                            f"Could not switch sessions: {e}",
-                            style="yellow",
-                            markup=False,
-                        )
-                    else:
-                        previous, agent = agent, replacement
-                        if previous is not None:
-                            _print_saved_session(frontend, store, previous)
-                            await previous.aclose()
-                        frontend.attach(tool_options, agent.commands)
-                        if store is not None:
-                            frontend.set_session(
-                                getattr(agent.context, "session_id", None)
-                            )
-                        if first:
-                            frontend.show_banner(
-                                model=profile.llm.model,
-                                workspace=agent.tool_ctx.workspace,
-                                notice=notice,
-                            )
-                        if session_id is not None and store is not None:
-                            meta = store.get(session_id)
-                            if meta is not None:
-                                frontend.show_resume(meta, agent.context.messages)
-                        elif not first:
-                            frontend.console.rule("[dim]new session[/]", style="dim")
-                        first = False
-                else:
-                    frontend.console.print("Session is already active.", style="dim")
-
-                assert agent is not None
-                try:
-                    await run_session(agent, frontend)
-                except asyncio.CancelledError:
-                    # asyncio.Runner implements Ctrl-C by cancelling the main task.
-                    # Agent.run deliberately retains its checkpoint on cancellation;
-                    # repair it before the store closes, then let Runner translate
-                    # the cancellation to KeyboardInterrupt (exit status 130).
-                    if agent.turn_pending_finalization:
-                        try:
-                            for plugin_notice in agent.drain_plugin_notices():
-                                frontend.render(plugin_notice)
-                            frontend.render(
-                                agent.finalize_cancelled_turn(reason="interrupted")
-                            )
-                        except Exception as exc:
-                            frontend.console.print(
-                                f"failed to clean up interrupted turn: {exc}",
-                                style="red",
-                                markup=False,
-                            )
-                    raise
-                except KeyboardInterrupt:
-                    frontend.console.print("\n[dim]interrupted[/]")
-
-                switch = frontend.take_session_switch()
-                if switch is None:
-                    _print_saved_session(frontend, store, agent)
-                    break
-                session_id = switch.session_id
-        finally:
-            if agent is not None:
-                await agent.aclose()
-        return 0
-    finally:
-        if store is not None:
-            store.close()
+    return await interactive(args, profile, run_session)
 
 
 def main(argv: list[str] | None = None) -> int:

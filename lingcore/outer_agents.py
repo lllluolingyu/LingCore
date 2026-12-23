@@ -440,6 +440,7 @@ async def run_outer_agent(
     """
     options = _options(ctx, spec)
     executable = resolve_outer_agent_executable(spec, options.executable, ctx.workspace)
+    await ctx.before_command()
     try:
         process = await asyncio.create_subprocess_exec(
             str(executable),

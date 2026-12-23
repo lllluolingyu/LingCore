@@ -14,6 +14,8 @@ _COMMANDS = (
     "/new",
     "/sessions",
     "/resume",
+    "/rewind",
+    "/mode",
     "/usage",
     *SESSION_COMMANDS,
     "/help",
@@ -22,8 +24,11 @@ _COMMANDS = (
 )
 _HELP_COMMANDS = (
     ("/new", "start a fresh session"),
-    ("/sessions", "list stored sessions for this profile"),
-    ("/resume <id>", "switch to a stored session by id prefix"),
+    ("/sessions", "list workspace sessions across profiles"),
+    ("/resume <id>", "resume by id prefix or omit the id to choose"),
+    ("/rewind", "restore conversation and/or files before a prompt"),
+    ("/mode", "choose Ask, Edit, Auto or Full_access"),
+    ("/plan", "switch to Ask for inspection and planning"),
     ("/workflows", "List workflows and recent runs"),
     ("/usage", "token usage for this session"),
     *SESSION_COMMANDS.items(),
@@ -31,7 +36,7 @@ _HELP_COMMANDS = (
     ("/exit", "quit (also /quit, /q, Ctrl-D)"),
 )
 _HELP_KEYS = (
-    ("Enter", "send the message"),
+    ("Enter", "send or steer · running commands finish first"),
     ("Shift/Alt-Enter", "new line (also Ctrl-J, or \\ then Enter)"),
     ("Tab", "complete /commands and @paths"),
     ("↑ / ↓", "move between lines, then browse input history"),

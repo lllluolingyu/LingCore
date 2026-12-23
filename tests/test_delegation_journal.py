@@ -27,7 +27,7 @@ def test_v3_migration_preserves_transcript_and_adds_journal(tmp_path):
     conn.close()
     with SessionStore(path) as store:
         assert store.messages("1" * 32)[0].content == "kept"
-        assert store._conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert store._conn.execute("PRAGMA user_version").fetchone()[0] == 5
         journal = RunJournal(store)
         journal.save(RunRecord(id="r-test", parent_session_id="1" * 32))
         assert journal.get("r-test").status == "pending"

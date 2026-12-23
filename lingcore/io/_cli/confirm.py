@@ -8,6 +8,8 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
+from lingcore.errors import ToolError
+from lingcore.permissions import AccessMode, command_request
 from lingcore.tools.builtin.shell import allowlist_pattern_for
 
 if TYPE_CHECKING:
@@ -17,19 +19,61 @@ if TYPE_CHECKING:
 async def confirm(self: CLIFrontend, command: str) -> bool:
     # One prompt at a time: parallel tool calls must not race on stdin.
     async with self._confirm_lock:
-        self._flush()
-        if command in self._process_commands:
-            # Checked first: "always allow" would land in run_shell's list.
-            allowed = await self._confirm_process(command)
-            label = "process_start" if allowed else "tools"
-        elif command in self._shell_commands:
-            allowed = await self._confirm_shell(command)
-            label = "run_shell" if allowed else "tools"
-        else:
-            allowed = await self._confirm_action(command)
-            label = "tools"
-        self._show_working(f"running {label}")
-        return allowed
+        request = command_request.get()
+        if request is not None and (
+            request.command != command
+            or self._history is None
+            or request.context is not self._history.ctx
+        ):
+            request = None
+        if request and request.context.steering.is_set():
+            raise ToolError("command superseded by new user input")
+        if (
+            request
+            and request.context.access_mode == AccessMode.AUTO
+            and self.mode == AccessMode.AUTO
+            and request.context.reviewer
+        ):
+            self._show_working("reviewing command")
+            verdict = await request.context.reviewer.review(request, self.review_model)
+            if verdict in {"ALLOW", "DENY"}:
+                allowed = verdict == "ALLOW"
+                self.console.print(
+                    "[dim]Auto · allowed once[/]"
+                    if allowed
+                    else "[yellow]Auto · command denied[/]"
+                )
+                self._show_working("running tools")
+                if not allowed:
+                    raise ToolError("automatic review declined this command")
+                return True
+            self.console.print("[yellow]Auto · needs your decision[/]")
+        editor = self._steering
+        if editor is not None:
+            await editor.pause()
+        try:
+            if self._history is not None and self._history.ctx.steering.is_set():
+                raise ToolError("approval superseded by new user input")
+            self._flush()
+            if (
+                request.tool != "run_shell"
+                if request
+                else command in self._process_commands
+            ):
+                # Checked first: "always allow" would land in run_shell's list.
+                allowed = await self._confirm_process(command)
+                label = "process_start" if allowed else "tools"
+            elif request or command in self._shell_commands:
+                allowed = await self._confirm_shell(command)
+                label = "run_shell" if allowed else "tools"
+            else:
+                allowed = await self._confirm_action(command)
+                label = "tools"
+            self._show_working(f"running {label}")
+            return allowed
+        finally:
+            if editor is not None:
+                editor.start()
 
 
 async def _ask(self: CLIFrontend, prompt: str) -> str | None:
@@ -83,12 +127,21 @@ async def _confirm_process(self: CLIFrontend, command: str) -> bool:
             expand=False,
         )
     )
+    if self.mode in {AccessMode.ASK, AccessMode.AUTO}:
+        return await _confirm_once(self)
     answer = await self._ask(
         "  [yellow]y[/] allow once [dim](Enter)[/] · [yellow]n[/] deny\n[yellow]❯[/] "
     )
     if answer is None:
         return False
     allowed = answer.lower() in {"", "a", "y", "yes"}
+    self.console.print("[dim]  allowed once[/]" if allowed else "[red]  denied[/]")
+    return allowed
+
+
+async def _confirm_once(self: CLIFrontend) -> bool:
+    answer = await self._ask("[yellow]Run once?[/] [dim](y/N)[/] ")
+    allowed = answer is not None and answer.lower() in {"y", "yes"}
     self.console.print("[dim]  allowed once[/]" if allowed else "[red]  denied[/]")
     return allowed
 
@@ -104,6 +157,8 @@ async def _confirm_shell(self: CLIFrontend, command: str) -> bool:
             expand=False,
         )
     )
+    if self.mode in {AccessMode.ASK, AccessMode.AUTO}:
+        return await _confirm_once(self)
     session_choice = (
         f"[yellow]A[/] always allow [bold]{escape(pattern)}[/] this session"
         if pattern
