@@ -24,7 +24,10 @@ from lingcore.events import Error, Final
 
 async def ask(question: str) -> str:
     profile = AgentProfile.load("my-agent")
-    async with Agent.from_profile(profile) as agent, aclosing(agent.run(question)) as turn:
+    async with (
+        Agent.from_profile(profile) as agent,
+        aclosing(agent.run(question)) as turn,
+    ):
         async for event in turn:
             if isinstance(event, Final):
                 return event.content
