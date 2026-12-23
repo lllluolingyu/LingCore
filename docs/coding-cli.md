@@ -60,18 +60,28 @@ is cancelled before the proposed command starts.
 
 Unsent text stays in the editor when the turn ends or an approval needs
 the keyboard. **Ctrl-C** clears a draft. With an empty editor it stops
-the turn, including an active foreground command. Stop preserves the
-submitted user message and rolls back partial assistant and tool history.
-Completed file writes can still be restored with `/rewind`. Piped input
-keeps the sequential prompt and approval flow.
+the turn, including an active foreground command. If a message is waiting
+for that command, Stop returns it to the editor as an unsent draft.
+This also applies to `/exit`. Press **Enter** again to exit, or edit the
+draft to continue. **Ctrl-D** in an empty editor exits after the current
+turn finishes.
+
+Stop preserves the submitted user message and rolls back partial assistant
+and tool history. Completed file writes can still be restored with
+`/rewind`. Piped input keeps the sequential prompt and approval flow.
 
 ## Review and rewind changes
 
 After a turn that changes files, the CLI shows a local summary of added,
 modified and deleted paths with net added and removed line counts where
-available. Repeated edits to a path count once. Pre-existing local edits
-are the starting point. The summary makes no model request and runs no
-verification commands. The assistant can report tests it ran in its reply.
+available. If a script loses its execute bits, the summary shows
+`0755 → 0644` even when the contents stay the same.
+Repeated edits to a path count once.
+Pre-existing local edits are the starting point. A temporary file created
+and removed in the same turn drops out of both the summary and the rewind
+checkpoint. The same applies to a file restored to its original contents
+and permissions. The summary makes no model request and runs no verification
+commands. The assistant can report tests it ran in its reply.
 
 The CLI records edits by `write_file`, `edit_file`, `patch_file` and
 `apply_patch`, including foreground workers sharing the workspace.

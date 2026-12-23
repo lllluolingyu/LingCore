@@ -11,8 +11,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from lingcore._workspace_scan import Sample, scan
-from lingcore.paths import ConfinedDirectory, PathEscapeError
+from lingcore._workspace_scan import ABSENT, FileState, Sample, read_state, scan
+from lingcore.paths import ConfinedDirectory, PathEscapeError, confined_directory
 
 MAX_FILE = 4 * 1024 * 1024
 MAX_TURN = 32 * 1024 * 1024
@@ -49,14 +49,26 @@ class Summary:
     kind: str
     counts: tuple[int, int] | None
     external: bool = False
+    mode_change: tuple[int, int] | None = None
 
 
 def summarize(
-    path: str, before: bytes | None, after: bytes | None, *, external: bool = False
+    path: str,
+    before: bytes | None,
+    after: bytes | None,
+    *,
+    external: bool = False,
+    old_mode: int | None = None,
+    new_mode: int | None = None,
 ) -> Summary:
     kind = "A" if before is None else "D" if after is None else "M"
     old, new = before or b"", after or b""
-    return Summary(path, kind, _line_counts(old, new), external)
+    modes = (
+        (old_mode, new_mode)
+        if old_mode is not None and new_mode is not None and old_mode != new_mode
+        else None
+    )
+    return Summary(path, kind, _line_counts(old, new), external, modes)
 
 
 def _line_counts(old: bytes, new: bytes) -> tuple[int, int] | None:
@@ -84,12 +96,28 @@ def _line_counts(old: bytes, new: bytes) -> tuple[int, int] | None:
     return len(b) - common, len(a) - common
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class _Edit:
-    before: bytes | None
-    after: bytes | None
-    old_mode: int | None
-    new_mode: int | None
+    before: FileState
+    after: FileState
+
+    def summary(self, path: Path, *, external: bool) -> Summary:
+        return summarize(
+            str(path),
+            self.before.data,
+            self.after.data,
+            external=external,
+            old_mode=self.before.mode,
+            new_mode=self.after.mode,
+        )
+
+    def restore_file(self) -> RestoreFile:
+        return RestoreFile(
+            original=self.before.data,
+            original_mode=self.before.mode,
+            expected=digest(self.after.data),
+            expected_mode=self.after.mode,
+        )
 
 
 class FileChanges:
@@ -103,18 +131,14 @@ class FileChanges:
         self.incomplete = False
         self._scan_lock = asyncio.Lock()
         self._baseline: Sample | None = None
-        self._prior: dict[Path, bytes | None] = {}
         self.partial_scan = False
 
-    def previous(
-        self, directory: ConfinedDirectory, path: Path
-    ) -> tuple[bytes | None, int | None] | None:
+    def previous(self, directory: ConfinedDirectory, path: Path) -> FileState | None:
         """Capture a write_file overwrite before O_TRUNC. Never impede the write."""
         try:
             if not directory.entry_exists(path.name):
-                return None, None
-            data, info = directory.read_regular_with_stat(path.name, max_bytes=MAX_FILE)
-            return data, info.st_mode & 0o777
+                return ABSENT
+            return read_state(directory, path.name, MAX_FILE)
         except (OSError, PathEscapeError):
             self.incomplete = True
             return None
@@ -127,30 +151,33 @@ class FileChanges:
         old_mode: int | None,
         new_mode: int | None,
     ) -> None:
+        original = FileState(before, old_mode)
+        result = FileState(after, new_mode)
         with self._lock:
             existing = self._edits.get(path)
             if existing is not None:
-                if existing.after != before or existing.new_mode != old_mode:
+                if original not in (existing.after, existing.before):
                     # Someone else edited this file between our two writes.
                     self.incomplete = True
                     return
-                self._bytes -= len(existing.before or b"") + len(existing.after or b"")
-                before, old_mode = existing.before, existing.old_mode
+                # A command may already have put the original back.
+                self._bytes -= existing.before.size + existing.after.size
+                original = existing.before
                 del self._edits[path]
-            if (before, old_mode) == (after, new_mode):
+            if original == result:
                 return
-            size = len(before or b"") + len(after or b"")
+            size = original.size + result.size
             if (
-                max(len(before or b""), len(after or b"")) > MAX_FILE
+                max(original.size, result.size) > MAX_FILE
                 or self._bytes + size > MAX_TURN
                 or len(self._edits) >= MAX_FILES
-                or (before is None) != (old_mode is None)
-                or (after is None) != (new_mode is None)
+                or (original.data is None) != (original.mode is None)
+                or (result.data is None) != (result.mode is None)
             ):
                 self.incomplete = True
                 return
             self._bytes += size
-            self._edits[path] = _Edit(before, after, old_mode, new_mode)
+            self._edits[path] = _Edit(original, result)
 
     def written(
         self,
@@ -163,13 +190,11 @@ class FileChanges:
         try:
             new_mode = None
             if after is not None:
-                current, info = directory.read_regular_with_stat(
-                    path.name, max_bytes=MAX_FILE
-                )
-                if current != after:
+                current = read_state(directory, path.name, MAX_FILE)
+                if current.data != after:
                     self.incomplete = True
                     return
-                new_mode = info.st_mode & 0o777
+                new_mode = current.mode
             self.record(
                 path, before, after, mode if before is not None else None, new_mode
             )
@@ -181,57 +206,75 @@ class FileChanges:
         # changes may include concurrent edits and never enter a restore plan.
         async with self._scan_lock:
             if self._baseline is None:
-                self._baseline = await asyncio.to_thread(scan, self.workspace)
+                baseline = await asyncio.to_thread(scan, self.workspace)
                 with self._lock:
-                    self._prior = {
-                        path: edit.before for path, edit in self._edits.items()
-                    }
+                    # The first command can follow edits. Preserve the true
+                    # start of the turn, including paths already deleted.
+                    for path, edit in self._edits.items():
+                        baseline.files[path] = edit.before
+                    self._baseline = baseline
 
     def finish(self) -> tuple[Checkpoint, list[Summary]]:
+        baseline = self._baseline
+        current = scan(self.workspace) if baseline is not None else None
         checkpoint = Checkpoint(
             workspace=str(self.workspace),
             incomplete=self.incomplete,
-            external=self._baseline is not None,
+            external=baseline is not None,
         )
         rows: dict[Path, Summary] = {}
         for path, edit in self._edits.items():
-            checkpoint.files[str(path)] = RestoreFile(
-                original=edit.before,
-                original_mode=edit.old_mode,
-                expected=digest(edit.after),
-                expected_mode=edit.new_mode,
-            )
-            rows[path] = summarize(str(path), edit.before, edit.after)
-        if self._baseline is not None:
-            self._merge_observed(rows, self._baseline, scan(self.workspace))
+            net = edit
+            if baseline is not None and current is not None:
+                # Check every tracked path, even a scratch file created and
+                # removed between the two command scans.
+                final = self._tracked_state(path, edit, current)
+                if final is not None:
+                    initial = baseline.state(path)
+                    net = _Edit(initial if initial is not None else edit.before, final)
+            if net.before == net.after:
+                continue
+            rows[path] = net.summary(path, external=net != edit)
+            # A shell may have undone just the tracked write. Never adopt a
+            # different external result as an authorized rewind target.
+            if net.after != edit.before:
+                checkpoint.files[str(path)] = edit.restore_file()
+        if baseline is not None and current is not None:
+            self._merge_observed(rows, baseline, current)
         return checkpoint, [rows[path] for path in sorted(rows)]
+
+    def _tracked_state(
+        self, path: Path, edit: _Edit, current: Sample
+    ) -> FileState | None:
+        if path in current.files:
+            return current.files[path]
+        # Missing from a bounded scan can also mean ignored, too large,
+        # or a symlink. Verify the exact path before dropping a checkpoint.
+        # Fallback reads across all tracked files stay within MAX_TURN.
+        try:
+            with confined_directory(self.workspace, path.parent) as directory:
+                if not directory.entry_exists(path.name):
+                    return ABSENT
+                return read_state(
+                    directory, path.name, max(edit.before.size, edit.after.size)
+                )
+        except FileNotFoundError:
+            return ABSENT
+        except (OSError, PathEscapeError):
+            self.partial_scan = True
+            return None
 
     def _merge_observed(
         self, rows: dict[Path, Summary], baseline: Sample, current: Sample
     ) -> None:
-        self.partial_scan = baseline.partial or current.partial
-        for path in sorted(set(current.files) | set(baseline.files)):
-            if path in baseline.skipped or path in current.skipped:
+        self.partial_scan |= baseline.partial or current.partial
+        observed = (current.files.keys() | baseline.files.keys()) - self._edits.keys()
+        for path in sorted(observed):
+            old = baseline.state(path)
+            new = current.state(path)
+            if old is None or new is None or old == new:
                 continue
-            # Running out of room for file bytes does not mean the directory
-            # listing is incomplete. Avoid false additions/deletions only
-            # where we might actually have missed the other side.
-            if (current.incomplete_listing and path not in current.files) or (
-                baseline.incomplete_listing and path not in baseline.files
-            ):
-                continue
-            # The first shell snapshot may follow one or more direct edits.
-            # Report the net result once, without adopting a shell write into
-            # the restore plan, even if it overwrote a tracked file.
-            old = self._prior.get(path, baseline.files.get(path))
-            new = current.files.get(path)
-            edit = self._edits.get(path)
-            if old == new and not (edit and edit.old_mode != edit.new_mode):
-                rows.pop(path, None)
-                continue
-            if edit and (edit.before, edit.after) == (old, new):
-                continue
-            if len(rows) >= MAX_FILES and path not in rows:
+            if len(rows) >= MAX_FILES:
                 self.partial_scan = True
                 break
-            rows[path] = summarize(str(path), old, new, external=True)
+            rows[path] = _Edit(old, new).summary(path, external=True)

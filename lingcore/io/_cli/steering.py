@@ -29,7 +29,7 @@ class TurnEditor:
         self.submitted = False
 
     def start(self) -> None:
-        if not self.closed and self.cli._pending_submit is None:
+        if not self.closed and not self.submitted and self.cli._pending_submit is None:
             self.task = asyncio.create_task(self.read())
 
     async def pause(self) -> None:
@@ -94,8 +94,9 @@ class TurnEditor:
             if cli._request_stop is not None:
                 cli._request_stop()
         except EOFError:
-            # End input after the active turn, without killing its tools.
-            cli._pending_submit = "/exit"
+            # Ctrl-D closes input after this turn. A typed /exit remains
+            # ordinary queued text that Stop can put back in the editor.
+            cli._exit_after_turn = True
             self.submitted = True
         finally:
             main.app.erase_when_done = False

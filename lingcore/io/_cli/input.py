@@ -25,13 +25,13 @@ from rich.text import Text
 from lingcore.errors import SessionError
 from lingcore.io._cli.attachments import _parse_attachments
 from lingcore.io._cli.definitions import (
-    _COMMANDS,
     _CONTINUATION_PROMPT,
     _EXIT_COMMANDS,
     _HELP_COMMANDS,
     _HELP_KEYS,
     _PROMPT,
     _PROMPT_STYLE,
+    _RESERVED_COMMANDS,
 )
 from lingcore.io._cli.editor import (
     _CommandMenuControl,
@@ -208,7 +208,8 @@ def interrupt_scope(self: CLIFrontend, stop: Callable[[], bool]) -> Iterator[Non
 
     def request_stop() -> None:
         if stop():
-            self.console.print("[yellow]■ stopping… (Ctrl-C again to quit)[/]")
+            self._redraft_pending()
+            self.console.print("[yellow]■ stopping… (Ctrl-C again to exit)[/]")
             self._show_working("stopping")
 
     def handler(signum: int, frame: FrameType | None) -> None:
@@ -298,7 +299,7 @@ def _command(self: CLIFrontend, line: str) -> bool | None:
             return True
         self._session_switch = SessionSwitch(meta.id)
         return None
-    if self._commands.resolve(line, reserved=_COMMANDS + ("/q",)) is not None:
+    if self._commands.resolve(line, reserved=_RESERVED_COMMANDS) is not None:
         return False
     if "/" not in name[1:]:
         # "/foo" with no further slash is a mistyped command, not a path.
@@ -320,7 +321,10 @@ def _print_help(self: CLIFrontend) -> None:
             continue
         grid.add_row(Text("  " + key), Text(description))
     for command in self._commands.commands:
-        if session_command(command.qualified_name):
+        if (
+            session_command(command.qualified_name)
+            or command.qualified_name in _EXIT_COMMANDS
+        ):
             continue
         label = command.qualified_name + (
             " " + command.argument_hint if command.argument_hint else ""
@@ -436,7 +440,7 @@ async def read_input(self: CLIFrontend) -> str | UserInput | None:
             f"[dim]📎 {escape(attachment.name or attachment.media_type)}"
             f" ({escape(attachment.media_type)})[/]"
         )
-    expanded = self._commands.resolve(incoming.text, reserved=_COMMANDS + ("/q",))
+    expanded = self._commands.resolve(incoming.text, reserved=_RESERVED_COMMANDS)
     if expanded is not None:
         expanded.attachments = incoming.attachments
         expanded.display_text = line

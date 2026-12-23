@@ -9,7 +9,8 @@ from rich.theme import Theme
 
 from lingcore.session_commands import SESSION_COMMANDS
 
-_EXIT_COMMANDS = {"/exit", "/quit", "/q"}
+# Keep legacy spellings available without adding duplicate menu entries.
+_EXIT_COMMANDS = frozenset({"/exit", "/quit", "/q"})
 _COMMANDS = (
     "/new",
     "/sessions",
@@ -20,8 +21,8 @@ _COMMANDS = (
     *SESSION_COMMANDS,
     "/help",
     "/exit",
-    "/quit",
 )
+_RESERVED_COMMANDS = _EXIT_COMMANDS.union(_COMMANDS)
 _HELP_COMMANDS = (
     ("/new", "start a fresh session"),
     ("/sessions", "list workspace sessions across profiles"),
@@ -33,21 +34,19 @@ _HELP_COMMANDS = (
     ("/usage", "token usage for this session"),
     *SESSION_COMMANDS.items(),
     ("/help", "show this help"),
-    ("/exit", "quit (also /quit, /q, Ctrl-D)"),
+    ("/exit", "exit the CLI (also Ctrl-D)"),
 )
 _HELP_KEYS = (
     ("Enter", "send or steer · running commands finish first"),
     ("Shift/Alt-Enter", "new line (also Ctrl-J, or \\ then Enter)"),
     ("Tab", "complete /commands and @paths"),
     ("↑ / ↓", "move between lines, then browse input history"),
-    ("Ctrl-C", "clear the input; stop a running turn (twice quits)"),
-    ("Ctrl-D", "quit"),
+    ("Ctrl-C", "clear input or stop the turn (press twice to exit)"),
+    ("Ctrl-D", "exit after the current turn"),
     ("@path", "attach a file to the message"),
 )
 _ARGUMENT_COMMANDS = {"/resume", "/fork"}
-_COMMAND_META = {key.split()[0]: text for key, text in _HELP_COMMANDS} | {
-    "/quit": "quit"
-}
+_COMMAND_META = {key.split()[0]: text for key, text in _HELP_COMMANDS}
 # Diff previews for file edits stay short; the full change is in the workspace.
 _DIFF_PREVIEW_LINES = 40
 _ATTACH_RE = re.compile(r'(?<!\S)@("[^"]+"|\S+)')

@@ -51,6 +51,9 @@ def show_changes(console: Console, rows: list[Summary], changes: FileChanges) ->
                 if row.counts is not None
                 else "binary / large"
             )
+            if row.mode_change:
+                before, after = row.mode_change
+                label += f" · {before:04o} → {after:04o}"
             table.add_row(
                 Text(
                     row.kind, style={"A": "green", "D": "red", "M": "yellow"}[row.kind]

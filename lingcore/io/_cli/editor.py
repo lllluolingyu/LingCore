@@ -23,6 +23,7 @@ from lingcore.io._cli.definitions import (
     _ARGUMENT_COMMANDS,
     _COMMAND_META,
     _COMMANDS,
+    _RESERVED_COMMANDS,
     _SHIFT_ENTER_SEQUENCES,
 )
 from lingcore.plugins.commands import CommandCatalog
@@ -34,7 +35,13 @@ def _completions(
     """Readline candidates: slash commands at line start, ``@`` file paths."""
     if text.startswith("/") and at_line_start:
         names = [*_COMMANDS, "/plan"] + (
-            [c.qualified_name for c in commands.commands] if commands else []
+            [
+                c.qualified_name
+                for c in commands.commands
+                if c.qualified_name not in _RESERVED_COMMANDS
+            ]
+            if commands
+            else []
         )
         return [command for command in dict.fromkeys(names) if command.startswith(text)]
     if text.startswith("@"):
@@ -107,7 +114,7 @@ def _accept_completion(
     name = chosen.text
     if not name.startswith("/") or buffer.text != name:
         return
-    template = commands.match(name, reserved=_COMMANDS) if commands else None
+    template = commands.match(name, reserved=_RESERVED_COMMANDS) if commands else None
     if name in _ARGUMENT_COMMANDS or (template and template.accepts_arguments):
         buffer.insert_text(" ")
     else:
@@ -155,6 +162,7 @@ def _input_key_bindings(commands: CommandCatalog | None = None) -> KeyBindings:
             and buffer.completer
             and buffer.text.startswith("/")
             and len(buffer.text) > 1
+            and buffer.text not in _RESERVED_COMMANDS
             and buffer.cursor_position == len(buffer.text)
             and not any(ch.isspace() for ch in buffer.text)
         ):

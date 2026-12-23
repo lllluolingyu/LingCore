@@ -347,7 +347,8 @@ Type a message and press **Enter**. On a terminal you can submit another
 message while the agent works. This interrupts generation and keeps completed
 tool results. A running command finishes first. **Ctrl-C** with an empty
 editor stops the turn, keeping your submission and discarding partial
-conversation state. Files already written remain on disk.
+conversation state. A message queued behind a command returns to the editor
+as a draft. Files already written remain on disk.
 
 Edit is the default. The coding profile asks before shell commands, with
 `A` to allow an eligible prefix for this session. After changes the CLI
@@ -367,7 +368,7 @@ for permission boundaries, review costs, and which edits can be restored.
 | `/compact` | summarize older messages now, keeping the latest exchange when it fits |
 | `/init [focus]` | coding profile: inspect the environment and save an approved snapshot |
 | `/help` | list commands |
-| `/exit` | quit (also `/quit`, `/q`, Ctrl-D) |
+| `/exit` | exit the CLI. Ctrl-D waits for the current turn to finish. |
 
 Every profile supports `/status` and `/compact`. Send either command on its own.
 Press Enter on a unique prefix like `/sta`, select a suggestion with the arrow

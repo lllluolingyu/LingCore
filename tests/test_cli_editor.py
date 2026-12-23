@@ -189,6 +189,8 @@ async def test_cli_input_continuation_and_leading_space(monkeypatch):
 def test_completions_cover_commands_and_paths(tmp_path, monkeypatch):
     assert _completions("/re", at_line_start=True) == ["/resume", "/rewind"]
     assert _completions("/re", at_line_start=False) == []
+    assert _completions("/ex", at_line_start=True) == ["/exit"]
+    assert _completions("/q", at_line_start=True) == []
     (tmp_path / "notes.txt").write_text("x")
     (tmp_path / "docs").mkdir()
     monkeypatch.chdir(tmp_path)
@@ -276,6 +278,7 @@ async def test_prompt_enter_distinguishes_templates_with_arguments():
             Command("plan", "Plan $ARGUMENTS"),
             Command("review", "Review", argument_hint="[file]"),
             Command("brief", "Brief me", namespace="work"),
+            Command("quitlater", "Finish later"),
         ]
     )
     with (
@@ -287,6 +290,9 @@ async def test_prompt_enter_distinguishes_templates_with_arguments():
             ("/pl\rtrip\r", "/plan trip"),
             ("/rev\rfile\r", "/review file"),
             ("/work:b\r", "/work:brief"),
+            # An exact exit alias still wins over a longer template name.
+            ("/q\r", "/q"),
+            ("/quit\r", "/quit"),
         ):
             pipe.send_text(keys)
             assert await editor.prompt_async(handle_sigint=False) == expected

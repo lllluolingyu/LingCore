@@ -18,6 +18,7 @@ from lingcore.io.base import run_session
 from lingcore.io.cli import CLIFrontend
 from lingcore.llm import LLMChunk
 from lingcore.message import Message, ToolCall
+from lingcore.paths import PathEscapeError
 from lingcore.rewind import restore_files, restore_plan
 from lingcore.sessions import SessionStore
 from tests.fakes import FakeLLMClient, ScriptedTurn
@@ -336,3 +337,164 @@ async def test_corrupt_or_expired_history_disables_only_file_restore(
     assert switch and switch.session_id
     assert "current chat stays saved" in out
     assert (tmp_path / "project" / "a").read_text() == "hello"
+
+
+@pytest.mark.parametrize("early_command", [False, True])
+async def test_net_zero_shell_cleanup_omits_phantom_summary_and_keeps_mode_edits(
+    tmp_path: Path,
+    early_command: bool,
+) -> None:
+    (tmp_path / "existing.py").write_bytes(b"v0\n")
+    (tmp_path / "mode_only.sh").write_bytes(b"echo hi\n")
+    (tmp_path / "existing.py").chmod(0o644)
+    (tmp_path / "mode_only.sh").chmod(0o644)
+    changes = FileChanges(tmp_path)
+    if early_command:
+        await changes.observe_external()
+
+    # Tracked create later removed by shell: net absent -> no summary row.
+    (tmp_path / "temp.py").write_bytes(b"temp\n")
+    changes.record(Path("temp.py"), None, b"temp\n", None, 0o644)
+
+    # Tracked modification later reverted by shell: net unchanged -> no summary row.
+    (tmp_path / "existing.py").write_bytes(b"v1\n")
+    changes.record(Path("existing.py"), b"v0\n", b"v1\n", 0o644, 0o644)
+
+    # Tracked mode-only change untouched by shell: preserved as tracked edit.
+    (tmp_path / "mode_only.sh").chmod(0o755)
+    changes.record(Path("mode_only.sh"), b"echo hi\n", b"echo hi\n", 0o644, 0o755)
+
+    await changes.observe_external()
+    (tmp_path / "temp.py").unlink()
+    (tmp_path / "existing.py").write_bytes(b"v0\n")
+
+    checkpoint, rows = changes.finish()
+    assert [(row.kind, row.path, row.counts, row.external) for row in rows] == [
+        ("M", "mode_only.sh", (0, 0), False)
+    ]
+    assert list(checkpoint.files) == ["mode_only.sh"]
+    restore_files(tmp_path, restore_plan(tmp_path, [checkpoint]))
+    assert (tmp_path / "mode_only.sh").stat().st_mode & 0o777 == 0o644
+
+
+@pytest.mark.parametrize("early_command", [False, True])
+async def test_shell_rename_does_not_block_other_files_on_reopen(
+    tmp_path: Path,
+    early_command: bool,
+) -> None:
+    first = [_call("run_shell", command="pwd")] if early_command else []
+    out, _, sid = await _run(
+        tmp_path,
+        ["change", *(["y"] if first else []), "y", "/exit"],
+        [
+            *first,
+            _call("write_file", path="scratch", content="work"),
+            _call("write_file", path="kept.py", content="new"),
+            _call("run_shell", command="mv scratch output"),
+            ScriptedTurn(text="done"),
+        ],
+    )
+    summary = out.split("Changes · ", 1)[1]
+    assert summary.startswith("2 files   +2 −0")
+    assert "scratch" not in summary and "kept.py" in summary
+    assert "output" in summary and "observed only" in summary
+    out, _, _ = await _run(tmp_path, ["/rewind 1 code", "y", "/exit"], [], sid)
+    assert "Restored 1 file(s)" in out and "scratch" not in out
+    project = tmp_path / "project"
+    assert not (project / "kept.py").exists()
+    assert not (project / "scratch").exists()
+    assert (project / "output").read_text() == "work"
+
+
+@pytest.mark.parametrize("delete_first", [False, True])
+async def test_shell_mode_change_survives_matching_bytes(
+    tmp_path: Path,
+    delete_first: bool,
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    script = project / "run.sh"
+    script.write_bytes(b"echo hi\n")
+    script.chmod(0o755)
+    turns = []
+    command = "chmod 644 run.sh"
+    if delete_first:
+        turns.append(
+            _call(
+                "apply_patch",
+                patch="*** Begin Patch\n*** Delete File: run.sh\n*** End Patch\n",
+            )
+        )
+        command = "printf 'echo hi\\n' > run.sh && " + command
+    out, _, _ = await _run(
+        tmp_path,
+        ["change", "y", "/exit"],
+        [*turns, _call("run_shell", command=command), ScriptedTurn(text="done")],
+    )
+    assert "Changes · 1 file   +0 −0" in out
+    summary = out.split("Changes · ", 1)[1]
+    assert "run.sh" in summary and "0755 → 0644" in summary
+    assert "observed only" in summary
+    assert script.read_bytes() == b"echo hi\n"
+    assert script.stat().st_mode & 0o777 == 0o644
+
+
+async def test_reused_scratch_name_and_ignored_files_are_checked_individually(
+    tmp_path: Path,
+) -> None:
+    build = tmp_path / "build"
+    build.mkdir()
+    kept = build / "kept"
+    kept.write_bytes(b"old")
+    kept.chmod(0o600)
+    changes = FileChanges(tmp_path)
+    await changes.observe_external()
+    kept.write_bytes(b"new")
+    changes.record(Path("build/kept"), b"old", b"new", 0o600, 0o600)
+    for data in (b"one", b"two"):
+        scratch = build / "scratch"
+        scratch.write_bytes(data)
+        changes.record(Path("build/scratch"), None, data, None, 0o644)
+        scratch.unlink()
+
+    checkpoint, rows = changes.finish()
+    assert not checkpoint.incomplete
+    assert [(row.kind, row.path, row.external) for row in rows] == [
+        ("M", "build/kept", False)
+    ]
+    assert list(checkpoint.files) == ["build/kept"]
+    restore_files(tmp_path, restore_plan(tmp_path, [checkpoint]))
+    assert kept.read_bytes() == b"old"
+
+
+async def test_replaced_path_is_not_proof_of_shell_cleanup(tmp_path: Path) -> None:
+    changes = FileChanges(tmp_path)
+    await changes.observe_external()
+    scratch = tmp_path / "scratch"
+    scratch.write_bytes(b"work")
+    changes.record(Path("scratch"), None, b"work", None, 0o644)
+    scratch.unlink()
+    scratch.symlink_to("missing")
+    checkpoint, _ = changes.finish()
+    assert changes.partial_scan and "scratch" in checkpoint.files
+    with pytest.raises(PathEscapeError):
+        restore_files(tmp_path, restore_plan(tmp_path, [checkpoint]))
+    assert scratch.is_symlink()
+
+
+async def test_delete_then_recreate_before_shell_removal_reports_net_deletion(
+    tmp_path: Path,
+) -> None:
+    changes = FileChanges(tmp_path)
+    path = Path("original")
+    # Delete before the first command scan, then undo that tracked delete.
+    changes.record(path, b"original", None, 0o644, None)
+    await changes.observe_external()
+    (tmp_path / path).write_bytes(b"original")
+    changes.record(path, None, b"original", None, 0o644)
+    (tmp_path / path).unlink()
+    checkpoint, rows = changes.finish()
+    assert not checkpoint.files
+    assert [(row.kind, row.path, row.external) for row in rows] == [
+        ("D", "original", True)
+    ]

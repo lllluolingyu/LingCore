@@ -42,7 +42,6 @@ async def interactive_chat(
         "/fork",
         *SESSION_COMMANDS,
         "/exit",
-        "/quit",
         "/help",
     ]
     commands = builtins.copy()
@@ -51,7 +50,7 @@ async def interactive_chat(
         commands.extend(
             c.qualified_name
             for c in cli._commands.commands
-            if c.qualified_name not in builtins
+            if c.qualified_name not in builtins and c.qualified_name != "/quit"
         )
     completer = _InputCompleter(cli._commands, words=commands)
     cli._session_label = principal

@@ -235,7 +235,9 @@ def render(self: CLIFrontend, event: AgentEvent) -> None:
                 f"retrying ({attempt}/{max_attempts}){note}[/]"
             )
             self._show_working("retrying")
-        case TurnCancelled(reason):
+        case TurnCancelled(reason, steered=steered):
+            if not steered:
+                self._redraft_pending()
             self._discard()  # partial assistant text is void
             self.console.print(f"[yellow]■ {escape(reason)}[/]")
             self._end_turn()
@@ -409,7 +411,7 @@ def show_banner(
         describe(self)
     self.console.print(
         "[dim]/help commands · @file attach · shift/alt-enter new line · "
-        "ctrl-c stop turn · ctrl-d quit[/]"
+        "ctrl-c stop turn · ctrl-d exit[/]"
     )
 
 

@@ -123,6 +123,7 @@ class TurnCancelled:
     """
 
     reason: str = "stopped by user"
+    steered: bool = False
 
 
 @dataclass(slots=True)

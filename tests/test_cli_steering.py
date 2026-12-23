@@ -39,6 +39,11 @@ def _command() -> ScriptedTurn:
     )
 
 
+@pytest.fixture(autouse=True)
+def _ansi_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TERM", "xterm")
+
+
 @pytest.mark.parametrize("during_tool", [True, False])
 async def test_steering_preserves_completed_blocks_and_usage(
     tmp_path: Path, during_tool: bool, monkeypatch: pytest.MonkeyPatch
@@ -315,3 +320,88 @@ async def test_tty_steer_then_rewind_offers_an_unsent_editable_prompt(
             finally:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("queued", ["follow up after step", "/exit", "/quit", "/q"])
+async def test_stop_redrafts_queued_steer_without_submitting_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queued: str
+) -> None:
+    from lingcore.tools.builtin import shell
+
+    started = asyncio.Event()
+    original = shell._read_capped
+
+    async def blocked(
+        process: asyncio.subprocess.Process, cap: int
+    ) -> tuple[bytes, bool]:
+        started.set()
+        await asyncio.Event().wait()
+        return await original(process, cap)
+
+    monkeypatch.setattr(shell, "_read_capped", blocked)
+    profile = _profile(tmp_path)
+    profile.tool_options["run_shell"] = {"require_confirmation": False}
+
+    with (
+        create_pipe_input() as pipe,
+        create_app_session(input=pipe, output=DummyOutput()),
+        SessionStore(tmp_path / "saved") as store,
+    ):
+        cli = CLIFrontend(store=store)
+        cli.console = Console(force_terminal=True, width=120)
+        cli._tty = True
+        main, _ = cli._sessions()
+        model = FakeLLMClient([_command(), ScriptedTurn(text="should not run")])
+        async with Agent.from_profile(
+            profile, base_dir=tmp_path, llm=model, session_store=store
+        ) as agent:
+            task = asyncio.create_task(run_session(agent, cli))
+            try:
+                await _wait_for(lambda: main.app.is_running)
+                pipe.send_text("run slow step\r")
+                await asyncio.wait_for(started.wait(), 3)
+                await _wait_for(lambda: cli._steering and main.app.is_running)
+                pipe.send_text(queued + "\r")
+                await _wait_for(
+                    lambda: cli._pending_submit == queued and not main.app.is_running
+                )
+                assert cli._request_stop is not None
+                cli._request_stop()
+                await _wait_for(
+                    lambda: task.done() or (not cli._steering and main.app.is_running)
+                )
+                assert not task.done()
+                assert main.default_buffer.text == queued
+                assert len(model.calls) == 1
+                assert [m.content for m in store.messages(agent._session_id)] == [
+                    "run slow step"
+                ]
+                pipe.send_text("\r" if queued.startswith("/") else "\x03/exit\r")
+                await asyncio.wait_for(task, 3)
+                assert len(model.calls) == 1
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_ctrl_d_during_turn_exits_afterwards_without_queueing_a_command() -> None:
+    with (
+        create_pipe_input() as pipe,
+        create_app_session(input=pipe, output=DummyOutput()),
+    ):
+        cli = CLIFrontend()
+        cli.console = Console(force_terminal=True)
+        cli._tty = True
+        main, _ = cli._sessions()
+        steers = []
+
+        def steer() -> bool:
+            steers.append(True)
+            return True
+
+        async with cli.during_turn(steer):
+            await _wait_for(lambda: main.app.is_running)
+            pipe.send_text("\x04")
+            await _wait_for(lambda: cli._steering and cli._steering.submitted)
+        assert not steers and cli._pending_submit is None
+        assert await asyncio.wait_for(cli.read_input(), 1) is None

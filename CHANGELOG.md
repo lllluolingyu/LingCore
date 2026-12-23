@@ -20,6 +20,10 @@ Notable user-facing changes to LingCore are documented here. The project uses
 - `-c` selects the most recent workspace-bound CLI conversation. Older local
   sessions can be selected with `--resume`. Stop all frontends before opening
   a session database with the automatic schema v5 migration.
+- The CLI lists `/exit` once in help and completion. Stopping a running
+  command returns queued input, including `/exit`, to the editor as a draft.
+- File summaries show permission changes. Temporary files removed during
+  the turn and edits fully undone by commands leave no stale rewind entries.
 
 ## [0.7.5] - 2026-12-22
 

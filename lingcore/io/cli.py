@@ -143,6 +143,7 @@ class CLIFrontend:
         # monitor wakeup cancelled before prompt_async could return it.
         self._accepted: str | None = None
         self._pending_submit: str | None = None
+        self._exit_after_turn = False
         self._pending_status: SessionStatus | None = None
         self._steering: steering.TurnEditor | None = None
         self._history: WorkspaceHistory | None = None
@@ -211,6 +212,7 @@ class CLIFrontend:
         self._main_prompt = self._confirm_prompt = None
         self._input_draft = Document(draft, cursor_position=len(draft))
         self._accepted = self._pending_submit = None
+        self._exit_after_turn = False
         self._pending_status = None
 
     def set_session(self, session_id: str | None) -> None:
@@ -223,6 +225,12 @@ class CLIFrontend:
         """Return and clear a pending ``/new`` or ``/resume`` request."""
         switch, self._session_switch = self._session_switch, None
         return switch
+
+    def _redraft_pending(self) -> None:
+        """Restore a queued steer into the editor when the turn is stopped."""
+        if self._pending_submit is not None:
+            text, self._pending_submit = self._pending_submit, None
+            self._input_draft = Document(text, cursor_position=len(text))
 
     # --- input ----------------------------------------------------------
 
@@ -299,6 +307,8 @@ class CLIFrontend:
         return terminal_input._list_sessions(self)
 
     async def read_input(self) -> str | UserInput | None:
+        if self._exit_after_turn:
+            return None
         if self._pending_status is not None:
             from lingcore.io._cli.status import show_status
 

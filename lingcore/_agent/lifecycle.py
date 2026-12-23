@@ -105,7 +105,7 @@ def finalize_cancelled_turn(
         self._trace_status = "cancelled"
         self._clear_turn_state()
         self._finish_turn_stats()
-        return TurnCancelled(reason="steered · completed work kept")
+        return TurnCancelled(reason="steered · completed work kept", steered=True)
     try:
         self._rollback_turn()
     except Exception as exc:
