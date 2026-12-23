@@ -51,6 +51,7 @@ class TelegramMessage:
     document: TelegramFile | None = None
     media_group_id: str | None = None
     unsupported_media: str | None = None
+    message_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -17,6 +17,7 @@ from lingcore.errors import ConfigError, LingCoreError, SessionBusyError, ToolEr
 from lingcore.events import AgentEvent, Error, Final, PluginNotice, TurnCancelled
 from lingcore.integrations._background import bind_background, close_background
 from lingcore.integrations._profiles import end_store, linked_profile
+from lingcore.integrations._receipts import acknowledge
 from lingcore.integrations.telegram import _commands, _delivery
 from lingcore.integrations.telegram._commands import _RESERVED_COMMANDS
 from lingcore.integrations.telegram._profiles import scoped_profile
@@ -185,11 +186,10 @@ class TelegramBridge:
             return
         await self._spawn_turn(
             runtime,
-            text=message.text,
+            message=message,
             attachment=attachment,
             attachment_limit=attachment_limit,
             sender=sender,
-            chat_id=message.chat_id,
         )
 
     async def handle_callback(
@@ -320,11 +320,10 @@ class TelegramBridge:
         self,
         runtime: TelegramUserRuntime,
         *,
-        text: str,
+        message: TelegramMessage,
         attachment: TelegramFile | None,
         attachment_limit: int,
         sender: TelegramSender,
-        chat_id: int,
     ) -> None:
         async with runtime.lock:
             active = self._user_tasks.get(runtime.user_id)
@@ -332,18 +331,17 @@ class TelegramBridge:
                 runtime.agent.background.paused = False
             if active is not None and not active.done():
                 await sender.send_message(
-                    chat_id,
+                    message.chat_id,
                     "A turn is already running. Use /stop before sending another.",
                 )
                 return
             task = asyncio.create_task(
                 self._run_turn(
                     runtime,
-                    text=text,
+                    message=message,
                     attachment=attachment,
                     attachment_limit=attachment_limit,
                     sender=sender,
-                    chat_id=chat_id,
                 ),
                 name=f"lingcore-telegram-{runtime.user_id}",
             )
@@ -359,12 +357,12 @@ class TelegramBridge:
         self,
         runtime: TelegramUserRuntime,
         *,
-        text: str,
+        message: TelegramMessage,
         attachment: TelegramFile | None,
         attachment_limit: int,
         sender: TelegramSender,
-        chat_id: int,
     ) -> None:
+        text, chat_id = message.text, message.chat_id
         attachments = []
         if attachment is not None:
             try:
@@ -402,6 +400,7 @@ class TelegramBridge:
             chat_id,
             edit_interval=self.config.stream_edit_interval,
         )
+        acknowledge(sender, message, self._tasks)
         runtime.renderer = renderer
         delivery_warning_sent = False
         try:

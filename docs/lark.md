@@ -18,6 +18,10 @@ for the connection setup and domain selection.
    `im:resource`. The platform documents these in its
    [messaging APIs](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1)
    and [bot permissions](https://open.feishu.cn/document/develop-robots/add-bot-to-external-group?lang=zh-CN).
+   To show a check mark on accepted messages, also grant
+   [`im:message.reactions:write_only`](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message-reaction/create).
+   The bot adds the reaction once a turn starts and its attachments pass
+   validation. Replies still work when reactions are unavailable.
 3. Under Events & Callbacks, select **Use long connection to receive events**
    and subscribe to **Receive message v2.0** (`im.message.receive_v1`).
    Start LingCore with the credentials below if the console requires an active

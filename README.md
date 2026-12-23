@@ -327,6 +327,10 @@ trusted reverse proxy:
 lingcore telegram --profile /path/to/profile --telegram-mode webhook
 ```
 
+Where reactions are available, the bot marks the original message with 👀
+once it has accepted the turn and validated any attachment. The reply or
+command result follows separately. Missing reactions never trigger a resend.
+
 Telegram accepts text/captions with one photo or document (5 MiB image and
 10 MiB file limits). Albums, voice, video, stickers, and other media are
 rejected. Streaming output is plain text; tool activity shows tool names and

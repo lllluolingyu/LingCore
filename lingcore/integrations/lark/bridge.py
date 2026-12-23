@@ -19,6 +19,7 @@ from lingcore.errors import ConfigError, SessionBusyError, SessionError, ToolErr
 from lingcore.events import AgentEvent, Error, Final, TurnCancelled
 from lingcore.integrations._background import bind_background, close_background
 from lingcore.integrations._profiles import end_store, linked_profile, scoped_profile
+from lingcore.integrations._receipts import acknowledge
 from lingcore.integrations.lark.config import LarkConfig
 from lingcore.integrations.lark.confirmations import Confirmations
 from lingcore.integrations.lark.protocol import LarkMessage, LarkSender
@@ -393,6 +394,7 @@ class LarkBridge:
                         raise ToolError("unsupported image format")
                     name = "image" + suffix
                 incoming.attachments.append(attachment_from_bytes(data, name=name))
+            acknowledge(self.sender, message, self._tasks)
             async with aclosing(runtime.agent.run(incoming)) as turn:
                 async for event in turn:
                     if isinstance(event, Final | Error):
@@ -471,8 +473,8 @@ class LarkBridge:
             self.confirmations.deny()
             for runtime in self._runtimes.values():
                 runtime.agent.cancel_turn()
-                if runtime.task is not None and not runtime.task.done():
-                    runtime.task.cancel()
+            for task in self._tasks:
+                task.cancel()
             await asyncio.gather(*self._tasks, return_exceptions=True)
             try:
                 for runtime in self._runtimes.values():

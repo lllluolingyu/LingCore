@@ -40,6 +40,9 @@ class SDKSender:
         self.channel = channel
         self._statuses: dict[str, tuple[str, float]] = {}
 
+    async def acknowledge(self, message: LarkMessage) -> None:
+        self._check(await self.channel.add_reaction(message.message_id, "CheckMark"))
+
     async def send_status(self, message: LarkMessage, text: str) -> None:
         previous = self._statuses.get(message.message_id)
         if previous and time.monotonic() - previous[1] < 1:

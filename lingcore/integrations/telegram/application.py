@@ -112,6 +112,12 @@ class PTBSender(TelegramSender):
     def __init__(self, bot: "Bot") -> None:
         self.bot = bot
 
+    async def acknowledge(self, message: TelegramMessage) -> None:
+        if message.message_id is not None:
+            await self.bot.set_message_reaction(
+                chat_id=message.chat_id, message_id=message.message_id, reaction="👀"
+            )
+
     async def send_message(
         self,
         chat_id: int,
@@ -286,6 +292,7 @@ def _normalize_message(update: Any) -> TelegramMessage | None:
         document=document,
         media_group_id=getattr(message, "media_group_id", None),
         unsupported_media=unsupported,
+        message_id=getattr(message, "message_id", None),
     )
 
 
