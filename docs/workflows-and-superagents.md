@@ -96,7 +96,8 @@ session-wide allow rule. Background confirmation requires a frontend that opts i
 Lark, Telegram and LingChat support idle confirmations and run completion delivery;
 the CLI declines worker confirmations while a run is in the background.
 
-Session schema 4 stores runs, node attempts, worker lineage and usage. Stop/Edit
+The [session store](sessions.md) records runs, node attempts, worker lineage
+and usage in tables introduced in schema v4. Stop/Edit
 cancels affected work and detaches its run without deleting it. Forks do not copy
 runs; an inherited run reference is readable but cannot be resumed from the fork.
 Worker sessions are hidden from the ordinary session list. Startup marks orphaned
@@ -123,12 +124,84 @@ prompts. Plugins without hooks do not globally disable reuse; hooks with undecla
 dependencies remain conservatively non-reusable. Artifact retention and verification
 stream bounded chunks off the event loop.
 
-Declarative workflows support bounded `agent`, `map`, `parallel`, `loop`, `keep`,
-`transform`, `log`, and one level of named child workflows. `${path}` performs
-lookup only. Static validation checks worker bounds, forward references, nesting,
-result schemas and model aliases before launching anything. See the complete
-[review example](../profiles/coding/workflows/review-changes.yaml) and
-[grammar/design](design/workflows-and-superagent.md).
+## Write a workflow
+
+Save named YAML workflows under `<profile>/workflows/` or set `workflows.dir`
+to another profile-relative directory. The following example uses the
+[explorer role](../profiles/coding/roles/explorer.yaml) from the coding
+profile. Save it as `workflows/trace.yaml` inside a copy of that profile.
+
+```yaml
+name: trace
+description: Trace one feature through source files and tests.
+inputs:
+  type: object
+  required: [topic]
+  properties:
+    topic: {type: string, maxLength: 200}
+limits:
+  max_agents: 2
+steps:
+  - id: traces
+    map:
+      over: [implementation, tests]
+      as: area
+      stages:
+        - agent:
+            role: explorer
+            prompt: "Trace ${inputs.topic} in the ${area}. Cite file paths."
+result: ${traces}
+```
+
+After setting the workspace, check the profile and run the workflow.
+
+```sh
+lingcore doctor -p ./my-coding
+lingcore run start trace -p ./my-coding --args '{"topic":"steering"}'
+```
+
+### Steps and data
+
+Each step has one operation and optional `id`, `phase` and `when` fields.
+Give steps unique IDs to refer to earlier results. Declare phase titles
+under `phases`. A false `when` returns null. The final `result` defaults
+to the last step’s value.
+
+`${path}` looks up a value by name, field or list index. Use `${inputs.topic}`,
+`${request}`, `${prev}` or `${traces[0]}`. A standalone reference preserves
+the value’s type. Embedded references substitute text, encoding non-string
+values as JSON. There is no expression evaluation. The budget exposes
+`remaining_tokens` and `agents_left`.
+
+| Operation | Behavior |
+| --- | --- |
+| `agent` | Give a worker a `prompt` and optional `role`, `label`, `model` alias, `tools`, `workspace` and `output` schema. `repeat` runs 1–5 copies. |
+| `map` | Run `stages` for each item in `over`. `as` names the item and `index` is zero-based. A null stage drops the item. The output keeps input order. |
+| `parallel` | Run independent steps with distinct IDs and return an object keyed by those IDs. |
+| `loop` | Run `steps` for up to `max_rounds`, collecting `collect.from` into `acc`. Optional controls include `dedupe_by` and stopping rules for dry rounds, count or remaining budget. |
+| `keep` | Return `value` when the `if` predicate holds, otherwise null. |
+| `transform` | Apply one of `flatten`, `count`, `take`, `filter`, `pick` or `dedupe`. |
+| `log` | Emit progress and retain the previous result. |
+| `workflow` | Invoke a named child with optional `args`. Only one level of child workflows is allowed. |
+
+Predicates support `nonempty`, `equals`, `count_at_least`, `votes` and
+`not`. Use `schemas` to name bounded [result schemas](../lingcore/delegation/schema.py)
+or specify one inline in `agent.output`. The
+[review example](../profiles/coding/workflows/review-changes.yaml) shows
+structured findings, voting and conditional reporting.
+
+### Validation and limits
+
+The [validator](../lingcore/workflows/spec.py) checks references, schemas,
+roles, model aliases and the maximum worker count before execution.
+A workflow can only tighten the profile’s limits. The expanded workflow
+allows at most 64 steps with up to four levels of step nesting. A map
+defaults to 100 items. Use `max_items` or a bounded input schema to make
+the worker count predictable. Repeated calls and every possible retry
+count toward the bound. Only `retry_on: [provider_transient]` is supported,
+with up to two retries. Workers that can cause side effects cannot retry.
+
+### Plugin workflows
 
 Plugins may declare a `workflows` directory containing YAML or trusted Python
 workflows. Python modules execute only for explicitly enabled plugins. Import
@@ -234,3 +307,5 @@ A server started with authentication disabled cannot use these endpoints.
 Tests use scripted models, SDK event doubles, and mocked HTTP responses. Real
 provider credentials, channel credentials and a functioning sandbox are needed
 for deployment; the test suite does not send messages to live services.
+
+[Documentation index](README.md)

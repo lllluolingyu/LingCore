@@ -34,7 +34,7 @@ sessions:
 Set the three environment variables in your shell or a private `.env` beside
 the profile. Credentials never belong in suites, cases, or locks. Select
 `backend: openai-responses` for the native Responses API; `openai` uses Chat
-Completions. See the [backend configuration](../README.md#native-openai-responses).
+Completions. See the [backend configuration](providers.md#native-openai-responses).
 
 `case.yaml` contains the task and evaluator-only assertions:
 
@@ -113,7 +113,7 @@ tools require an explicitly configured sandbox.
 
 ## Run, lock, and resume
 
-For quick development, run the suite directly:
+For quick development, run the suite directly.
 
 ```sh
 lingcore eval run my-eval/suite.yaml --output my-eval/jobs
@@ -121,14 +121,22 @@ lingcore eval run my-eval/suite.yaml --output my-eval/jobs
 
 Direct native runs remain unlocked development evaluations. They can be
 regraded but cannot resume. Set `source.lock.required: true` to require a lock.
-Resolve and validate are offline and need no provider credentials:
+Resolve and validate work offline without provider credentials. The final
+command runs the locked evaluation and can incur model charges.
 
 ```sh
 lingcore eval resolve my-eval/suite.yaml --lock my-eval/suite.lock.json
 lingcore eval validate --lock my-eval/suite.lock.json
 lingcore eval run --lock my-eval/suite.lock.json --output my-eval/jobs
-lingcore eval resume my-eval/jobs/<job-id>
-lingcore eval report my-eval/jobs/<job-id>
+```
+
+Set `job` to the directory printed by the run. Use `resume` for an
+interrupted job or go straight to `report` for a completed one.
+
+```sh
+job=my-eval/jobs/JOB_ID
+lingcore eval resume "$job"
+lingcore eval report "$job"
 ```
 
 A lock pins ordered cases, effective prompts/tool schemas, profile/model,
@@ -178,13 +186,15 @@ infrastructure retry allowance. Changing a locked model still needs a new lock.
 
 ## Traces, evidence, and regrading
 
-Tracing is opt-in through a profile's `tracing` settings; evaluation suites
+Enable tracing through a profile's `tracing` settings. Evaluation suites
 declare their own trace policy. Metadata capture is separate from bounded
 redacted conversation/tool content. The append-only journal records lifecycle
-spans and usage for each request. Inspect an execution with:
+spans and usage for each request. Use the job path from the
+[run](#run-lock-and-resume) and choose an ID from its `executions/` directory.
 
 ```sh
-lingcore trace show my-eval/jobs/<job-id>/executions/<execution-id>/trace
+execution=EXECUTION_ID
+lingcore trace show "$job/executions/$execution/trace"
 ```
 
 A failed/cancelled request may have billed usage without a committed assistant
@@ -204,9 +214,9 @@ by their grade-set ID.
 V1 reports remain readable, but V1 jobs cannot resume or regrade.
 
 ```sh
-lingcore eval regrade my-eval/jobs/<job-id>
-lingcore eval report my-eval/jobs/<job-id> --grades latest
-lingcore eval report my-eval/jobs/<job-id> --grades original
+lingcore eval regrade "$job"
+lingcore eval report "$job" --grades latest
+lingcore eval report "$job" --grades original
 ```
 
 Native regrading reads saved evidence without agents, tools, or provider calls.
@@ -224,12 +234,15 @@ propagates after finalization, cleanup, and best-effort result persistence.
 ## Compare jobs
 
 Resolve a separate lock for each changed candidate, keeping case inputs,
-repetitions, execution/trace policy, and grader identities compatible:
+repetitions, execution/trace policy, and grader identities compatible.
+Set `baseline` and `candidate` to the two job directories.
 
 ```sh
-lingcore eval compare my-eval/jobs/<baseline> my-eval/jobs/<candidate> \
+baseline=my-eval/jobs/BASELINE_ID
+candidate=my-eval/jobs/CANDIDATE_ID
+lingcore eval compare "$baseline" "$candidate" \
   --output my-eval/comparison.json
-lingcore eval compare my-eval/jobs/<baseline> my-eval/jobs/<candidate> \
+lingcore eval compare "$baseline" "$candidate" \
   --baseline-grades latest --candidate-grades latest
 ```
 
@@ -376,3 +389,30 @@ uv run pytest tests/test_evaluation.py tests/test_regression_suite.py -q
 LINGCORE_HARBOR_E2E=1 LINGCORE_HARBOR_BRIDGE=/path/to/lingcore-harbor-bridge \
   uv run pytest tests/test_harbor_e2e.py -q
 ```
+
+### Daily recall checks
+
+Use the offline [episode retrieval tests](../tests/test_episode_recall.py)
+to compare literal search and linked task lookup. The [calendar tests](../tests/test_episode_calendar.py)
+cover recurring meetings and detached links. [Conversation recall tests](../tests/test_daily_recall.py)
+cover visibility across sessions.
+
+```sh
+uv run pytest -q tests/test_episodes.py tests/test_episode_recall.py tests/test_episode_calendar.py tests/test_daily_recall.py
+```
+
+Two optional scripts test model behavior on synthetic data. They send
+the bundled prompt and example records to DeepSeek and incur provider
+usage. Run them separately from pytest only when you intend to use the
+live provider.
+
+```sh
+uv run python -m tests.manual_episode_recall --live
+uv run python -m tests.manual_calendar_recall --live
+```
+
+Review tool selection, retrieved reasons and answer accuracy separately.
+A correct reason can still accompany an unsupported claim about the
+current task or meeting status.
+
+[Documentation index](README.md)

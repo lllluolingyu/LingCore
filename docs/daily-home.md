@@ -1,66 +1,91 @@
 # Daily home
 
-Run one home process on the machine that holds the profile. It owns the scheduler,
-local console connections and any chat transports you enable. A private Unix
-socket and a profile lock allow several local console sessions and one service.
-For an installed wheel, initialize a writable daily profile first and pass its
-directory to each command.
+The [Daily profile](../profiles/daily/config.yaml) can plan your day,
+manage a calendar and recall earlier decisions. Start a single conversation
+with `lingcore -p profiles/daily`. Run the Home service for [scheduled
+work](#automation), a local inbox or connected chat accounts.
+
+## Start Home
+
+Configure [the model](providers.md) in the profile’s private `.env`
+using [the example](../profiles/daily/.env.example). Daily uses DeepSeek
+by default. For search, time zones and calendar options, see
+[Daily plugins](daily-plugins.md). In a checkout, prefix each command
+with `uv run`. With an [installed wheel](getting-started.md#from-an-installed-wheel),
+initialize a writable Daily profile and substitute its path below.
 
 ```sh
+lingcore doctor -p profiles/daily
 lingcore home serve -p profiles/daily
+```
+
+Leave the service running. From a second terminal, open a conversation
+and try [`/today`](#daily-commands). Type `/exit` to return to the shell
+and check your local inbox.
+
+```sh
 lingcore home chat -p profiles/daily
 lingcore home inbox -p profiles/daily
 ```
 
-Run the first command under your usual service manager for continuous operation.
-LingChat can host the same service and a browser end in one process with
-`lingchat --home -p profiles/daily`. If home already runs elsewhere on this
-host, use `lingchat -p profiles/daily` alongside it. LingChat and AgentGUI
-display the owner's local notifications in **Home inbox** when authentication
-is enabled. The unread badge updates even while the panel is closed. Mark
-one or all items read, clear the list, or choose **Follow up** to append a
-quoted notification to the current draft. Review it before sending. Clearing
-the list preserves delivery receipts. AgentGUI can also
-start a new chat from a copy of a native home conversation.
-Long profile paths use a short socket address under the account-private
-`/tmp/lingcore-<uid>/` directory. The service lock stays under
-`.lingcore/home/` in the profile. The console locates the service automatically.
-Use `lingcore home chat --principal NAME -p profiles/daily` to select a
-configured principal for the connection. The default is `owner`.
-The console supports profile commands such as `/today`, fresh approvals,
-`/sessions`, `/new`, `/resume PREFIX`, `/fork PREFIX`, `/status`, `/compact` and `/exit`.
-`/status` shows the model, context budget and latest measured prompt cache hit
-rate without calling the model. Press **Esc** to return to the console, or use
-**↑** and **↓** to scroll on a small screen. Piped sessions receive plain text.
-`/compact` requests a summary of older messages
-while keeping the current task and the stored transcript. Summary calls may
-incur usage charges. Both commands are available in all profiles.
-On an interactive terminal, use `/help` to list commands. Enter or a click on
-a suggestion runs argument-free commands like `/status` immediately. Use Tab
-to complete without running, and Shift/Alt-Enter or Ctrl-J to add a line.
-Ctrl-C stops a running
-turn, including a pending approval, and returns to the same session.
-Use `@path` to complete and attach local files. The interactive client renders
-Markdown and displays reported token usage. Only `y` or `yes` approves a
-request. Empty answers decline it. Piped input and basic terminals keep
-the line-oriented interface and treat file references as text.
+Run one service per profile on the machine holding its data. Use a
+service manager for continuous operation. Clients find the service through
+a private Unix socket. The lock lives under `.lingcore/home/` in the
+profile. Long profile paths use a shorter socket address in the
+account-private `/tmp/lingcore-<uid>/` directory.
 
-`inbox` shows the owner's last 100 local notifications. Use
-`inbox --principal NAME` to inspect another configured principal's local inbox
-from the service account. To receive messages on a phone,
-configure a private route and start the corresponding transport inside home.
+### Use the console
+
+Home opens as `owner` by default. A [principal](#link-ends-and-choose-delivery)
+is a named user with a workspace, calendar, inbox and saved conversations.
+Pass `--principal NAME` to `home chat` or `home inbox` to select another
+configured user from the service account. The inbox lists the last 100
+local notifications.
+
+- Use `/help` for commands. Switch conversations with `/sessions`, `/new`
+  or `/resume PREFIX`. Use `/fork PREFIX` to continue an independent copy.
+- [`/status` and `/compact`](coding-cli.md#inspect-and-compact-context)
+  show the context budget and summarize older messages. Only compaction
+  can incur model charges. Use the arrow keys to scroll and Esc to close
+  the status panel.
+- Press Enter or click a suggestion to run an argument-free command.
+  Tab completes it. Shift+Enter, Alt+Enter and Ctrl-J insert a new line.
+  Use `@path` to attach a file. Basic terminals and pipes use plain text
+  and treat file references literally.
+- Type `y` or `yes` to approve a request. An empty reply declines it.
+  Ctrl-C stops a turn or pending approval and returns to the same session.
+  Interactive replies include Markdown and reported token usage.
+
+### Open the web inbox
+
+[LingChat](https://github.com/lllluolingyu/LingChat) can run both the
+service and web app with `lingchat --home -p profiles/daily`. If Home
+already runs on the same host, use `lingchat -p profiles/daily`.
+
+With authentication enabled, LingChat and AgentGUI show the owner’s
+notifications in **Home inbox**. The unread count updates while the
+inbox is closed. Mark one or all items read, clear the list or select
+**Follow up** to quote a notification in the draft. Clearing the list
+preserves delivery receipts. AgentGUI can also start a new chat from a
+copy of a Home conversation.
+
+### Connect chat accounts
+
+Set up [Lark](lark.md) or [Telegram](telegram.md), including credentials
+and the inbound allowlist. [Link each account](#link-ends-and-choose-delivery)
+and choose a private delivery route. Stop standalone bridges for the
+same bots, then restart Home with the desired channels.
 
 ```sh
-lingcore home serve -p profiles/daily --lark-config profiles/daily/lark.yaml --telegram-config profiles/daily/telegram.yaml
+lingcore home serve -p profiles/daily \
+  --lark-config profiles/daily/lark.yaml \
+  --telegram-config profiles/daily/telegram.yaml
 ```
 
-Explicit channel config paths are relative to the working directory.
-Set up each desired channel using the repository's `lark.yaml.example` or
-`telegram.yaml.example`, its credentials and its inbound allowlist.
-Home uses Telegram polling and the Lark SDK
-WebSocket connection. Stop any standalone bridge for the same bot before
-starting its home transport. The existing standalone CLI and bridges also
-understand principal storage. The scheduler runs in `home serve`.
+Use only the flags for channels you configured. Explicit paths resolve
+from the working directory. Home uses Telegram polling and the Lark SDK
+WebSocket connection. The standalone CLI and bridges also understand
+principal storage. The scheduler runs in Home.
 
 ## Upgrade a Daily copy
 
@@ -184,6 +209,12 @@ store and selection are retained. Review any old notes or events you want to
 bring across. Home does not merge divergent histories.
 
 ## What persists
+
+Use live tasks and calendar entries to check what is open or scheduled.
+A saved reason can explain a decision, but an event ending does not show
+that someone attended it, and a task being completed does not verify an
+external outcome. See the [recall checks](evaluation.md#daily-recall-checks)
+for how to test that distinction.
 
 - Keep lasting facts and preferences in `memory.md`. Daily asks before
   writing. A change shows the old and proposed text and pin status. A
@@ -426,3 +457,5 @@ a stable deduplication key per part. Telegram can
 duplicate a message if the process dies after Telegram accepts it but before
 the local acknowledgement commits. An interrupted model attempt leaves a
 notice and is not billed again automatically.
+
+[Documentation index](README.md)

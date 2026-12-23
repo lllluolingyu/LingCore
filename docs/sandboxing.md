@@ -19,15 +19,36 @@ explicitly selects the host runner for foreground `run_shell` calls and
 skips routine command approval. Ask, Edit and Auto keep the configured
 runner. Switching back restores the original policy.
 
+## Command approval and timeouts
+
+The coding and frontend profiles set `require_confirmation: true` with
+an empty `allow_patterns` list. In Edit mode this asks before each command
+unless you allow a reusable prefix for the session. Ask requires a fresh
+decision every time. [Auto review](coding-cli.md#auto-review-costs-and-caching)
+handles commands that would otherwise prompt.
+
+A one-token pattern such as `ls` matches only that bare command. A
+multi-token pattern such as `uv run pytest` also accepts **any trailing
+arguments**. Review the implications before approving a prefix. Shell
+operators, redirects, substitutions, grouping and newlines make a command
+ineligible for an allowlist match. Process tools maintain their own list.
+
+A command can request a timeout up to `max_timeout`, which defaults to
+`timeout` if omitted. On timeout or Stop the runner kills and reaps the
+process group or removes the container. Output continues draining after
+`max_capture_bytes` to prevent blocked pipes. The retained output can be
+[staged in the workspace](workspace-tools.md#large-results).
+
 ## Bubblewrap (Linux)
 
 The bundled `coding` profile uses this configuration (`frontend` differs only
-in a longer `timeout` and a 1 GiB `tmpfs_mb`):
+in a 180-second default timeout and a 1 GiB `tmpfs_mb`).
 
 ```yaml
 tool_options:
   run_shell:
-    timeout: 60
+    timeout: 120
+    max_timeout: 1800
     require_confirmation: true
     allow_patterns: []
     sandbox:
@@ -63,9 +84,9 @@ command the host network namespace, including host loopback and private
 services. It does not apply the public-address checks used by `fetch_url` or an
 egress allowlist. OCI networking is likewise all-or-nothing at this layer:
 `false` selects no network and `true` leaves the runtime's normal networking in
-place. The bundled `process` plugin can bridge one declared port of a
-background process to the agent's browser while `network: false` stays in
-effect (see [plugins.md](plugins.md#bundled-process-plugin)).
+place. The bundled `process` plugin’s [port bridge](frontend.md#port-bridge)
+lets the agent’s browser reach one declared server port while keeping
+`network: false`.
 
 Tools installed outside `/usr` must be explicitly mounted. The mount target is
 visible read-only:
@@ -215,3 +236,5 @@ LingCore. The runner does not currently offer fine-grained egress allowlists,
 GPU/device passthrough, an interactive TTY, or per-mount writable quotas. Add
 explicit read-only mounts and passed environment variables sparingly: each
 expands what untrusted code can observe.
+
+[Documentation index](README.md)

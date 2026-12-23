@@ -81,7 +81,7 @@ Notable user-facing changes to LingCore are documented here. The project uses
 - `lingcore home chat` supports principal selection, stopping a turn,
   interactive attachments, completion, Markdown and token usage.
 
-- [Persistent WebSocket requests](README.md#websockets-and-session-routing)
+- [Persistent WebSocket requests](docs/providers.md#websockets-and-session-routing)
   for OpenAI Responses and Sign in with ChatGPT, with HTTP fallback when
   the endpoint declines the upgrade. All LLM backends can send a stable
   `x-session-id` header. The bundled `coding` profile enables both features.
@@ -223,7 +223,7 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ### Added
 
-- [Sign in with ChatGPT](README.md#sign-in-with-chatgpt-for-open-source-use)
+- [Sign in with ChatGPT](docs/providers.md#sign-in-with-chatgpt-for-open-source-use)
   is available through `llm.backend: openai-siwc`. Use `lingcore siwc login`
   to connect an account and `lingcore siwc models` to list available models.
   Switch registrations with `lingcore siwc accounts --select <client-id>`

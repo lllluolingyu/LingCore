@@ -10,6 +10,38 @@ uv run lingcore -p profiles/coding -w . --mode ask
 Ask for a plan, then enter `/mode edit` and send the next instruction.
 Use `/mode` alone for a chooser. The banner and status bar show the mode.
 
+## Commands and editing
+
+Press **Enter** to send. Use **Shift+Enter**, **Alt+Enter**, **Ctrl-J** or
+`\` followed by **Enter** for a new line. The arrow keys move between
+lines and then through your input history. Type `@path` to [attach a
+file](workspace-tools.md#attachments). Quote paths containing spaces, as
+in `@"notes for review.txt"`.
+
+Type `/` for suggestions. Select with the arrow keys and **Enter**, click
+in a mouse-capable terminal or send a unique prefix such as `/sta`.
+Commands with arguments leave the editor open for you to finish.
+**Tab** completes a command or path without running it.
+
+| Command | Effect |
+|---|---|
+| `/new` | start a fresh session |
+| `/sessions` | list workspace conversations across profiles |
+| `/resume [id]` | choose a conversation or enter a unique id prefix |
+| `/rewind` | choose a prompt, then restore chat, file edits or both |
+| `/mode [name]` | choose Ask, Edit, Auto or Full_access |
+| `/plan` | enter Ask mode when the profile has no `/plan` command |
+| `/usage` | token usage for the current session |
+| `/status` | show the model, context headroom, recent and session cache hit rates, and compaction history |
+| `/compact` | summarize older messages now, keeping the latest exchange when it fits |
+| `/workflows` | list workflow definitions and recent runs |
+| `/init [focus]` | inspect the environment and request approval to save a snapshot in the coding profile |
+| `/help` | list commands |
+| `/exit` | exit the CLI. Ctrl-D waits for the current turn to finish. |
+
+For additional commands, see the [profile templates](plugins.md#prompt-template-commands)
+and [workflows guide](workflows-and-superagents.md).
+
 ## Choose permissions
 
 | Mode | Tools and approvals |
@@ -150,3 +182,56 @@ They cannot silently become the target of `-c`.
 
 Close older frontends before upgrading. Opening a database migrates it to
 schema v5. Older versions that only understand earlier schemas will refuse it.
+
+## Inspect and compact context
+
+Send `/status` or `/compact` on its own. Both commands are available in
+every profile. Their command text and status output stay out of the
+conversation. `/status` runs locally.
+
+The meter marks the automatic compaction threshold and shows how many tokens
+or messages remain before reaching it. **Last input** uses the latest measured
+chat request. **Session average** divides all cached input tokens by all
+reported input tokens for this agent on the current branch, including summary
+requests. The compaction count includes both manual and automatic summaries.
+The latest entry shows when it ran and the context size before and after.
+In an interactive terminal, use **↑** and **↓** to scroll the status panel and
+press **Esc** to return to chat. Piped sessions print a plain text snapshot.
+
+`/compact` can make billed, tool-free summary requests even when automatic
+compaction is off. It skips histories too short to shrink. With session storage
+enabled, the full transcript stays available and resuming restores the summary.
+Compacting changes the prompt prefix, so cache hits can drop on the next request.
+See [context and sessions](sessions.md) for the configuration and storage
+limits.
+
+## Save an environment snapshot
+
+In the coding profile, `/init` inspects the OS, CPU/memory/disk resources,
+available toolchains and installed packages through the configured shell.
+An optional focus, such as `/init Python and GPU`, guides the inspection.
+The usual [command approval policy](#choose-permissions) applies. Use
+Edit mode to make the `world` tool available. Before saving, review
+the exact proposed text and destination. The snapshot becomes part of
+future system prompts. A missing confirmation handler, a denial or a
+cancellation prevents saving, even when the tool is always available.
+
+The default file is `<profile>/.lingcore/world.md`. The next model request
+sees the timestamped observations. Run `/init` again when the environment
+or workspace changes. Chat users and isolated executions get separate
+files. Set `tool_options.world.path` to use another location. Absolute paths
+require `allow_absolute_path: true`. The path cannot escape explicit
+execution state or target the authored `world.md`. Keep the runtime
+directory out of version control.
+
+The 64 KiB limit and no-follow reads apply to the mutable snapshot.
+Authored layers still support large files and operator-managed symlinks.
+Saves hold an advisory lock and reject stale approvals if another session
+changed the snapshot. Review and approve the updated text to try again.
+
+Older development versions wrote a managed section into the authored
+`world.md`. Check it for host-specific details before committing. New
+saves leave that section untouched. For locked evaluations, see the
+[profile-change migration](evaluation.md#run-lock-and-resume).
+
+[Documentation index](README.md)

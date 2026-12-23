@@ -1,0 +1,43 @@
+# LingCore documentation
+
+Start with [installation and your first session](getting-started.md).
+For an overview of the project, see the [repository README](../README.md).
+
+## Run an assistant
+
+| I want to… | Guide |
+| --- | --- |
+| Work on a repository, steer a turn or undo edits | [Coding CLI](coding-cli.md) |
+| Choose what commands can run and where | [CLI permissions](coding-cli.md#choose-permissions) and [shell sandboxes](sandboxing.md) |
+| Test a web app with a browser and development server | [Frontend development](frontend.md) |
+| Manage a calendar, tasks, memories and reminders | [Daily home](daily-home.md) |
+| Connect a bot | [Telegram](telegram.md) or [Lark and Feishu](lark.md) |
+| Look up Canvas coursework | [Teaching profile](skills.md#canvas-and-the-teaching-profile) |
+| Delegate tasks, run a workflow or operate a team service | [Workflows and superagents](workflows-and-superagents.md) |
+
+## Configure and extend
+
+- [Profiles](profiles.md) covers YAML, environment variables, prompt layers,
+  guardrails and optional output rewriting.
+- [Model providers](providers.md) covers Chat Completions, Responses, Sign
+  in with ChatGPT, Anthropic, local servers and request routing.
+- [Context and sessions](sessions.md) explains context limits, compaction,
+  SQLite history, forks and ownership.
+- [Workspace tools](workspace-tools.md) covers files, attachments, search,
+  Git and web access. [Knowledge retrieval](knowledge.md) covers local
+  corpora, indexing and optional semantic search.
+- [Tools and skills](skills.md) explains authorization, custom tools and
+  external coding assistants.
+- [Plugins](plugins.md) covers discovery, manifests, hooks, slash commands
+  and packaging. See also the [browser and process plugins](frontend.md)
+  and [search, clock and calendar plugins](daily-plugins.md).
+- [Tracing and evaluation](evaluation.md) covers native suites, evidence,
+  replaying grades, comparison and Harbor terminal tasks.
+
+## Contribute
+
+- [Development](development.md) covers setup, tests, checks and packaging.
+- [Architecture](architecture.md) follows a turn through the source tree.
+- [Runtime invariants](invariants.md) lists the numbered contracts cited by
+  the code and tests.
+- [Changelog](../CHANGELOG.md) records releases and upgrade notes.

@@ -14,7 +14,7 @@ for the connection setup and domain selection.
    bot capability.
 2. Grant `im:message:send_as_bot` to send replies, and
    `im:message.p2p_msg:readonly` to receive direct messages. For groups, also
-   grant `im:message.group_at_msg:readonly`; for images and files, grant
+   grant `im:message.group_at_msg:readonly`. Images and files need
    `im:resource`. The platform documents these in its
    [messaging APIs](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1)
    and [bot permissions](https://open.feishu.cn/document/develop-robots/add-bot-to-external-group?lang=zh-CN).
@@ -32,45 +32,44 @@ for the connection setup and domain selection.
 
 ## Install and run
 
-```bash
-pip install "lingcore[lark]"
-cp lark.yaml.example profiles/coding/lark.yaml
-```
+In a checkout, run `uv sync --extra lark` and prefix `lingcore` commands
+with `uv run`. For a packaged installation, run `pip install 'lingcore[lark]'`.
+`lingcore[feishu]` is an alias for the same optional dependency.
 
-For a source checkout, `uv sync --extra lark` installs the integration.
-`lingcore[feishu]` is an alias for the same optional dependency. The base
-package does not import or require the SDK.
+Copy the [example configuration](../lark.yaml.example) to `lark.yaml`
+beside your profile YAML. The commands below use `profiles/coding`.
+Substitute your own profile directory if you initialized a
+[writable copy](getting-started.md#from-an-installed-wheel).
 
-Put credentials in the selected profile's `.env`, alongside its existing
-model settings, or supply them through the process environment:
+Put credentials in the selected profile's `.env` alongside its existing
+model settings, or supply them through the process environment.
 
 ```dotenv
 LARK_APP_ID=cli_your_app_id
 LARK_APP_SECRET=your_app_secret
 ```
 
-`app_id_env` and `app_secret_env` name variables; they do not hold credentials.
+`app_id_env` and `app_secret_env` contain only variable names.
 Profile `.env` entries take precedence over process variables, including an
 explicitly empty entry. Diagnostics do not print secret values.
 
 In `lark.yaml`, set `domain: feishu` for Feishu or `domain: lark` for Lark,
 and replace the placeholder in `allowed_user_ids` with your app-scoped
 `open_id` (`ou_…`). An unlisted user can send a direct message to obtain this
-ID from the bot without creating an Agent; add it to the file and restart.
+ID from the bot without creating an Agent. Add it to the file and restart.
 Keep at least one entry in the allowlist, including during setup.
 
 ```bash
 lingcore doctor --profile profiles/coding \
   --lark-config profiles/coding/lark.yaml
 lingcore lark --profile profiles/coding
-# Equivalent command:
-lingcore feishu --profile profiles/coding
 ```
 
-Both commands read `<profile>/lark.yaml`. `--lark-config <path>` and
-`--feishu-config <path>` select another file. The configured `domain`, not the
-command alias, selects which service is used. `doctor` validates the channel
-configuration and required environment variables offline, without the SDK.
+`lingcore feishu` is an alias for `lingcore lark`. Both read
+`<profile>/lark.yaml` and use its `domain` setting to select the service.
+`--lark-config <path>` and `--feishu-config <path>` select another file.
+`doctor` validates configuration and required environment variables
+offline, even without the SDK.
 
 Groups are disabled unless their `chat_id` (`oc_…`) is in `allowed_chat_ids`.
 In an enabled group, the sender must also be in `allowed_user_ids` and must
@@ -141,3 +140,5 @@ the bot mention. The host needs HTTPS access to the selected API domain and
 WSS access to the WebSocket endpoint returned by that service. The
 [SDK reference](https://github.com/larksuite/channel-sdk-python/blob/main/docs/reference.md)
 describes its transport and send-result contracts.
+
+[Documentation index](README.md)
