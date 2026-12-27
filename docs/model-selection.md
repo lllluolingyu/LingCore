@@ -11,7 +11,7 @@ Set the selector in the `.env` next to the profile's `config.yaml`.
 Choose one of the aliases in that row. **Bold** marks the default.
 Each profile links to its environment template.
 
-This table describes **v0.8.2**. The **v0.8.1** templates
+This table describes **v0.8.2 and v0.8.3**. The **v0.8.1** templates
 for Frontend, Teaching and Team still use a single model. To add the
 picker to a copy of those templates, see [updating a profile](profiles.md#update-a-profile-copy).
 

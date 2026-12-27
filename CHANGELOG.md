@@ -5,6 +5,20 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-28
+
+### Added
+
+- Check [Daily Home](docs/daily-home.md#start-home) with
+  `lingcore home status -p profiles/daily`. Add `--json` for the owner lock,
+  scheduler freshness, database readability and notification counts.
+  The check leaves missing and older databases untouched.
+- Home hosts can wait for terminal turns and scheduled deliveries before
+  stopping. Deferred notifications remain queued for the next scan.
+- Hosts can check whether the chat store is readable without loading
+  conversation content. This release keeps the existing session and Home
+  schemas.
+
 ## [0.8.2] - 2026-12-28
 
 ### Added
@@ -1012,7 +1026,8 @@ Notable user-facing changes to LingCore are documented here. The project uses
 - The `v0.1.0` tag still reports `0.0.1` in both the package metadata and
   `lingcore.__version__`.
 
-[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.8.3...HEAD
+[0.8.3]: https://github.com/lllluolingyu/LingCore/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/lllluolingyu/LingCore/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/lllluolingyu/LingCore/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/lllluolingyu/LingCore/compare/v0.7.5...v0.8.0
