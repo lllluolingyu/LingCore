@@ -134,6 +134,11 @@ and [the plugin API](plugins.md).
   [Lark](../lingcore/integrations/lark/) isolate chat SDKs, conversation
   state and delivery from the agent. [`home/`](../lingcore/home/)
   coordinates Daily principals, the console, tasks, episodes and scheduling.
+  [Home status](../lingcore/home/status.py) reads scheduler progress and
+  queue counts. [Home activity](../lingcore/home/activity.py) lets a host
+  wait for console turns and deliveries before shutdown. LingChat owns
+  desktop service management and combines those checks with its live
+  connections and local model settings.
 - [`delegation/`](../lingcore/delegation/) handles roles, worker permissions,
   isolated workspaces, approval routing and retention.
   [`workflows/`](../lingcore/workflows/) validates definitions and manages

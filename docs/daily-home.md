@@ -30,6 +30,7 @@ and check your local inbox.
 ```sh
 lingcore home chat -p profiles/daily
 lingcore home inbox -p profiles/daily
+lingcore home status -p profiles/daily
 ```
 
 Run one service per profile on the machine holding its data. Use a
@@ -37,6 +38,21 @@ service manager for continuous operation. Clients find the service through
 a private Unix socket. The lock lives under `.lingcore/home/` in the
 profile. Long profile paths use a shorter socket address in the
 account-private `/tmp/lingcore-<uid>/` directory.
+
+For a browser and paired phone, the
+[LingChat Home service manager](https://github.com/lllluolingyu/LingChat/blob/main/docs/home-service.md)
+installs a per-user launchd agent on macOS or a systemd user unit on Linux.
+Use `lingchat service install -p profiles/daily` from this directory with
+your existing mobile settings. Stop the foreground Home first, or add
+`--no-start` and run `lingchat service start` after it exits. The terminal
+command `lingcore home chat` connects to the same scheduler.
+
+`lingcore home status -p profiles/daily --json` reads the owner lock,
+last scan and notification counts without starting Home or initializing a
+database. A scan is recent for the longer of 90 seconds or three configured
+ticks. The command exits with 0 for a running, current scheduler with
+no pending delivery failures, 1 for a problem and 2 for a configuration
+error. Use `lingchat service status` for relay, chat storage and model checks.
 
 ### Use the console
 

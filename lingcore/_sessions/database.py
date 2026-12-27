@@ -346,6 +346,18 @@ class SessionDatabase:
             cur = self._conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             return cur.rowcount > 0
 
+    def check_readable(self) -> bool:
+        """Check the live connection without interpreting any stored messages."""
+        with self._lock:
+            if self._closed or not self.db_path.is_file():
+                return False
+            try:
+                self._conn.execute("SELECT 1 FROM sessions LIMIT 1").fetchone()
+                self._conn.execute("SELECT 1 FROM messages LIMIT 1").fetchone()
+            except sqlite3.Error:
+                return False
+            return True
+
     def get(self, session_id: str) -> SessionMeta | None:
         with self._lock:
             row = self._conn.execute(

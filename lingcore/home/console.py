@@ -20,6 +20,7 @@ from lingcore.events import (
     ToolCallStarted,
     UsageReported,
 )
+from lingcore.home.activity import HomeActivity
 from lingcore.message import UserInput
 
 if TYPE_CHECKING:
@@ -53,12 +54,14 @@ async def conversation(
     *,
     llm: Any = None,
     control: _Control | None = None,
+    activity: HomeActivity | None = None,
 ) -> None:
     from lingcore.agent import Agent
     from lingcore.integrations._profiles import principal_profile
     from lingcore.sessions import open_store
 
     control = control or _Control()
+    activity = activity or HomeActivity()
     control.prompt = 1
     await emit(writer, "input", "You")
     first = await queue.get()
@@ -140,15 +143,21 @@ async def conversation(
             if expanded is not None and isinstance(frame, UserInput):
                 expanded.attachments = frame.attachments
             incoming = expanded or frame
-            await _respond(
-                agent,
-                incoming,
-                writer,
-                control.stopped,
-                streaming=profile.guardrail.policy == "noop",
-                report_usage=report_usage,
-                report_status=report_status,
-            )
+            with activity.admit() as admitted:
+                if not admitted:
+                    await emit(
+                        writer, "message", "Home is stopping. Reconnect and retry."
+                    )
+                    return
+                await _respond(
+                    agent,
+                    incoming,
+                    writer,
+                    control.stopped,
+                    streaming=profile.guardrail.policy == "noop",
+                    report_usage=report_usage,
+                    report_status=report_status,
+                )
     finally:
         try:
             if agent:
@@ -234,6 +243,7 @@ async def connection(
     writer: asyncio.StreamWriter,
     *,
     llm: Any = None,
+    activity: HomeActivity | None = None,
 ) -> None:
     queue: asyncio.Queue[str | UserInput | _Hello] = asyncio.Queue(maxsize=1)
     control = _Control()
@@ -264,7 +274,9 @@ async def connection(
     tasks = {
         asyncio.create_task(receive()),
         asyncio.create_task(
-            conversation(profile, queue, writer, llm=llm, control=control)
+            conversation(
+                profile, queue, writer, llm=llm, control=control, activity=activity
+            )
         ),
     }
     try:

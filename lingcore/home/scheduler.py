@@ -23,6 +23,7 @@ from lingcore.delegation.worker_run import owned_io
 from lingcore.errors import ToolError
 from lingcore.events import Error, Final
 from lingcore.execution import ExecutionBudget, ExecutionLimits
+from lingcore.home.activity import HomeActivity
 from lingcore.home.config import (
     FileCondition,
     OneTimeReminder,
@@ -112,6 +113,7 @@ class Scheduler:
         send: Send,
         *,
         llm_factory: Callable[[], Any] | None = None,
+        activity: HomeActivity | None = None,
     ) -> None:
         if profile.home is None:
             raise ValueError("profile needs home configuration")
@@ -119,6 +121,7 @@ class Scheduler:
         self.config = profile.home
         self.send = send
         self.llm_factory = llm_factory
+        self.activity = activity or HomeActivity()
         # Resolve once, at startup. A local replacement never inherits the
         # bundled reader's path or its permission to issue reminders.
         self.alarm_reader = None
@@ -405,7 +408,9 @@ class Scheduler:
 
         async def deliver_prompts(scoped: AgentProfile) -> None:
             try:
-                await self.deliver(scoped, person, clock, True, prompts=True)
+                with self.activity.admit(delivery=True) as admitted:
+                    if admitted:
+                        await self.deliver(scoped, person, clock, True, prompts=True)
             except Exception as exc:
                 _LOG.warning(
                     "Home prompt delivery failed for %s (%s)", name, type(exc).__name__
@@ -433,9 +438,10 @@ class Scheduler:
                     calendar_ok = await owned_io(
                         self.scan, scoped, person, once_at or clock()
                     )
-                    ready = await self.deliver(
-                        scoped, person, clock, calendar_ok, prompts=False
-                    )
+                    with self.activity.admit(delivery=True) as admitted:
+                        ready = admitted and await self.deliver(
+                            scoped, person, clock, calendar_ok, prompts=False
+                        )
                     if ready and (prompts is None or prompts.done()):
                         prompts = deliveries.create_task(deliver_prompts(scoped))
                 except Exception as exc:

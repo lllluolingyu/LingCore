@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import json
 import os
 import stat
 import sys
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lingcore.errors import ConfigError, LingCoreError
+from lingcore.home.activity import HomeActivity
 from lingcore.home.console import chat, connection
 from lingcore.paths import confined_directory
 from lingcore.profiles import initialize_state_directory
@@ -55,11 +57,11 @@ async def running_home(
     *,
     lark: str | None = None,
     telegram: str | None = None,
-) -> AsyncIterator[None]:
+) -> AsyncIterator[HomeActivity]:
     """Own the profile socket, scheduler and channel lifetimes as one service."""
     with reserve_home(profile, directory, lark=lark, telegram=telegram) as service:
-        async with service:
-            yield
+        async with service as activity:
+            yield activity
 
 
 @contextmanager
@@ -69,7 +71,7 @@ def reserve_home(
     *,
     lark: str | None = None,
     telegram: str | None = None,
-) -> Iterator[AbstractAsyncContextManager[None]]:
+) -> Iterator[AbstractAsyncContextManager[HomeActivity]]:
     """Claim the profile now and let its host run the service in its event loop."""
     from lingcore.home.config import validate_scheduled_commands
 
@@ -95,14 +97,17 @@ def reserve_home(
 @asynccontextmanager
 async def _run_reserved_home(
     profile: AgentProfile, directory: Path, lark: str | None, telegram: str | None
-) -> AsyncIterator[None]:
+) -> AsyncIterator[HomeActivity]:
     from lingcore.home.scheduler import Scheduler, Send
 
     assert profile.home is not None
+    activity = HomeActivity()
     clients: set[asyncio.Task[None]] = set()
 
     def accept(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        task = asyncio.create_task(connection(profile, reader, writer))
+        task = asyncio.create_task(
+            connection(profile, reader, writer, activity=activity)
+        )
         clients.add(task)
         task.add_done_callback(clients.discard)
 
@@ -195,9 +200,11 @@ async def _run_reserved_home(
                     and principal.notify.split(":")[0] not in routes
                 ):
                     raise ConfigError("enable the transport selected by home notify")
-            tasks.append(group.create_task(Scheduler(profile, send).run()))
+            tasks.append(
+                group.create_task(Scheduler(profile, send, activity=activity).run())
+            )
             try:
-                yield
+                yield activity
             finally:
                 for task in tasks:
                     task.cancel()
@@ -216,7 +223,10 @@ async def serve(
 
 def home_command(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="lingcore home")
-    parser.add_argument("action", choices=["serve", "chat", "inbox", "retry"])
+    parser.add_argument("action", choices=["serve", "chat", "inbox", "retry", "status"])
+    parser.add_argument(
+        "--json", action="store_true", help="Print machine-readable Home status"
+    )
     parser.add_argument("-p", "--profile", default="profiles/daily")
     parser.add_argument("--lark-config")
     parser.add_argument("--telegram-config")
@@ -224,6 +234,8 @@ def home_command(argv: list[str]) -> int:
         "--principal", help="select a principal for chat, inbox or retry"
     )
     args = parser.parse_args(argv)
+    if args.json and args.action != "status":
+        parser.error("--json applies only to status")
     from lingcore.config import AgentProfile
 
     try:
@@ -232,6 +244,20 @@ def home_command(argv: list[str]) -> int:
             raise ConfigError("profile has no home configuration")
         if args.principal and args.action not in {"chat", "inbox", "retry"}:
             raise ConfigError("--principal applies only to chat, inbox or retry")
+        if args.action == "status":
+            from lingcore.home.status import owner_health
+
+            report = owner_health(profile)
+            if args.json:
+                print(json.dumps(report))
+            else:
+                for key, value in report.items():
+                    label = key.replace("_", " ").capitalize()
+                    print(f"{label:<24} {value if value is not None else 'unknown'}")
+            return int(
+                report["scheduler"] != "healthy"
+                or bool(report["pending_after_failure"])
+            )
         root = Path(getattr(profile, "_source_dir"))
         with confined_directory(
             root, ".lingcore", create=True, permissions=0o700

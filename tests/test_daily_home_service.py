@@ -59,8 +59,8 @@ async def test_home_console_and_single_service_shutdown(tmp_path, monkeypatch):
     real_connection = service.connection
     llm = FakeLLMClient([ScriptedTurn(text="hello from home")])
 
-    async def connect(profile, reader, writer):
-        await real_connection(profile, reader, writer, llm=llm)
+    async def connect(profile, reader, writer, *, activity):
+        await real_connection(profile, reader, writer, llm=llm, activity=activity)
 
     monkeypatch.setattr(service, "connection", connect)
     directory = tmp_path / ("long-profile-" * 8) / "home"

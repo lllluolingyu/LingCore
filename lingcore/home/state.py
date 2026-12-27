@@ -95,7 +95,9 @@ def _enable_wal(conn: sqlite3.Connection) -> None:
 
 
 @contextmanager
-def database(ctx: ToolContext) -> Iterator[sqlite3.Connection]:
+def database(
+    ctx: ToolContext, *, read_only: bool = False
+) -> Iterator[sqlite3.Connection]:
     options = ctx.options.get("daily_state", {})
     path = Path(options.get("path", ".lingcore/daily.sqlite3"))
     if path.is_absolute():
@@ -108,7 +110,9 @@ def database(ctx: ToolContext) -> Iterator[sqlite3.Connection]:
     try:
         if path.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
             raise ToolError("daily state cannot be inside the installed package")
-        with profile_file_directory(path, ctx.profile_dir, create=True) as directory:
+        with profile_file_directory(
+            path, ctx.profile_dir, create=not read_only
+        ) as directory:
             target = directory.path / path.name
             for suffix in ("", "-wal", "-shm", "-journal"):
                 try:
@@ -119,6 +123,22 @@ def database(ctx: ToolContext) -> Iterator[sqlite3.Connection]:
                     raise ToolError(
                         "daily state requires regular files and cannot follow symlinks"
                     )
+            if read_only:
+                # Service diagnostics must never initialize or upgrade state.
+                directory.ensure_anchored()
+                with closing(
+                    sqlite3.connect(
+                        target.as_uri() + "?mode=ro",
+                        uri=True,
+                        timeout=min(BUSY_TIMEOUT, 1.0),
+                    )
+                ) as reader:
+                    if reader.execute("PRAGMA user_version").fetchone()[0] != 2:
+                        raise ToolError("unsupported daily state schema")
+                    reader.row_factory = sqlite3.Row
+                    reader.execute("BEGIN")
+                    yield reader
+                return
             try:
                 with directory.open_exclusive(path.name, mode=0o600):
                     pass
