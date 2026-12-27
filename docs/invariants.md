@@ -77,7 +77,10 @@ assistant/tool groups at the safe boundary. Suppress pending calls that
 have not started. Check steering around command preparation and pending
 Auto review. A steered `TurnCancelled` carries `steered=True`. The CLI
 submits the queued message on the next read. Ordinary Stop returns queued
-input to the editor as an unsent draft, including `/exit`. See
+input to the editor as an unsent draft, including `/exit`. A live socket
+host owns the queued instruction across disconnects. After the driver
+stops, finalize once and submit the instruction through normal admission.
+Reconnect must never resubmit it. See
 [steering](coding-cli.md#steer-while-the-agent-works).
 
 ## 4. Profile environment
@@ -93,7 +96,10 @@ Keep values out of exceptions, diagnostic output and object representations.
 Reject unknown profile fields. Preserve explicitly supported provider
 sampling options. [Doctor](getting-started.md#connect-a-model) checks
 names, sources and example coverage without creating runtime state,
-contacting model providers or importing plugin code.
+contacting model providers or importing plugin code. Inspecting model
+options must not refresh credentials or change the selection. A new
+destination for a saved chat needs explicit consent. Publish it under
+the session lease only after successful initialization.
 
 ## 5. Errors and retries
 

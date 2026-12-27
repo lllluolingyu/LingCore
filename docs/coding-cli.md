@@ -11,6 +11,10 @@ For DeepSeek, set `LINGCORE_CODING_BACKEND=deepseek` and supply
 uv run lingcore -p profiles/coding -w . --mode ask
 ```
 
+To choose a model for one new conversation, add `--model deepseek` or
+`--model gpt`. [Check the options](model-selection.md#check-all-choices-before-starting)
+before launching. Resumed chats use their saved selection.
+
 Ask for a plan, then enter `/mode edit` and send the next instruction.
 Use `/mode` alone for a chooser. The banner and status bar show the mode.
 

@@ -8,11 +8,12 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any
 
-from lingcore._agent.clients import Clients, ModelBinding, check_sign_in
+from lingcore._agent.clients import Clients, ModelBinding
 from lingcore.config import LLMCfg
 from lingcore.errors import ConfigError
 from lingcore.message import Message
 from lingcore.model_catalog import ModelChoice
+from lingcore.model_readiness import ModelStart, ModelUnavailable, check_model
 from lingcore.sessions import SessionContext
 
 if TYPE_CHECKING:
@@ -46,7 +47,14 @@ def _label(cfg: LLMCfg, choice: ModelChoice) -> str:
 
 
 class ModelSession:
-    def __init__(self, clients: Clients, saved: dict[str, Any] | None) -> None:
+    def __init__(
+        self,
+        clients: Clients,
+        saved: dict[str, Any] | None,
+        *,
+        start: ModelStart | None = None,
+        history: bool = False,
+    ) -> None:
         self.clients = clients
         profile = clients.profile
         self.catalog = profile._model_catalog
@@ -59,28 +67,62 @@ class ModelSession:
             self.choice = ModelChoice(
                 cat.default, cfg.model, cfg.backend, cat.effort, cat.efforts
             )
+        previous = self.choice.name
         if saved is not None:
-            name, efforts = saved.get("name"), saved.get("efforts")
+            saved_name, efforts = saved.get("name"), saved.get("efforts")
             if (
                 self.catalog is None
-                or not isinstance(name, str)
+                or not isinstance(saved_name, str)
                 or not isinstance(efforts, dict)
                 or not all(isinstance(e, str) for e in efforts.values())
             ):
                 raise ConfigError(
                     "Saved model selection is unavailable in this profile"
                 )
+            previous = saved_name
             self.efforts = {
                 k: v for k, v in efforts.items() if k in self.catalog.options
             }
-            cfg, self.choice = self.catalog.resolve(
-                profile, name, self.efforts.get(name)
-            )
-            if saved.get("scope") != scope(cfg):
-                raise ConfigError(
-                    "Saved model destination changed. Restore its definition or start a new session."
-                )
             self.legacy_scope = str(saved.get("legacy", ""))
+        requested = start.name if start is not None else None
+        if requested is not None:
+            if clients.injected is not None or self.catalog is None:
+                raise ConfigError("The model is fixed for this session")
+            if requested not in self.catalog.options:
+                raise ConfigError("Model is not enabled by this profile")
+            if (
+                history
+                and requested != previous
+                and (start is None or start.confirm_history is not True)
+            ):
+                raise ConfigError("Confirm sharing history with the selected model")
+        name = previous if requested is None else requested
+        try:
+            if saved is not None or requested is not None:
+                assert self.catalog is not None
+                cfg, self.choice = self.catalog.resolve(
+                    profile, name, self.efforts.get(name)
+                )
+                if (
+                    saved is not None
+                    and name == previous
+                    and saved.get("scope") != scope(cfg)
+                ):
+                    raise ConfigError(
+                        "Saved model destination changed. Restore its definition or start a new session."
+                    )
+        except ConfigError:
+            if start is None or clients.injected is not None:
+                raise
+            raise ModelUnavailable(
+                name,
+                "Model definition changed or unavailable. Check the profile.",
+                history=history,
+            ) from None
+        if start is not None and clients.injected is None:
+            status = check_model(profile, name, cfg)
+            if not status.ready:
+                raise ModelUnavailable(name, status.hint, history=history)
         if self.choice.effort:
             self.efforts[self.choice.name] = self.choice.effort
         self.binding = ModelBinding(cfg)
@@ -161,7 +203,11 @@ class ModelSession:
         if same and cfg.model_copy(update={"sampling": self.cfg.sampling}) != self.cfg:
             raise ConfigError("Model definition changed. Reload the profile first.")
         if not same:
-            await asyncio.to_thread(check_sign_in, cfg)
+            status = await asyncio.to_thread(
+                check_model, self.clients.profile, name, cfg
+            )
+            if not status.ready:
+                raise ConfigError(status.hint)
         if agent._closed:
             raise ConfigError("Agent is closed")
         if choice == self.choice:

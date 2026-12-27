@@ -85,6 +85,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Terminal permissions (default edit). full_access opts into unprompted host shell execution.",
     )
     parser.add_argument(
+        "--all-models",
+        action="store_true",
+        help="With doctor, check every model alias locally, including optional ones.",
+    )
+    parser.add_argument(
+        "--model",
+        metavar="ALIAS",
+        help="Choose the starting model for a new CLI conversation.",
+    )
+    parser.add_argument(
         "--review-model",
         help="Reviewer model for Auto, using the main provider (default: main model).",
     )
@@ -136,6 +146,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Override the Telegram config's polling/webhook mode.",
     )
     args = parser.parse_args(argv)
+    if args.all_models and args.command != "doctor":
+        parser.error("--all-models is only valid with doctor")
+    if args.model is not None and (
+        args.command or args.resume is not None or args.continue_ or args.list_sessions
+    ):
+        parser.error(
+            "--model starts a new CLI conversation. Use /model in a saved chat."
+        )
     if args.command and (args.mode or args.review_model):
         parser.error("--mode and --review-model are interactive CLI options")
     if args.command == "profile":
@@ -493,6 +511,7 @@ async def _main_async(args: argparse.Namespace) -> int:
             )
         report = diagnose_profile(
             profile,
+            all_models=args.all_models,
             additional_environment_requirements=additional_requirements,
         )
         print_doctor_report(report)

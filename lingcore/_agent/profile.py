@@ -11,6 +11,7 @@ from lingcore.composer import PromptComposer, StaticComposer
 from lingcore.context import ConversationContext, SummarizingContext, WindowContext
 from lingcore.core_memory import MemoryOptions
 from lingcore.execution import ExecutionBudget
+from lingcore.model_readiness import ModelStart
 from lingcore.plugins.commands import CommandCatalog
 from lingcore.plugins.hooks import HookRunner
 from lingcore.session_leases import SessionLease
@@ -42,6 +43,7 @@ def from_profile(
     tool_options: "dict | None" = None,
     session_store: "SessionStore | None" = None,
     session_id: str | None = None,
+    model_start: ModelStart | None = None,
     recorder: TraceRecorder | None = None,
     state_dir: "Path | None" = None,
     tool_registry: ToolRegistry | None = None,
@@ -207,7 +209,15 @@ def from_profile(
             llm,
             vision_llm,
         )
-        models = ModelSession(clients, saved)
+        # Read and validate the previous selection under the same lease used
+        # for publication. A failed or cancelled setup never reroutes a chat.
+        history = saved is not None or (
+            model_start is not None
+            and session_store is not None
+            and sid is not None
+            and session_store.get(sid) is not None
+        )
+        models = ModelSession(clients, saved, start=model_start, history=history)
         client, summary = clients.main(models.binding)
         media_adapter = clients.media(models.cfg, models.binding.stack)
         rewrite_stack = AsyncExitStack()
@@ -492,7 +502,7 @@ def from_profile(
             agent.tool_ctx.delegation = Supervisor(
                 agent,
                 original_profile.model_copy(update={"llm": models.cfg})
-                if saved is not None
+                if models.cfg is not profile.llm
                 else original_profile,
             )
         agent._turn_index = restored_turn_index
@@ -509,6 +519,12 @@ def from_profile(
                         "relation": "fork",
                     },
                 )
+        if history and model_start is not None and model_start.name is not None:
+            assert session_store is not None and session_lease is not None
+            selection = models.selection()
+            assert selection is not None
+            if selection != saved:
+                session_store.set_model_selection(session_lease, selection)
         return agent
     except BaseException:
         recorder.abort()

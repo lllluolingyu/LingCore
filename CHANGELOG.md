@@ -5,6 +5,13 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+### Added
+
+- [Check every configured model](docs/model-selection.md#check-all-choices-before-starting)
+  with `lingcore doctor --all-models`. Start one new CLI conversation with
+  `--model ALIAS`. If a saved model is unavailable, the interactive CLI
+  can offer configured alternatives and asks before sharing the chat.
+
 ### Changed
 
 - [Frontend, Teaching and Team](docs/model-selection.md#choose-a-starting-model)

@@ -79,6 +79,11 @@ It returns a nonzero status for errors. It never prints credential values,
 opens a session, creates a workspace or contacts a model provider. A passing
 check cannot verify a remote account’s access to a particular model.
 
+In the current checkout, `lingcore doctor --all-models` also checks
+optional choices. An unavailable alternative makes this check exit with
+status 1. You can still use a configured model. See
+[trying a model for one chat](model-selection.md#check-all-choices-before-starting).
+
 ## Start a session
 
 The Coding, Frontend and Team profiles expect Linux with `/usr/bin/bwrap` and

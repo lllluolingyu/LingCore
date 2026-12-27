@@ -29,7 +29,9 @@ uv run lingcore -w . --mode ask
 To use DeepSeek instead, set `LINGCORE_CODING_BACKEND=deepseek` and supply
 `DEEPSEEK_API_KEY` in the shell or `profiles/coding/.env`. Skip the login
 step. [Check the model choices](docs/model-selection.md#choose-a-starting-model)
-before opening a project.
+before opening a project. Run `uv run lingcore doctor -p profiles/coding --all-models`
+to check both choices locally. To use DeepSeek for one new chat, pass
+`--model deepseek` to the CLI with the key available.
 
 Try asking **“How does a user message get from the terminal to the model?
 Show me the files involved.”** Here `-w .` selects the LingCore checkout.

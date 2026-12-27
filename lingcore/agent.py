@@ -46,6 +46,7 @@ from lingcore.media_types import (
 )
 from lingcore.message import Attachment, Message, ToolCall, ToolResult, UserInput
 from lingcore.model_catalog import ModelChoice
+from lingcore.model_readiness import ModelReadiness, ModelStart, model_readiness
 from lingcore.plugins import (
     TurnEndEvent,
 )
@@ -365,6 +366,12 @@ class Agent:
             return tuple(self._models.catalog.options)
         return (self.current_model.name,)
 
+    def model_readiness(self) -> tuple[ModelReadiness, ...]:
+        """Inspect authorized aliases locally without switching or sending history."""
+        if not self.supports_model_selection or self._models is None:
+            return ()
+        return model_readiness(self._models.clients.profile)
+
     async def switch_model(
         self, name: str, effort: str | None = None, *, confirm_history: bool = False
     ) -> ModelChoice:
@@ -423,6 +430,7 @@ class Agent:
         tool_options: "dict | None" = None,
         session_store: "SessionStore | None" = None,
         session_id: str | None = None,
+        model_start: ModelStart | None = None,
         recorder: TraceRecorder | None = None,
         state_dir: "Path | None" = None,
         tool_registry: ToolRegistry | None = None,
@@ -444,6 +452,8 @@ class Agent:
         ``output_rewrite.llm`` client when rewriting is enabled.
         ``extra_tools`` adds host-supplied tools to a private registry;
         ``terminal_tools`` may name only these additions. Neither is config.
+        Interactive hosts can pass ``ModelStart()`` to check local credentials.
+        A replacement alias for saved history requires explicit user consent.
         """
         return profile_builder.from_profile(
             cls,
@@ -456,6 +466,7 @@ class Agent:
             tool_options=tool_options,
             session_store=session_store,
             session_id=session_id,
+            model_start=model_start,
             recorder=recorder,
             state_dir=state_dir,
             tool_registry=tool_registry,

@@ -464,10 +464,12 @@ def _outer_agent_findings(profile: AgentProfile) -> list[DoctorFinding]:
     return findings
 
 
-def _siwc_findings(profile: AgentProfile) -> list[DoctorFinding]:
+def _siwc_findings(
+    profile: AgentProfile, *, include_primary: bool = True
+) -> list[DoctorFinding]:
     siwc_llms: list[LLMCfg] = []
     for llm in (
-        profile.llm,
+        profile.llm if include_primary else None,
         profile.media_fallback.image,
         profile.output_rewrite.llm if profile.output_rewrite.enabled else None,
     ):
@@ -487,7 +489,7 @@ def _siwc_findings(profile: AgentProfile) -> list[DoctorFinding]:
     store = SIWCCredentialStore()
     findings: list[DoctorFinding] = []
     for account_id in dict.fromkeys(cfg.siwc_account for cfg in siwc_llms):
-        problem = account_problem(store, account_id)
+        problem = account_problem(store, account_id, include_account=True)
         if problem:
             findings.append(DoctorFinding("error", problem))
             if "SIWC credential storage cannot be read safely" in problem:
@@ -504,6 +506,7 @@ def _siwc_findings(profile: AgentProfile) -> list[DoctorFinding]:
 def diagnose_profile(
     profile: AgentProfile,
     *,
+    all_models: bool = False,
     additional_environment_requirements: (
         Mapping[str, str | Iterable[str]] | None
     ) = None,
@@ -525,9 +528,27 @@ def diagnose_profile(
                 "info",
                 f"Default model {catalog.default}{detail}. "
                 f"Profile choices: {', '.join(catalog.options)}. "
-                "Only the default is checked at startup.",
+                + (
+                    "Checking all models."
+                    if all_models
+                    else "Only the default is checked at startup."
+                ),
             )
         )
+    missing_keys: set[str] = set()
+    if all_models:
+        from lingcore.model_readiness import model_readiness
+
+        for result in model_readiness(profile):
+            if result.key_env:
+                missing_keys.add(result.key_env)
+            target = " · ".join(filter(None, (result.model, result.backend)))
+            findings.append(
+                DoctorFinding(
+                    "ok" if result.ready else "error",
+                    f"Model {result.name} ({target or 'unknown'}): {result.hint}",
+                )
+            )
     if profile.output_rewrite.enabled:
         findings.append(
             DoctorFinding("info", "experimental output rewriting is enabled")
@@ -547,7 +568,7 @@ def diagnose_profile(
             )
 
     requirements, example_names, config_errors = _profile_requirements(profile)
-    findings.extend(_siwc_findings(profile))
+    findings.extend(_siwc_findings(profile, include_primary=not all_models))
     for raw_name, raw_consumers in (additional_environment_requirements or {}).items():
         name = raw_name.strip()
         if not name:
@@ -577,6 +598,14 @@ def diagnose_profile(
     except ConfigError as exc:
         findings.append(DoctorFinding("error", str(exc)))
     for name, consumers in sorted(requirements.items()):
+        # The alias already reported this missing key. Keep separate reports
+        # for independent consumers such as plugins and integrations.
+        if name in missing_keys and consumers <= {
+            "llm.api_key_env",
+            "media_fallback.image.api_key_env",
+            "output_rewrite.llm.api_key_env",
+        }:
+            continue
         used_by = ", ".join(sorted(consumers))
         if name in profile_env:
             if profile_env[name]:

@@ -49,11 +49,34 @@ LINGCORE_FRONTEND_BACKEND=deepseek
 ```
 
 Run `uv run lingcore doctor -p profiles/frontend` from the checkout.
-Look for `Default model deepseek (high effort)`. Doctor checks
-only the selected chat option plus the profile's other requirements.
-It makes no provider calls. Restart your frontend after changing `.env`.
-For [Team](workflows-and-superagents.md#run-a-team-service), choose the
-model under the service account before starting the router.
+Look for `Default model deepseek (high effort)`. Doctor checks the selected
+chat option and the profile's other requirements. Restart your frontend
+after changing `.env`. For [Team](workflows-and-superagents.md#run-a-team-service),
+choose the model under the service account before starting the router.
+
+## Check all choices before starting
+
+The current checkout adds two commands for trying a different model without
+editing the profile. For example, with a DeepSeek key available to Frontend, run
+
+```sh
+uv run lingcore doctor -p profiles/frontend --all-models
+uv run lingcore -p profiles/frontend --model deepseek -w . --mode ask
+```
+
+The first command checks every enabled alias, including its definition,
+credentials and any image fallback or output editor it needs. It reports
+each problem independently and exits with status 1 if any check fails.
+An unconfigured optional alias can fail this check while plain `doctor`
+passes. Both checks run locally. They cannot verify server reachability,
+billing or access to a particular model.
+
+The second command starts a **new** conversation using that alias. Omit
+`--model` to use the profile default. For a saved chat, resume normally.
+If the selected model lacks credentials, the interactive CLI can offer
+another configured alias. Check the model ID and confirm the switch.
+With piped input, startup stops with a diagnostic and leaves stdin alone.
+`--model` cannot override a saved selection during resume.
 
 ## Try the controls
 
@@ -66,7 +89,10 @@ model under the service account before starting the router.
 
 In LingChat and AgentGUI, use the selectors above the composer. On a
 paired phone, tap the model name or effort above the message field.
-Finish or stop the current turn before changing either setting.
+Finish or stop the current turn before changing either setting. With
+current checkouts of both projects, the picker shows local availability.
+If setup blocks a chat, choose a configured alternative or sign in on the
+computer and select **Try again**. Restart the server for file changes.
 
 **Review the destination before switching.** A different model can receive
 retained messages, tool results, attachments and profile memory on the next
@@ -118,14 +144,14 @@ references, arbitrary paths, symlinks and extra overrides are rejected.
 
 Put `REVIEW_MODEL` and `REVIEW_API_KEY` in each profile's private `.env`
 or in the process environment. The profile's values take precedence.
-LingCore reads no `.env` beside a shared definition. Only the selected
-primary option is expanded. A missing optional model file or key can be
-configured later. Keep definitions in trusted directories because they
+LingCore reads no `.env` beside a shared definition. Profile loading
+expands only the selected primary option. A missing optional model file
+or key can be configured later. Keep definitions in trusted directories because they
 specify the endpoint that receives requests and credentials.
 
-For an offline check, set `llm.select` to `review` in a test copy, then
-run `lingcore doctor -p path/to/copy`. Check for `review (high effort)`
-and the source of `REVIEW_API_KEY`. Restore your preferred default.
+Run `lingcore doctor -p path/to/copy --all-models` to check `review`
+alongside the default. Start a fresh CLI chat with `--model review`
+and check the selected effort with `/status`.
 
 For a single shared model use `llm: {ref: shared/review}`. For a collection
 of local files use `llm: {select: quick, options: [quick, careful]}`.
@@ -176,7 +202,9 @@ The first saved message records the selection. A saved session remembers
 its active alias and last effort for each model, including on resume and
 same-profile forks. A new session starts from the profile default. If the
 saved alias disappears or its configured destination changes, restore the
-definition or open a new chat. There is no automatic rerouting on failure.
+definition, explicitly choose another enabled alias or open a new chat.
+LingCore refuses to reuse a saved alias for a changed destination.
+There is no automatic rerouting on failure.
 
 Switching keeps the conversation, active tools, permissions, session lease
 and usage totals. Provider-specific reasoning and signed or encrypted
@@ -184,7 +212,21 @@ blocks stay in the original transcript. Requests to a different model omit
 those blocks and keep the visible messages and tool-call groups together.
 Changing only effort reuses the connection.
 
-A frontend can read `agent.available_models()` and `agent.current_model`.
+Before constructing an agent, a frontend can call
+`model_readiness(profile)` from `lingcore.model_readiness`. Use
+`asyncio.to_thread` on an event loop. Each result includes an alias, the
+backend and a local status (`ready`, `missing_key`, `sign_in` or `invalid`).
+Keep the diagnostic hint on the host. Plain model IDs are available for
+display when the definition resolves.
+
+Pass `model_start=ModelStart()` to `Agent.from_profile` to check the
+selected model at startup. Catch `ModelUnavailable` to offer alternatives.
+Retry with `ModelStart(name, confirm_history=True)` only after approval.
+LingCore rechecks the saved destination under the session lease. Cancelling
+setup leaves the previous selection and history intact.
+
+A running frontend can read `agent.available_models()`,
+`agent.model_readiness()` and `agent.current_model`.
 Use the latter's `efforts` to build the active model's picker. Await
 `agent.switch_model(name, effort, confirm_history=approved)` between turns.
 Pass `True` only after the user agrees to a change of alias. Handle

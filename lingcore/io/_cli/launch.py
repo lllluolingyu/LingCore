@@ -13,7 +13,9 @@ from lingcore._sessions.catalog import SessionCatalog
 from lingcore.agent import Agent
 from lingcore.config import AgentProfile
 from lingcore.errors import ConfigError, LingCoreError, SessionError
+from lingcore.io._cli.models import recover
 from lingcore.io.cli import CLIFrontend
+from lingcore.model_readiness import ModelStart, ModelUnavailable
 from lingcore.permissions import AccessMode
 from lingcore.sessions import SessionStore
 
@@ -153,16 +155,29 @@ async def interactive(
                 ):
                     # Build and acquire the target before retiring the current
                     # agent. Failed switches preserve its lease and frontend state.
-                    tool_options = copy.deepcopy(profile.tool_options)
+                    start = ModelStart(args.model if first else None)
                     try:
-                        replacement = Agent.from_profile(
-                            profile,
-                            confirm=frontend.confirm,
-                            base_dir=Path.cwd(),
-                            tool_options=tool_options,
-                            session_store=store,
-                            session_id=session_id,
-                        )
+                        while True:
+                            tool_options = copy.deepcopy(profile.tool_options)
+                            try:
+                                replacement = Agent.from_profile(
+                                    profile,
+                                    confirm=frontend.confirm,
+                                    base_dir=Path.cwd(),
+                                    tool_options=tool_options,
+                                    session_store=store,
+                                    session_id=session_id,
+                                    model_start=start,
+                                )
+                                break
+                            except ModelUnavailable as exc:
+                                alternative = await recover(frontend, profile, exc)
+                                if alternative is None:
+                                    raise ConfigError(
+                                        f"{exc} Check `lingcore doctor --all-models` "
+                                        "or start a new chat with --model ALIAS."
+                                    ) from None
+                                start = alternative
                     except LingCoreError as e:
                         if agent is None:
                             print(f"failed to build agent: {e}", file=sys.stderr)

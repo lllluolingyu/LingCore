@@ -8,7 +8,6 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from lingcore.config import AgentProfile, LLMCfg
-from lingcore.errors import ConfigError
 from lingcore.execution import ExecutionBudget
 from lingcore.modality import MediaAdapter
 from lingcore.output_rewrite import OutputRewriter
@@ -37,19 +36,6 @@ class ModelBinding:
         self.cfg = cfg
         self.sampling.clear()
         self.sampling.update(cfg.sampling.as_kwargs())
-
-
-def check_sign_in(cfg: LLMCfg) -> None:
-    """Reject an unusable interactive switch before the current client is retired."""
-    if cfg.backend == "openai-siwc":
-        from lingcore._siwc_readiness import account_problem
-        from lingcore.siwc import SIWCCredentialStore
-
-        if account_problem(SIWCCredentialStore(), cfg.siwc_account):
-            raise ConfigError(
-                "Sign in with ChatGPT is unavailable. Check the account and "
-                "plan-use consent with `lingcore siwc login`."
-            )
 
 
 @dataclass(slots=True)

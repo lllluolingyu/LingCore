@@ -2,20 +2,69 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 from rich.text import Text
 
 from lingcore.errors import ConfigError
 from lingcore.io._cli.history import choose
+from lingcore.model_readiness import (
+    ModelReadiness,
+    ModelStart,
+    ModelUnavailable,
+    model_readiness,
+)
 
 if TYPE_CHECKING:
+    from lingcore.config import AgentProfile
     from lingcore.io.cli import CLIFrontend
     from lingcore.model_catalog import ModelChoice
 
 
 def label(choice: ModelChoice) -> str:
     return " · ".join(filter(None, (choice.model, choice.effort)))
+
+
+def _destination(item: ModelReadiness) -> str:
+    return " · ".join(
+        dict.fromkeys(filter(None, (item.name, item.model, item.backend)))
+    )
+
+
+async def recover(
+    cli: CLIFrontend, profile: AgentProfile, error: ModelUnavailable
+) -> ModelStart | None:
+    """Offer only usable alternatives. Never consume piped conversation input."""
+    if not cli._tty:
+        return None
+    choices = await asyncio.to_thread(model_readiness, profile)
+    cli.console.print(Text(str(error), style="yellow"))
+    options = [
+        (entry.name, _destination(entry))
+        for entry in choices
+        if entry.ready and entry.name != error.name
+    ]
+    if not options:
+        return None
+    try:
+        name = await choose(cli, "Choose another configured model", options)
+        if name and await _confirm(cli, dict(options)[name]):
+            return ModelStart(name, confirm_history=True)
+    except (KeyboardInterrupt, EOFError):
+        pass
+    return None
+
+
+async def _confirm(cli: CLIFrontend, name: str) -> bool:
+    cli.console.print(
+        Text(
+            f"Switching to {name} may send retained messages, tool results, "
+            "attachments and profile memory to another provider.",
+            style="yellow",
+        )
+    )
+    return (await cli._ask("Switch model? (y/N) ") or "").lower() in {"yes", "y"}
 
 
 async def select(cli: CLIFrontend, command: str, args: list[str]) -> None:
@@ -57,6 +106,7 @@ async def select(cli: CLIFrontend, command: str, args: list[str]) -> None:
                 if current.efforts:
                     cli.console.print("Use /effort to change reasoning effort.")
                 return
+            choices = await asyncio.to_thread(agent.model_readiness)
             name = (
                 args[0]
                 if args
@@ -64,8 +114,12 @@ async def select(cli: CLIFrontend, command: str, args: list[str]) -> None:
                     cli,
                     f"Model · {label(current)}",
                     [
-                        (key, key + (" · current" if key == current.name else ""))
-                        for key in names
+                        (
+                            item.name,
+                            f"{_destination(item)} · {item.hint}"
+                            + (" · current" if item.name == current.name else ""),
+                        )
+                        for item in choices
                     ],
                     default=current.name,
                 )
@@ -78,17 +132,10 @@ async def select(cli: CLIFrontend, command: str, args: list[str]) -> None:
                 effort = args[1]
         changed = name != current.name
         if changed:
-            cli.console.print(
-                Text(
-                    f"Switching to {name} may send retained messages, tool results, "
-                    "attachments and profile memory to another provider.",
-                    style="yellow",
-                )
-            )
-            if (await cli._ask("Switch model? (y/N) ") or "").lower() not in {
-                "yes",
-                "y",
-            }:
+            target = next(item for item in choices if item.name == name)
+            if not target.ready:
+                raise ConfigError(target.hint)
+            if not await _confirm(cli, _destination(target)):
                 cli.console.print("Model unchanged.")
                 return
         if changed or (effort is not None and effort != current.effort):

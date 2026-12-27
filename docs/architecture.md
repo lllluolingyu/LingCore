@@ -51,8 +51,10 @@ For interactive frontends, `run_session` handles event delivery and the
    a command. [`config.py`](../lingcore/config.py) and
    [`_profile_env.py`](../lingcore/_profile_env.py) load the YAML and scoped
    environment. [`model_catalog.py`](../lingcore/model_catalog.py) resolves
-   the selected model definition and effort. [`doctor.py`](../lingcore/doctor.py) can check these without
-   constructing an agent. [`profiles.py`](../lingcore/profiles.py) owns
+   the selected model definition and effort.
+   [`model_readiness.py`](../lingcore/model_readiness.py) checks local access
+   for the CLI, browser and mobile hosts. [`doctor.py`](../lingcore/doctor.py)
+   can inspect all choices without constructing an agent. [`profiles.py`](../lingcore/profiles.py) owns
    template initialization and state paths.
 2. **Assemble the agent.** [`agent.py`](../lingcore/agent.py) exposes
    `Agent.from_profile`. [`_agent/profile.py`](../lingcore/_agent/profile.py)
