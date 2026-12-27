@@ -5,6 +5,23 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-27
+
+### Added
+
+- Profiles can [share model definitions](docs/model-selection.md). Use
+  `/model` and `/effort` between turns to change the model or reasoning
+  level for the current conversation. Saved chats remember the selection.
+- The [emotional support profile](docs/psycho.md) includes check-ins,
+  listening prompts and personal notes that require approval to save.
+
+### Fixed
+
+- `Agent.rebuild_for_edit` commits the rewind and session handoff together.
+  If the replacement agent fails to load, the original agent keeps the
+  conversation and can accept another turn. Use LingChat 0.8.1 or later
+  for this protection in the browser.
+
 ## [0.8.0] - 2026-12-24
 
 ### Upgrade notes
@@ -975,7 +992,8 @@ Notable user-facing changes to LingCore are documented here. The project uses
 - The `v0.1.0` tag still reports `0.0.1` in both the package metadata and
   `lingcore.__version__`.
 
-[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/lllluolingyu/LingCore/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/lllluolingyu/LingCore/compare/v0.7.5...v0.8.0
 [0.7.5]: https://github.com/lllluolingyu/LingCore/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/lllluolingyu/LingCore/compare/v0.7.3...v0.7.4
