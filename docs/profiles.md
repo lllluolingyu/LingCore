@@ -35,7 +35,8 @@ and provider appropriate for the data.
 
 For more complete examples, inspect the templates for
 [coding](../profiles/coding/), [frontend development](frontend.md),
-[Daily](daily-home.md), [teaching](skills.md#canvas-and-the-teaching-profile)
+[Daily](daily-home.md), [emotional support](psycho.md),
+[teaching](skills.md#canvas-and-the-teaching-profile)
 and the [team service](workflows-and-superagents.md#run-a-team-service).
 
 ## Files and paths
@@ -48,6 +49,7 @@ my-agent/
   world.md        # environment or setting
   role.md         # persona
   workflow.md     # operating instructions
+  models/         # optional profile-local model definitions
   commands/       # optional slash-command templates
   skills/         # optional local skills
   plugins/        # optional trusted extensions
@@ -83,7 +85,9 @@ fallback. Expansion produces strings. Use actual YAML booleans for options
 that require strict booleans. To select between complete model configurations,
 set `llm.select` to a key in `llm.options`. Only that option’s variables
 are expanded. [Daily’s configuration](../profiles/daily/config.yaml)
-shows this pattern.
+shows this pattern. See [model selection](model-selection.md) to share a
+model definition across profiles, choose reasoning levels and switch models
+in an open conversation.
 
 Settings such as `llm.api_key_env` and `tool_options.canvas.token_env`
 contain variable **names**. Store the actual values in `.env` or the

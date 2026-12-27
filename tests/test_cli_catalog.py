@@ -121,7 +121,7 @@ def test_branch_excludes_provider_data_and_runtime_grants(tmp_path: Path) -> Non
             sid,
             Message.assistant(
                 "there",
-                reasoning_content="private",
+                reasoning_content="private-reasoning-marker",
                 responses_content=[{"encrypted_content": "opaque"}],
                 anthropic_content=[{"type": "thinking"}],
             ),
@@ -143,7 +143,7 @@ def test_branch_excludes_provider_data_and_runtime_grants(tmp_path: Path) -> Non
         assert len(store.list()) == 1
         for path in (tmp_path / "state" / "cli-stores").iterdir():
             assert path.stat().st_mode & 0o077 == 0
-            assert b"private" not in path.read_bytes()
+            assert b"private-reasoning-marker" not in path.read_bytes()
 
 
 def test_incomplete_copy_never_leaves_half_a_session(tmp_path: Path) -> None:

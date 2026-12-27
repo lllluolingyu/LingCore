@@ -191,6 +191,10 @@ class Message(BaseModel):
     # Ordered Responses API output items, including opaque encrypted reasoning.
     # Persist with the turn so replay survives resume, rollback and eviction.
     responses_content: list[dict[str, Any]] | None = None
+    # A non-secret route fingerprint binds native replay to its originating model.
+    replay_scope: str | None = Field(
+        default=None, repr=False, exclude_if=lambda value: value is None
+    )
     # Provider completion metadata, persisted but never sent as a request field.
     finish_reason: str | None = None
     # Complete incomplete-response diagnostic, including provider hints/counts.

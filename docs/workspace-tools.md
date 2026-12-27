@@ -132,6 +132,8 @@ tool_options:
     allowed_networks: []
 ```
 
+- Set `confirm_urls: true` to ask before resolving each URL, including
+  redirects. Private destinations still follow the separate network policy.
 - Set `confirm_private_hosts: false` to refuse non-public destinations
   without asking.
 - `allowed_networks` exempts specific CIDRs from private-address prompts

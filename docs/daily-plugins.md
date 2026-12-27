@@ -25,6 +25,11 @@ tool_options:
     timeout: 20                   # per-request network timeout; 1–60 seconds
 ```
 
+Set `tool_options.search_web.confirm_queries: true` to require approval of
+the query and provider host before a search. A host without an approval
+callback will decline the search. See the [emotional support profile](psycho.md)
+for an example.
+
 `search_web(query, max_results=5)` accepts a nonblank query of up to 128 Unicode
 characters and returns up to 10 deduplicated results with titles, direct HTTP(S)
 URLs, snippets, and publication dates when supplied. Include relevant places,

@@ -43,6 +43,7 @@ rewinding edits and resuming a conversation.
 | [Coding](profiles/coding/) | Explore a codebase, apply patches and [delegate reviews](docs/workflows-and-superagents.md). |
 | [Frontend](docs/frontend.md) | Run a development server and inspect the result in Chromium. |
 | [Daily](docs/daily-home.md) | Plan your day, search the web and schedule reminders. |
+| [Emotional support](docs/psycho.md) | Talk things through, keep approved notes across chats and verify current facts. |
 | [Teaching](docs/skills.md#canvas-and-the-teaching-profile) | Check Canvas courses, assignments and announcements. |
 | [Team](docs/workflows-and-superagents.md#run-a-team-service) | Route requests to workers and collect human approvals. |
 
@@ -50,6 +51,8 @@ rewinding edits and resuming a conversation.
 
 - [Create a profile](docs/profiles.md) using OpenAI, Anthropic or a local
   OpenAI-compatible server.
+- [Share models across profiles](docs/model-selection.md) and switch models or
+  reasoning effort between turns in the terminal or browser.
 - Connect [Telegram](docs/telegram.md), [Lark or Feishu](docs/lark.md) or
   the [LingChat web app](https://github.com/lllluolingyu/LingChat).
 - [Write a tool](docs/skills.md#write-a-tool), [package a plugin](docs/plugins.md)

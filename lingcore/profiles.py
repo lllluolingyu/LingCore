@@ -39,6 +39,15 @@ def initialize_state_directory(path: Path, *, root: Path | None = None) -> Path:
 # Keep this manifest explicit: profile workspaces, sessions, memories, secrets,
 # and other ignored local artifacts must never leak into a wheel template.
 PROFILE_TEMPLATE_FILES: dict[str, tuple[str, ...]] = {
+    "psycho": (
+        "config.yaml",
+        ".env.example",
+        "role.md",
+        "workflow.md",
+        "commands/checkin.md",
+        "commands/listen.md",
+        "commands/memories.md",
+    ),
     "team": (
         "config.yaml",
         ".env.example",

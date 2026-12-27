@@ -154,6 +154,7 @@ def overlay(
     from lingcore.config import LLMCfg
 
     child = profile.model_copy(deep=True)
+    child._model_catalog = None  # Workers have a fixed, role-authorized client.
     child.workspace = str(workspace)
     child.superagent = None
     child.tools = sorted(envelope.tools)

@@ -41,6 +41,9 @@ async def run(
     # In particular, a cancelled driver task is already ``done`` but its
     # partial state is still live until ``finalize_cancelled_turn`` has
     # repaired both context and durable history.
+    if self._switching:
+        yield Error("model switch in progress")
+        return
     if self._turn_checkpoint is not None:
         yield Error("another turn is already running")
         return

@@ -1,0 +1,12 @@
+backend: openai
+model: ${LINGCORE_MODEL:-deepseek-flash}
+base_url: ${LINGCORE_BASE_URL:-https://api.deepseek.com}
+api_key_env: ${LINGCORE_API_KEY_ENV:-DEEPSEEK_API_KEY}
+modalities: [image, file]
+preserve_reasoning: true
+effort:
+  when_model: deepseek-flash
+  select: high
+  options: [low, high, max]
+sampling:
+  temperature: 0.6

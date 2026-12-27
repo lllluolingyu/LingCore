@@ -189,7 +189,7 @@ async def interactive(
                             )
                         if first:
                             frontend.show_banner(
-                                model=profile.llm.model,
+                                model=agent.current_model.model,
                                 workspace=agent.tool_ctx.workspace,
                                 notice=notice,
                             )

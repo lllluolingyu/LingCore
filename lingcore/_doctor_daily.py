@@ -1,4 +1,4 @@
-"""Daily capability diagnostics without provider calls or creating state."""
+"""Daily and web search capability diagnostics without provider calls or creating state."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from lingcore.timezones import clock_zone
 
 def findings(profile: AgentProfile) -> list[DoctorFinding]:
     if not profile.home and profile.name != "daily":
-        return []
+        return _search_findings(profile)
     root = getattr(profile, "_source_dir", None)
     available = profile.initial_tool_set()
     result = []
@@ -57,7 +57,12 @@ def findings(profile: AgentProfile) -> list[DoctorFinding]:
                 "warning", "PDF extraction unavailable. Install lingcore[pdf]."
             )
         )
-    if "search_web" in available:
+    return [*result, *_search_findings(profile)]
+
+
+def _search_findings(profile: AgentProfile) -> list[DoctorFinding]:
+    result: list[DoctorFinding] = []
+    if "search_web" in profile.initial_tool_set():
         try:
             discovered, engaged, _ = _plugin_discovery(profile)
         except ConfigError:

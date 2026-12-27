@@ -67,6 +67,8 @@ async def run_session(agent: Agent, frontend: Frontend) -> None:
     but reuse the exact same agent and events.
     """
     background = agent.background
+    if bind_models := getattr(frontend, "bind_models", None):
+        bind_models(agent)
     bind_workspace = getattr(frontend, "bind_workspace", None)
     if bind_workspace is not None:
         bind_workspace(agent.tool_ctx, agent.context)

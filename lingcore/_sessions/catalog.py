@@ -251,6 +251,7 @@ class SessionCatalog:
                         created,
                         m.model_dump_json(
                             exclude={
+                                "replay_scope",
                                 "reasoning_content",
                                 "anthropic_content",
                                 "responses_content",

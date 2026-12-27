@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import time
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -465,72 +464,6 @@ def _outer_agent_findings(profile: AgentProfile) -> list[DoctorFinding]:
     return findings
 
 
-def _siwc_account_finding(
-    store: object,
-    account_id: str | None,
-    *,
-    now: float,
-    plan_scope: str,
-    epoch: object,
-    error_cls: type[Exception],
-) -> DoctorFinding:
-    from lingcore.siwc import SIWCCredentialStore, _epoch
-
-    assert isinstance(store, SIWCCredentialStore)
-    assert epoch is _epoch
-    try:
-        account = store.account(account_id)
-    except error_cls as exc:
-        if "no SIWC account is connected" in str(exc):
-            suffix = f" ({account_id})" if account_id else ""
-            return DoctorFinding(
-                "error",
-                f"no SIWC account is available{suffix}; run `lingcore siwc login`",
-            )
-        return DoctorFinding(
-            "error",
-            "SIWC credential storage cannot be read safely; check its local "
-            "directory and permissions",
-        )
-    access_token = account.get("access_token")
-    access_expires_at = _epoch(account.get("access_token_expires_at"))
-    has_access = (
-        isinstance(access_token, str)
-        and bool(access_token)
-        and access_expires_at is not None
-        and access_expires_at > now
-    )
-    refresh_token = account.get("refresh_token")
-    has_refresh = isinstance(refresh_token, str) and bool(refresh_token)
-    if not has_access and not has_refresh:
-        return DoctorFinding(
-            "error",
-            f"SIWC account {account['client_id']} is signed out; run "
-            f"`lingcore siwc login --account {account['client_id']}`",
-        )
-
-    scopes = account.get("scopes")
-    if not isinstance(scopes, list) or plan_scope not in scopes:
-        return DoctorFinding(
-            "error",
-            "SIWC account lacks ChatGPT plan-use consent; run "
-            f"`lingcore siwc login --account {account['client_id']} --consent`",
-        )
-
-    earliest_refresh = _epoch(account.get("earliest_refresh_at"))
-    if (
-        not has_access
-        and has_refresh
-        and earliest_refresh is not None
-        and earliest_refresh > now
-    ):
-        return DoctorFinding(
-            "error",
-            "SIWC access has expired and refresh is not available yet",
-        )
-    return DoctorFinding("ok", "SIWC account and ChatGPT plan-use consent are ready")
-
-
 def _siwc_findings(profile: AgentProfile) -> list[DoctorFinding]:
     siwc_llms: list[LLMCfg] = []
     for llm in (
@@ -548,29 +481,23 @@ def _siwc_findings(profile: AgentProfile) -> list[DoctorFinding]:
                 continue
     if not siwc_llms:
         return []
-    from lingcore.siwc import (
-        SIWC_PLAN_SCOPE,
-        SIWCCredentialStore,
-        SIWCError,
-        _epoch,
-    )
+    from lingcore._siwc_readiness import account_problem
+    from lingcore.siwc import SIWCCredentialStore
 
     store = SIWCCredentialStore()
-    now = time.time()
-    requested_accounts = list(dict.fromkeys(cfg.siwc_account for cfg in siwc_llms))
     findings: list[DoctorFinding] = []
-    for account_id in requested_accounts:
-        finding = _siwc_account_finding(
-            store,
-            account_id,
-            now=now,
-            plan_scope=SIWC_PLAN_SCOPE,
-            epoch=_epoch,
-            error_cls=SIWCError,
-        )
-        findings.append(finding)
-        if "SIWC credential storage cannot be read safely" in finding.message:
-            break
+    for account_id in dict.fromkeys(cfg.siwc_account for cfg in siwc_llms):
+        problem = account_problem(store, account_id)
+        if problem:
+            findings.append(DoctorFinding("error", problem))
+            if "SIWC credential storage cannot be read safely" in problem:
+                break
+        else:
+            findings.append(
+                DoctorFinding(
+                    "ok", "SIWC account and ChatGPT plan-use consent are ready"
+                )
+            )
     return findings
 
 
@@ -591,6 +518,16 @@ def diagnose_profile(
     findings: list[DoctorFinding] = [
         DoctorFinding("ok", f"profile {profile.name!r} loaded and validated")
     ]
+    if catalog := profile._model_catalog:
+        detail = f" ({catalog.effort} effort)" if catalog.effort else ""
+        findings.append(
+            DoctorFinding(
+                "info",
+                f"Default model {catalog.default}{detail}. "
+                f"Profile choices: {', '.join(catalog.options)}. "
+                "Only the default is checked at startup.",
+            )
+        )
     if profile.output_rewrite.enabled:
         findings.append(
             DoctorFinding("info", "experimental output rewriting is enabled")

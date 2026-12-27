@@ -1,4 +1,4 @@
-"""Profile-local environment loading and explicit model selection."""
+"""Profile-local environment loading and interpolation."""
 
 from __future__ import annotations
 
@@ -45,6 +45,15 @@ def _load_profile_env(profile_file: Path) -> dict[str, str]:
     return {name: value for name, value in parsed.items() if value is not None}
 
 
+def _effective_env(scoped: Mapping[str, str]) -> dict[str, str]:
+    """A blank profile value masks exports and still permits YAML defaults."""
+    env = {**os.environ, **scoped}
+    for key, value in scoped.items():
+        if not value:
+            env.pop(key, None)
+    return env
+
+
 def _expand(value: Any, environment: Mapping[str, str] | None = None) -> Any:
     """Recursively expand ${VAR} / ${VAR:-default} in strings."""
     env = os.environ if environment is None else environment
@@ -67,17 +76,3 @@ def _expand(value: Any, environment: Mapping[str, str] | None = None) -> Any:
     if isinstance(value, list):
         return [_expand(v, env) for v in value]
     return value
-
-
-def expand_profile(raw: dict[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
-    """Select one complete llm block before expanding its provider settings."""
-    llm = raw.get("llm")
-    if isinstance(llm, dict) and "select" in llm:
-        options = llm.get("options")
-        if set(llm) != {"select", "options"} or not isinstance(options, dict):
-            raise ConfigError("llm.select requires only select and options")
-        name = _expand(llm["select"], env)
-        if not isinstance(name, str) or not isinstance(options.get(name), dict):
-            raise ConfigError("llm.select must name a configured model option")
-        raw = {**raw, "llm": options[name]}
-    return {k: _expand(v, env) for k, v in raw.items()}

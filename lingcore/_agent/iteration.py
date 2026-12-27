@@ -243,6 +243,7 @@ async def _run_turn(
         self._turn_iterations += 1
 
         messages = self.context.render(system_prompt)
+        request = self._models.replay(messages) if self._models else messages
         self._capture_committed("prompt", {"system": system_prompt, "tools": schemas})
 
         # --- Stream one assistant turn, recovering from mid-stream loss ---
@@ -265,7 +266,7 @@ async def _run_turn(
             usage_mark = self.usage_meter.mark()
             try:
                 async with closing_stream(
-                    self.llm.stream(messages, tools=schemas)
+                    self.llm.stream(request, tools=schemas)
                 ) as stream:
                     async for chunk in stream:
                         if chunk.reasoning_delta:
@@ -393,6 +394,10 @@ async def _run_turn(
             finish_reason=finish_reason,
             finish_detail=finish_detail,
         )
+        if self._models and (
+            assistant.reasoning_content or anthropic_content or responses_content
+        ):
+            assistant.replay_scope = self._models.active_scope
         if self.output_rewriter is not None and not incomplete and not tool_calls:
             with self.recorder.span("output.rewrite"):
                 rewritten = await self.output_rewriter.rewrite(assistant.content)

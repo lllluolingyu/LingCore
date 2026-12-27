@@ -1,0 +1,7 @@
+backend: openai-siwc
+transport: websocket
+model: ${LINGCORE_SIWC_MODEL:-gpt-6.3-astra}
+modalities: [image, file]
+effort:
+  select: ${LINGCORE_REASONING_EFFORT:-medium}
+  options: [low, medium, high, xhigh]

@@ -76,6 +76,13 @@ packages = ["lingcore"]
 # The explicit file manifest prevents ignored sessions, workspaces, memories,
 # secrets, and local scratch artifacts from leaking into release wheels.
 [tool.hatch.build.targets.wheel.force-include]
+"profiles/psycho/config.yaml" = "lingcore/profile_templates/psycho/config.yaml"
+"profiles/psycho/.env.example" = "lingcore/profile_templates/psycho/.env.example"
+"profiles/psycho/role.md" = "lingcore/profile_templates/psycho/role.md"
+"profiles/psycho/workflow.md" = "lingcore/profile_templates/psycho/workflow.md"
+"profiles/psycho/commands/checkin.md" = "lingcore/profile_templates/psycho/commands/checkin.md"
+"profiles/psycho/commands/listen.md" = "lingcore/profile_templates/psycho/commands/listen.md"
+"profiles/psycho/commands/memories.md" = "lingcore/profile_templates/psycho/commands/memories.md"
 "profiles/team/config.yaml" = "lingcore/profile_templates/team/config.yaml"
 "profiles/team/.env.example" = "lingcore/profile_templates/team/.env.example"
 "profiles/team/lark.yaml" = "lingcore/profile_templates/team/lark.yaml"

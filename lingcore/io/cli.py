@@ -61,6 +61,7 @@ from lingcore.usage import TurnStats
 
 if TYPE_CHECKING:
     from lingcore._sessions.catalog import SessionCatalog
+    from lingcore.agent import Agent
     from lingcore.message import Message
     from lingcore.sessions import SessionMeta, SessionStore
     from lingcore.tools import ToolContext
@@ -83,6 +84,7 @@ class CLIFrontend:
         self.console = Console(theme=_THEME)
         self.agent_name = agent_name
         self._model = model
+        self._model_agent: Agent | None = None
         self.mode = mode
         self.review_model = review_model
         self._commands = commands or CommandCatalog()
@@ -149,6 +151,13 @@ class CLIFrontend:
         self._history: WorkspaceHistory | None = None
         self.input_interruptible = asyncio.Event()
         self.input_interruptible.set()
+
+    def bind_models(self, agent: Agent) -> None:
+        from lingcore.io._cli.models import label
+
+        self._model_agent = agent
+        if agent.current_model.backend != "injected":
+            self._model = label(agent.current_model)
 
     def bind_workspace(self, ctx: ToolContext, context: object) -> None:
         self._history = WorkspaceHistory(ctx, context, self._store)

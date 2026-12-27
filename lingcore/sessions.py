@@ -139,6 +139,7 @@ class SessionContext:
         self.lease = lease if lease is not None else store.acquire_session(session_id)
         self._compaction_turn_index: int | None = None
         self._last_sequence: int | None = None
+        self.pending_model_selection: dict[str, Any] | None = None
         self.last_user_sequence: int | None = None
         # A turn checkpoint can restore objects removed by mid-turn compaction.
         # Weak values keep their sequence identity without retaining old media.
@@ -146,8 +147,12 @@ class SessionContext:
 
     def add(self, message: Message) -> None:
         self._last_sequence = self._store.append(
-            self._session_id, message, lease=self.lease
+            self._session_id,
+            message,
+            lease=self.lease,
+            model_selection=self.pending_model_selection,
         )
+        self.pending_model_selection = None
         self._canonical[self._last_sequence] = message
         if message.role == "user" and message.name != "media":
             self.last_user_sequence = self._last_sequence

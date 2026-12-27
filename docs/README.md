@@ -11,6 +11,7 @@ For an overview of the project, see the [repository README](../README.md).
 | Choose what commands can run and where | [CLI permissions](coding-cli.md#choose-permissions) and [shell sandboxes](sandboxing.md) |
 | Test a web app with a browser and development server | [Frontend development](frontend.md) |
 | Manage a calendar, tasks, memories and reminders | [Daily home](daily-home.md) |
+| Talk things through and keep personal notes across sessions | [Emotional support](psycho.md) |
 | Connect a bot | [Telegram](telegram.md) or [Lark and Feishu](lark.md) |
 | Look up Canvas coursework | [Teaching profile](skills.md#canvas-and-the-teaching-profile) |
 | Delegate tasks, run a workflow or operate a team service | [Workflows and superagents](workflows-and-superagents.md) |
@@ -19,6 +20,8 @@ For an overview of the project, see the [repository README](../README.md).
 
 - [Profiles](profiles.md) covers YAML, environment variables, prompt layers,
   guardrails and optional output rewriting.
+- [Model selection](model-selection.md) covers shared model files, reasoning
+  effort and switching during a conversation.
 - [Model providers](providers.md) covers Chat Completions, Responses, Sign
   in with ChatGPT, Anthropic, local servers and request routing.
 - [Context and sessions](sessions.md) explains context limits, compaction,

@@ -293,6 +293,7 @@ class NetworkPolicy:
 
     allow_private_hosts: bool = False
     confirm_private_hosts: bool = True
+    confirm_urls: bool = False
     allowed_networks: tuple[IPNetwork, ...] = ()
 
 
@@ -316,6 +317,9 @@ def parse_network_policy(raw: object) -> NetworkPolicy:
         ),
         confirm_private_hosts=bool_option(
             raw, "confirm_private_hosts", True, option_path=FETCH_OPTION_PATH
+        ),
+        confirm_urls=bool_option(
+            raw, "confirm_urls", False, option_path=FETCH_OPTION_PATH
         ),
         allowed_networks=parse_fetch_allowed_networks(raw),
     )

@@ -50,7 +50,8 @@ For interactive frontends, `run_session` handles event delivery and the
 1. **Choose a profile.** [`__main__.py`](../lingcore/__main__.py) selects
    a command. [`config.py`](../lingcore/config.py) and
    [`_profile_env.py`](../lingcore/_profile_env.py) load the YAML and scoped
-   environment. [`doctor.py`](../lingcore/doctor.py) can check these without
+   environment. [`model_catalog.py`](../lingcore/model_catalog.py) resolves
+   the selected model definition and effort. [`doctor.py`](../lingcore/doctor.py) can check these without
    constructing an agent. [`profiles.py`](../lingcore/profiles.py) owns
    template initialization and state paths.
 2. **Assemble the agent.** [`agent.py`](../lingcore/agent.py) exposes
@@ -58,6 +59,9 @@ For interactive frontends, `run_session` handles event delivery and the
    selects clients, loads extensions, derives the tool registry, constructs
    context and attaches the optional session. [`io/_cli/launch.py`](../lingcore/io/_cli/launch.py)
    owns CLI session selection and replacement.
+   [`_agent/models.py`](../lingcore/_agent/models.py) restores and switches
+   the active model within a session. [`_agent/clients.py`](../lingcore/_agent/clients.py)
+   constructs and tracks the model clients.
 3. **Accept input.** [`_agent/run.py`](../lingcore/_agent/run.py) opens a
    checkpoint, usage tally and trace. [`_agent/iteration.py`](../lingcore/_agent/iteration.py)
    handles local [session controls](../lingcore/_agent/controls.py) or

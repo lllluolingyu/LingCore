@@ -25,6 +25,7 @@ from lingcore._agent.metrics import SessionMetrics
 from lingcore.background import BackgroundInbox
 from lingcore.composer import ComposeContext, PromptComposer, StaticComposer
 from lingcore.context import ConversationContext, SummarizingContext, WindowContext
+from lingcore.errors import ConfigError
 from lingcore.events import (
     AgentEvent,
     DelegatedUsageReported,
@@ -44,6 +45,7 @@ from lingcore.media_types import (
     decoded_payload_size,
 )
 from lingcore.message import Attachment, Message, ToolCall, ToolResult, UserInput
+from lingcore.model_catalog import ModelChoice
 from lingcore.plugins import (
     TurnEndEvent,
 )
@@ -61,6 +63,7 @@ from lingcore.usage import TurnClock, TurnStats, UsageMeter
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from lingcore._agent.models import ModelSession
     from lingcore.config import AgentProfile
     from lingcore.modality import MediaAdapter
     from lingcore.output_rewrite import OutputRewriter
@@ -211,6 +214,8 @@ class Agent:
             tool_ctx.confirm = traced_confirm
         self._hooks = hooks or HookRunner([], tool_ctx)
         self.commands = commands if commands is not None else CommandCatalog()
+        self._models: ModelSession | None = None
+        self._switching = False
         self._closed = False
         self.composer = composer
         self.context: ConversationContext = context or WindowContext()
@@ -337,6 +342,53 @@ class Agent:
     def ceiling_tool_schemas(self) -> list[dict[str, Any]]:
         """Read-only schemas for every authorized binding, including gated tools."""
         return self.tools.schemas()
+
+    @property
+    def current_model(self) -> ModelChoice:
+        """Display-safe selection for this session."""
+        if self._models:
+            return self._models.choice
+        return ModelChoice("default", self._session_model, "injected")
+
+    @property
+    def supports_model_selection(self) -> bool:
+        """False when, for example, the host owns a fixed client."""
+        return (
+            self._models is not None
+            and self._models.catalog is not None
+            and self._models.clients.injected is None
+        )
+
+    def available_models(self) -> tuple[str, ...]:
+        """Only aliases enabled in the selected profile, in authored order."""
+        if self._models and self._models.catalog:
+            return tuple(self._models.catalog.options)
+        return (self.current_model.name,)
+
+    async def switch_model(
+        self, name: str, effort: str | None = None, *, confirm_history: bool = False
+    ) -> ModelChoice:
+        """Change the main model between turns, leaving history and permissions intact.
+
+        The host must obtain consent before passing confirm_history=True.
+        """
+        if self._closed or self._models is None:
+            raise ConfigError("Model selection is unavailable")
+        if (
+            self._switching
+            or self._turn_checkpoint is not None
+            or self._pending_turn_message_seq is not None
+        ):
+            raise ConfigError(
+                "Wait for the current operation to finish before switching models"
+            )
+        self._switching = True
+        try:
+            return await self._models.switch(
+                self, name, effort, confirm_history=confirm_history
+            )
+        finally:
+            self._switching = False
 
     @property
     def turn_pending_finalization(self) -> bool:

@@ -29,6 +29,8 @@ Commands with arguments leave the editor open for you to finish.
 | `/sessions` | list workspace conversations across profiles |
 | `/resume [id]` | choose a conversation or enter a unique id prefix |
 | `/rewind` | choose a prompt, then restore chat, file edits or both |
+| `/model [name [effort]]` | choose a [profile model](model-selection.md) between turns |
+| `/effort [level]` | change reasoning effort for the current model |
 | `/mode [name]` | choose Ask, Edit, Auto or Full_access |
 | `/plan` | enter Ask mode when the profile has no `/plan` command |
 | `/usage` | token usage for the current session |

@@ -3,7 +3,8 @@
 Choose a backend in the [profile](profiles.md) with `llm.backend`. The
 model name alone does not select a protocol. Each YAML example below is
 a replacement for the `llm` section. Substitute a model your account or
-server supports.
+server supports. To offer several models, see [shared model definitions
+and in-session selection](model-selection.md).
 
 | Backend | API and authentication |
 | --- | --- |
@@ -34,7 +35,7 @@ the model catalog. Adjust the model and effort to suit your account.
 ```dotenv
 LINGCORE_DAILY_BACKEND=openai-siwc
 LINGCORE_SIWC_MODEL=gpt-6.3-astra
-LINGCORE_REASONING_EFFORT=xhigh
+LINGCORE_REASONING_EFFORT=medium
 ```
 
 Daily's `llm.select` chooses one complete block from `llm.options` before

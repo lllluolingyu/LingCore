@@ -1,0 +1,47 @@
+# One private profile per person. Conversations and approved memory stay in
+# this directory. The selected provider receives the active conversation.
+name: psycho
+llm:
+  select: ${LINGCORE_PSYCHO_BACKEND:-gpt}
+  options:
+    gpt: {ref: builtin/chatgpt, effort: "${LINGCORE_REASONING_EFFORT:-xhigh}"}
+    deepseek: {ref: builtin/deepseek}
+
+persona:
+  system_prompt: Offer warm, practical emotional support in the user's language.
+
+plugins: [clock, search]
+tools: [memory, search_web, fetch_url]
+tool_options:
+  clock:
+    silent: true
+    timezone: ${LINGCORE_TIMEZONE:-}
+  memory:
+    path: memory.md
+    metadata: true
+    max_bytes: 16384
+    inline_bytes: 24576
+    freeze_per_session: false
+    confirm_writes: true
+  search_web:
+    provider: ${LINGCORE_SEARCH_PROVIDER:-searxng}
+    api_key_env: ${LINGCORE_SEARCH_API_KEY_ENV:-PSYCHO_SEARCH_API_KEY}
+    confirm_queries: true
+  fetch_url:
+    confirm_urls: true
+    confirm_private_hosts: true
+    allowed_networks: []
+    max_bytes: 1048576
+    max_chars: 12000
+    offload_over_chars: 0
+
+sessions:
+  enabled: true
+context:
+  max_messages: 120
+  max_tokens: 64000
+  compaction:
+    enabled: true
+loop:
+  max_iters: 12
+  parallel_tools: false

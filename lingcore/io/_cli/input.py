@@ -373,6 +373,11 @@ async def _local_command(self: CLIFrontend, line: str) -> bool | None:
         if not selected:
             return True
         line = f"/resume {selected}"
+    if name in {"/model", "/effort"}:
+        from lingcore.io._cli.models import select as select_model
+
+        await select_model(self, name, args)
+        return True
     if name == "/mode" or (name == "/plan" and not self._commands.match("/plan")):
         from lingcore.io._cli.modes import select
 

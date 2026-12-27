@@ -288,6 +288,10 @@ async def search_web(args: SearchArgs, ctx: ToolContext) -> str:
                 "count": args.max_results,
                 "need_content": False,
             }
+    if options.confirm_queries:
+        prompt = f"Send this search to {urlsplit(url).hostname}?\n{args.query!r}"
+        if ctx.confirm is None or not await ctx.confirm(prompt):
+            raise ToolError("Web search was not approved")
     data = await _request(ctx, options, url, headers, payload)
     if (
         options.provider == "searxng"

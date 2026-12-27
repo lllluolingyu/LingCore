@@ -306,6 +306,9 @@ async def fetch_url(args: FetchArgs, ctx: ToolContext) -> str:
     approved: set[tuple[str, str | None]] = set()
 
     async def vet(url: str) -> str | None:
+        if policy.confirm_urls:
+            if ctx.confirm is None or not await ctx.confirm(f"Open this URL?\n{url!r}"):
+                raise ToolError("URL request was not approved")
         target = await _vet_url(
             url,
             allow_private_hosts=policy.allow_private_hosts,

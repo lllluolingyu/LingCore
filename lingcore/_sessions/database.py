@@ -204,8 +204,39 @@ class SessionDatabase:
                 if self._leases.owned.get(lease.session_id) == lease:
                     del self._leases.owned[lease.session_id]
 
+    def model_selection(self, session_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT json_extract(meta, '$.model_selection') FROM sessions WHERE id=?",
+                (session_id,),
+            ).fetchone()
+        if not row or row[0] is None:
+            return None
+        try:
+            data = json.loads(row[0])
+        except (ValueError, TypeError):
+            data = None
+        if not isinstance(data, dict):
+            raise SessionError("Invalid saved model selection")
+        return data
+
+    def set_model_selection(
+        self, lease: SessionLease, selection: dict[str, Any]
+    ) -> None:
+        """Never create an empty session. The first append also carries the choice."""
+        with self._write(lease.session_id, lease):
+            self._conn.execute(
+                "UPDATE sessions SET meta=json_set(meta,'$.model_selection',json(?)) WHERE id=?",
+                (json.dumps(selection), lease.session_id),
+            )
+
     def append(
-        self, session_id: str, message: Message, *, lease: SessionLease | None = None
+        self,
+        session_id: str,
+        message: Message,
+        *,
+        lease: SessionLease | None = None,
+        model_selection: dict[str, Any] | None = None,
     ) -> int:
         """Append one message and return its exact committed sequence."""
         if not is_session_id(session_id):
@@ -225,6 +256,14 @@ class SessionDatabase:
                     else "{}",
                 ),
             )
+            if model_selection is not None:
+                # Existing sessions and cross-profile branches can predate the
+                # picker. Pin the destination on the first append there too.
+                self._conn.execute(
+                    "UPDATE sessions SET meta=json_insert(meta,'$.model_selection',json(?))"
+                    " WHERE id=?",
+                    (json.dumps(model_selection), session_id),
+                )
             (seq,) = self._conn.execute(
                 "SELECT COALESCE(MAX(seq), -1) + 1 FROM messages WHERE session_id = ?",
                 (session_id,),

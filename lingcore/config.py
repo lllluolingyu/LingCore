@@ -32,8 +32,8 @@ from pydantic import (
     model_validator,
 )
 
+from lingcore._profile_env import _effective_env, _load_profile_env
 from lingcore._profile_env import _expand as _expand
-from lingcore._profile_env import _load_profile_env, expand_profile
 from lingcore.core_memory import MemoryOptions
 from lingcore.delegation.config import DelegationConfig, WorkflowConfig
 from lingcore.errors import ConfigError
@@ -41,6 +41,7 @@ from lingcore.home.config import HomeConfig
 from lingcore.llm_payload import DEFAULT_REQUEST_BYTES
 from lingcore.media_types import FALLBACK_TEXT_MAX_CHARS, NativeModality
 from lingcore.modality import DEFAULT_PDF_MAX_CHARS
+from lingcore.model_catalog import ModelCatalog, expand_profile
 from lingcore.superagent.config import SuperagentConfig
 from lingcore.terminal_options import TerminalOptions
 from lingcore.tool_options import (
@@ -443,7 +444,7 @@ class AgentProfile(BaseModel):
     of a silently ignored setting — important DX for a config-driven framework.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     name: str = "agent"
     # Where the agent's file tools (and shell) operate. Unset (the default)
@@ -475,6 +476,7 @@ class AgentProfile(BaseModel):
     skills: list[str] = Field(default_factory=list)
     plugins: list[str] = Field(default_factory=list)
     tool_options: dict[str, Any] = Field(default_factory=dict)
+    _model_catalog: ModelCatalog | None = PrivateAttr(default=None)
     _terminal_options: TerminalOptions = PrivateAttr(default_factory=TerminalOptions)
     _authored_tools: frozenset[str] | None = PrivateAttr(default=None)
 
@@ -616,16 +618,9 @@ class AgentProfile(BaseModel):
             raise ConfigError(f"invalid YAML in {path}: {e}") from None
         if not isinstance(raw, dict):
             raise ConfigError(f"profile {path} must be a mapping at the top level")
-        # The explicitly selected profile overrides ambient variables inherited
-        # from the shell, without copying either source into process globals.
-        # An empty profile value still blocks the exported variable but counts
-        # as unset, so a ${VAR:-default} expansion falls back to its default
-        # (invariant 4) instead of injecting an empty string.
-        effective_env = {**os.environ, **profile_env}
-        for name, value in profile_env.items():
-            if not value:
-                effective_env.pop(name, None)
-        expanded = expand_profile(raw, effective_env)
+        expanded, catalog = expand_profile(
+            raw, _effective_env(profile_env), p.parent.resolve()
+        )
         try:
             profile = cls.model_validate(expanded)
         except Exception as e:
@@ -634,6 +629,7 @@ class AgentProfile(BaseModel):
             raise ConfigError(f"invalid profile {path}: {e}") from None
         # Store the directory so callers can resolve sibling files (prompt
         # layers, memory.md, skills/) without knowing the load path.
+        profile._model_catalog = catalog
         object.__setattr__(profile, "_source_dir", p.parent.resolve())
         object.__setattr__(profile, "_profile_env", profile_env)
         # Keep the convenient ``profile.llm.resolve_api_key()`` API working

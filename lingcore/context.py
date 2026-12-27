@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -96,7 +97,10 @@ class WindowContext:
         max_tokens: int = 12_000,
         model: str = "gpt-4o",
         evict_to_ratio: float = 0.5,
+        *,
+        replay_native: Callable[[Message], bool] | None = None,
     ) -> None:
+        self._replay_native = replay_native
         self.max_messages = max_messages
         self.max_tokens = max_tokens
         # Low-water mark (tokens) eviction drops down to when a hard cap is
@@ -144,6 +148,13 @@ class WindowContext:
         self._messages = list(messages)
         self._anchor = None
         self._floor = 0
+
+    def change_model(self, model: str) -> None:
+        """Discard tokenizer and measured baselines without changing the window."""
+        self._model = model
+        self._enc = None
+        self._encoding_resolved = False
+        self._anchor = None
 
     def prepare_usage(self, prompt: str, schemas: str, model: str | None) -> None:
         """A changed request prefix cannot reuse a previous input count."""
@@ -209,24 +220,8 @@ class WindowContext:
         # Approximate but stable: encode content plus any tool-call argument
         # text. Exact accounting is the API's job; this only drives trimming.
         n = self._text_tokens(message.content or "")
-        # Signed Anthropic state can include long opaque signatures or redacted
-        # data even when no readable thinking is returned. Count that state,
-        # but don't count a duplicated reasoning_content summary twice.
-        reasoning_tokens = self._text_tokens(message.reasoning_content or "")
-        anthropic_tokens = 0
-        for block in message.anthropic_content or []:
-            if block.get("type") in {"thinking", "redacted_thinking"}:
-                for key in ("thinking", "signature", "data"):
-                    value = block.get(key)
-                    if isinstance(value, str):
-                        anthropic_tokens += self._text_tokens(value)
-        responses_tokens = 0
-        for item in message.responses_content or []:
-            if item.get("type") == "reasoning":
-                # Opaque bytes still consume retained context. This is a local
-                # eviction estimate, never a claim about provider billing.
-                responses_tokens += self._text_tokens(json.dumps(item))
-        n += max(reasoning_tokens, anthropic_tokens, responses_tokens)
+        if self._replay_native is None or self._replay_native(message):
+            n += self._native_tokens(message)
         for attachment in message.attachments:
             # Floors reflect the wire cost a fallback can't capture: a native
             # image/PDF part (no fallback_text but real tokens), versus text
@@ -245,6 +240,26 @@ class WindowContext:
         for tc in message.tool_calls:
             n += self._text_tokens(tc.name) + self._text_tokens(str(tc.arguments))
         return n + 4  # per-message overhead fudge
+
+    def _native_tokens(self, message: Message) -> int:
+        # Signed Anthropic state can include long opaque signatures or redacted
+        # data even when no readable thinking is returned. Count that state,
+        # but don't count a duplicated reasoning_content summary twice.
+        reasoning_tokens = self._text_tokens(message.reasoning_content or "")
+        anthropic_tokens = 0
+        for block in message.anthropic_content or []:
+            if block.get("type") in {"thinking", "redacted_thinking"}:
+                for key in ("thinking", "signature", "data"):
+                    value = block.get(key)
+                    if isinstance(value, str):
+                        anthropic_tokens += self._text_tokens(value)
+        responses_tokens = 0
+        for item in message.responses_content or []:
+            if item.get("type") == "reasoning":
+                # Opaque bytes still consume retained context. This is a local
+                # eviction estimate, never a claim about provider billing.
+                responses_tokens += self._text_tokens(json.dumps(item))
+        return max(reasoning_tokens, anthropic_tokens, responses_tokens)
 
     def _text_tokens(self, text: str) -> int:
         """Count text with tiktoken, or estimate when its data is unavailable.
@@ -393,6 +408,13 @@ class SummarizingContext:
         self._max_summary_calls = max_summary_calls
         self._request_view: list[Message] | None = None
         self._checked_prompt: str | None = None
+        self._deferred = False
+
+    def change_model(self, model: str, summarizer: Any) -> None:
+        self._w.change_model(model)
+        self._summarizer = summarizer
+        self._request_view = None
+        self._checked_prompt = None
         self._deferred = False
 
     def add(self, message: Message) -> None:

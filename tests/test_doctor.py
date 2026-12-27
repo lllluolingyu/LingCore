@@ -319,6 +319,7 @@ def test_every_shipped_profile_that_needs_env_has_complete_safe_example(
         "team": {"LINGCORE_API_KEY", "LARK_APP_ID", "LARK_APP_SECRET"},
         "coding": set(),
         "frontend": {"LLY_API_KEY"},
+        "psycho": {"DEEPSEEK_API_KEY", "SEARXNG_URL", "PSYCHO_SEARCH_API_KEY"},
         "daily": {"DEEPSEEK_API_KEY", "SEARXNG_URL", "EXA_API_KEY"},
         "teaching": {"LLY_API_KEY", "CANVAS_URL", "CANVAS_TOKEN"},
     }
