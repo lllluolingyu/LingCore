@@ -1,7 +1,11 @@
 name: team
+# The unattended service defaults to an API key. Roles inherit this model
+# unless they explicitly select a model from delegation.models.
 llm:
-  model: ${LINGCORE_MODEL:-gpt-6-astra}
-  api_key_env: LINGCORE_API_KEY
+  select: ${LINGCORE_TEAM_BACKEND:-deepseek}
+  options:
+    deepseek: {ref: builtin/deepseek}
+    gpt: {ref: builtin/chatgpt}
 persona:
   system_prompt: >-
     Route outside requests under the host policy. Forward original requests to

@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 
 from lingcore.config import AgentProfile
+from lingcore.doctor import required_environment_names
 from lingcore.errors import ConfigError
-from lingcore.profiles import initialize_profile
+from lingcore.profiles import PROFILE_TEMPLATE_FILES, initialize_profile
 
 
 def _write(root: Path, text: str) -> Path:
@@ -23,6 +24,9 @@ def _write(root: Path, text: str) -> Path:
         ("daily", "openai-siwc", "medium", "openai"),
         ("psycho", "gpt", "xhigh", "deepseek"),
         ("coding", "gpt", "medium", "deepseek"),
+        ("frontend", "gpt", "medium", "deepseek"),
+        ("teaching", "gpt", "medium", "deepseek"),
+        ("team", "gpt", "medium", "deepseek"),
     ],
 )
 def test_bundled_efforts_are_independent(
@@ -50,6 +54,58 @@ def test_bundled_efforts_are_independent(
             catalog.resolve(loaded, flash, "xhigh")
         with pytest.raises(ConfigError, match="declared options"):
             catalog.resolve(loaded, chatgpt, "max")
+
+
+@pytest.mark.parametrize("name", PROFILE_TEMPLATE_FILES)
+def test_template_model_choices_and_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    root = initialize_profile(name, destination=tmp_path / name)
+    selector = f"LINGCORE_{name.upper()}_BACKEND"
+    for key in (
+        selector,
+        "LINGCORE_SIWC_MODEL",
+        "LINGCORE_REASONING_EFFORT",
+        "LINGCORE_MODEL",
+        "LINGCORE_BASE_URL",
+        "LINGCORE_API_KEY_ENV",
+        "LINGCORE_REWRITE_ENABLED",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "exported-test-value")
+    env = root / ".env"
+    env.write_bytes((root / ".env.example").read_bytes())
+    profile = AgentProfile.load(root)
+    catalog = profile._model_catalog
+    assert catalog is not None
+    gpt, flash = ("openai-siwc", "openai") if name == "daily" else ("gpt", "deepseek")
+    assert catalog.default == (flash if name in {"daily", "team"} else gpt)
+    assert set(catalog.options) == {gpt, flash}
+    coding = name in {"coding", "frontend"}
+    assert catalog.options[gpt]["ref"] == (
+        "builtin/chatgpt-coding" if coding else "builtin/chatgpt"
+    )
+    assert catalog.options[flash] == {"ref": "builtin/deepseek"}
+
+    # Changing the startup alias must match the interactive choice and
+    # leave the profile's tools, sandbox, roles and extra providers alone.
+    for alias in (gpt, flash):
+        monkeypatch.setenv(selector, alias)
+        active = AgentProfile.load(root)
+        cfg, choice = catalog.resolve(profile, alias)
+        assert active.llm == cfg
+        assert active.model_dump(exclude={"llm"}) == profile.model_dump(exclude={"llm"})
+        assert set(cfg.modalities) == {"image", "file"}
+        if alias == gpt:
+            assert cfg.backend == "openai-siwc" and cfg.transport == "websocket"
+            assert cfg.send_session_id is coding
+            assert cfg.api_key_env is None
+            assert "DEEPSEEK_API_KEY" not in required_environment_names(active)
+        else:
+            assert cfg.backend == "openai" and cfg.model == "deepseek-flash"
+            assert cfg.resolve_api_key() == "exported-test-value"
+            assert "DEEPSEEK_API_KEY" in required_environment_names(active)
+            assert choice.effort == "high"
 
 
 def test_replacement_model_does_not_receive_flash_effort(tmp_path: Path) -> None:

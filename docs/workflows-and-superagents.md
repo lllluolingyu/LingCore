@@ -31,10 +31,24 @@ survive the vote. Failed and dropped results are counted in the run result.
 Roles live in `roles/*.yaml`, with an optional matching Markdown persona. The
 coding profile ships `explorer`, `reviewer`, `skeptic`, and `writer`. The `general`
 role is always available. Roles select tools, workspace, model alias, static skills, context
-layers and tighter limits. Model aliases are complete LLM configurations under
-`delegation.models`; roles cannot specify endpoints or remove inherited policy.
+layers and tighter limits. Workers inherit the parent model at launch unless
+the role or workflow selects an alias from `delegation.models`. That list
+is separate from the interactive `llm.options`. Roles cannot specify
+endpoints or remove inherited policy.
 The effective tool set is the intersection of the role, the delegating batch's
 current authorization, and any requested narrowing. Skills cannot enlarge it.
+
+For example, merge this into your profile and set `model: review` in
+`roles/reviewer.yaml` to use the same [bundled model](model-selection.md)
+for every reviewer. This role will send its context to DeepSeek even
+when the parent uses ChatGPT. Supply `DEEPSEEK_API_KEY` to the profile
+and run `lingcore doctor` with the profile path before starting the workflow.
+
+```yaml
+delegation:
+  models:
+    review: {ref: builtin/deepseek}
+```
 
 ### Delegate independent tasks
 
@@ -212,17 +226,34 @@ once any effecting worker has started.
 
 ## Run a team service
 
+Initialize a writable [Team profile](../profiles/team/config.yaml).
+For a wheel installation, include the `lingcore[lark]` extra.
+
 ```sh
 lingcore profile init team --destination ./my-team
-# Fill my-team/.env, requester/approver allowlists and channel settings.
-lingcore doctor -p ./my-team
-lingcore superagent start -p ./my-team
-lingcore superagent status -p ./my-team
 ```
 
-The team profile is an operator template: configure an actual model key, Lark
-credentials, requester/approver IDs, and the ticket workspace setup before use.
-It requires a fail-closed Bubblewrap or OCI shell sandbox. Host shell execution
+Use [the template](../profiles/team/.env.example) to configure
+`my-team/.env` or export these settings under the service account.
+
+1. Supply `DEEPSEEK_API_KEY` for the default `deepseek` choice. To use
+   ChatGPT, set `LINGCORE_TEAM_BACKEND=gpt` and run `lingcore siwc login`
+   as that account. The router and bundled worker roles use the selected
+   model. Choose a provider approved for incoming requests and ticket files.
+2. Set `LARK_APP_ID`, `LARK_APP_SECRET`, `TEAM_REQUESTER` and `TEAM_APPROVER`.
+   The last two are app-scoped user IDs. Review `my-team/lark.yaml`,
+   including the [domain](lark.md#install-and-run) and allowlists.
+   The default domain is Feishu. Set `domain: lark` for international Lark.
+3. Review the ticket workspace and sandbox, then run the offline check.
+   Start the service only when the settings are ready.
+
+```sh
+lingcore doctor -p ./my-team
+lingcore superagent start -p ./my-team
+```
+
+Check `lingcore superagent status -p ./my-team` in another terminal.
+The service requires a fail-closed Bubblewrap or OCI shell sandbox. Host shell execution
 is refused at startup and by doctor. The optional `executor.prepare` command runs
 inside that sandbox before the executor; an interrupted/failed preparation is
 retained for inspection and is not blindly repeated.

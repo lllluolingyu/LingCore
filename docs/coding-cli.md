@@ -3,6 +3,10 @@
 Point the CLI at the project you want to work on. Without a workspace
 setting each profile gets its own `workspace/` directory.
 
+Coding starts with [Sign in with ChatGPT](getting-started.md#connect-a-model).
+For DeepSeek, set `LINGCORE_CODING_BACKEND=deepseek` and supply
+`DEEPSEEK_API_KEY` in the shell or [Coding's `.env`](../profiles/coding/.env.example).
+
 ```sh
 uv run lingcore -p profiles/coding -w . --mode ask
 ```

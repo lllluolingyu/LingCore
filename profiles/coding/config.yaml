@@ -1,5 +1,5 @@
-# LingCore coding-agent profile using OpenAI Sign in with ChatGPT.
-# Connect an account with `lingcore siwc login` before starting the agent.
+# Coding with Sign in with ChatGPT or DeepSeek.
+# Run `lingcore siwc login` or select DeepSeek in this profile's .env.
 #
 # A general software-engineering agent: workspace-confined file and read-only
 # git tools, a Bubblewrap-sandboxed shell (confirmation-gated, offline by

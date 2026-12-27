@@ -102,10 +102,14 @@ paths affected by your change.
 A profile in [profiles/](../profiles/) can define a new kind of assistant
 without a runtime branch. Keep credentials out of template files and provide
 a secret-free `.env.example` when environment names are required.
-Check profile and plugin metadata without launching the model.
+Prefer [model references](model-selection.md) for shared provider settings.
+Use a bare variable name in the example to preserve exports when copied.
+Check profile and plugin metadata without launching the model. Run
+`doctor` for each startup alias, since it checks only the selected option.
 
 ```sh
 uv run lingcore doctor -p profiles/teaching
+LINGCORE_TEACHING_BACKEND=deepseek uv run lingcore doctor -p profiles/teaching
 uv run lingcore plugin list -p profiles/teaching
 uv run lingcore plugin info canvas -p profiles/teaching
 ```
@@ -114,7 +118,8 @@ When adding template assets, update both `PROFILE_TEMPLATE_FILES` in
 [profiles.py](../lingcore/profiles.py) and the wheel’s `force-include`
 manifest in [pyproject.toml](../pyproject.toml). Keep the manifests
 explicit so credentials, databases, workspaces and other runtime files
-stay out of the wheel. Run `uv build` and check the
+stay out of the wheel. Build from a clean checkout with `uv build`. Check
+the source archive for unintended files and test the
 [installed profile flow](getting-started.md#from-an-installed-wheel).
 The root README supplies the package’s long description.
 

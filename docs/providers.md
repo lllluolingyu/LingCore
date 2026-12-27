@@ -1,14 +1,17 @@
 # Model providers
 
-Choose a backend in the [profile](profiles.md) with `llm.backend`. The
-model name alone does not select a protocol. Each YAML example below is
-a replacement for the `llm` section. Substitute a model your account or
-server supports. To offer several models, see [shared model definitions
-and in-session selection](model-selection.md).
+For a bundled profile, start with the [profile selectors](model-selection.md#choose-a-starting-model).
+The selected model definition sets `backend`, which chooses a protocol.
+The alias shown in the picker can be any name the profile author chose.
+
+The single-model examples below show full `llm` sections.
+To reuse one, save the fields **inside** `llm` as a
+[shared or local model definition](model-selection.md#define-one-model-for-multiple-profiles).
+Use a model your account or server supports.
 
 | Backend | API and authentication |
 | --- | --- |
-| [`openai-siwc`](#sign-in-with-chatgpt-for-open-source-use) | Responses with Sign in with ChatGPT, used by the coding profile |
+| [`openai-siwc`](#sign-in-with-chatgpt-for-open-source-use) | Responses with Sign in with ChatGPT |
 | [`openai`](#chat-completions) | Chat Completions with an API key or a [local endpoint](#local-servers), the default backend |
 | [`openai-responses`](#native-openai-responses) | Responses with an API key |
 | [`anthropic`](#native-anthropic-caching-and-thinking) | Native Messages with an API key |
@@ -38,20 +41,17 @@ LINGCORE_SIWC_MODEL=gpt-6.3-astra
 LINGCORE_REASONING_EFFORT=medium
 ```
 
-Daily's `llm.select` chooses one complete block from `llm.options` before
-expanding that block's variables. The default `openai` option uses the
-API-key settings. The `openai-siwc` option uses the selected ChatGPT
+Daily's default `openai` option uses the DeepSeek API key. The
+`openai-siwc` option uses the selected ChatGPT
 account and reuses a [WebSocket connection](#websockets-and-session-routing)
 to the OpenAI Responses endpoint, with HTTP fallback. Web search and
 optional output rewriting have separate provider settings.
 
-For a profile with a single `llm` block, set the backend and a model from
-your account's catalog directly in the YAML.
+For a profile that offers only ChatGPT, reference the bundled definition.
+Use `LINGCORE_SIWC_MODEL` to select another slug from your account's list.
 
 ```yaml
-llm:
-  backend: openai-siwc
-  model: gpt-6.2-sol
+llm: {ref: builtin/chatgpt}
 ```
 
 The SIWC backend streams non-stored requests over HTTPS or WSS at
@@ -80,17 +80,22 @@ llm:
   api_key_env: OPENAI_API_KEY
 ```
 
-The [frontend profile](../profiles/frontend/config.yaml) already exposes
-these settings as variables. You can put the following in
-`profiles/frontend/.env` and follow the [frontend setup](frontend.md).
+To add this endpoint to [Frontend](frontend.md), save those four fields
+in `models/api.yaml` under your writable profile and add the `api` entry
+to the picker. This keeps the bundled DeepSeek key and its reasoning
+settings separate from the new endpoint.
 
-```dotenv
-# profiles/frontend/.env
-LINGCORE_BASE_URL=https://api.openai.com/v1
-LINGCORE_MODEL=gpt-4o
-LINGCORE_API_KEY_ENV=OPENAI_API_KEY   # names the var holding your key
-OPENAI_API_KEY=sk-...
+```yaml
+llm:
+  select: ${LINGCORE_FRONTEND_BACKEND:-gpt}
+  options:
+    gpt: {ref: builtin/chatgpt-coding}
+    deepseek: {ref: builtin/deepseek}
+    api: {ref: local/api}
 ```
+
+Set `LINGCORE_FRONTEND_BACKEND=api` and supply `OPENAI_API_KEY` in the
+profile's private `.env` or the shell. Run `lingcore doctor -p path/to/profile`.
 
 Set `llm.preserve_reasoning: true` for providers that require
 `reasoning_content` on earlier assistant messages during tool use. LingCore
@@ -114,19 +119,13 @@ llm:
   send_prompt_cache_key: false
 ```
 
-If adapting the bundled frontend profile through its environment instead,
-the profile still requires a value for the variable named by `api_key_env`.
-
-```dotenv
-# profiles/frontend/.env
-LINGCORE_BASE_URL=http://localhost:11434/v1
-LINGCORE_MODEL=qwen2.5-coder:7b
-LLY_API_KEY=local
-```
-
-Set `llm.modalities: []` in the profile copy to use [text fallbacks](workspace-tools.md#attachments)
-for images and PDFs. Set `llm.send_prompt_cache_key: false` if the server
-rejects that field.
+To keep your other choices, save the fields inside `llm` in
+`models/desktop.yaml` and add `desktop: {ref: local/desktop}` under
+`llm.options`. Select `desktop` in the profile's `.env` or use
+`/model desktop` between turns. Omit `api_key_env` for a server that
+needs no key. A model with `modalities: []` needs
+[fallbacks](workspace-tools.md#attachments) for images and PDFs. For
+Frontend, check image support before relying on visual verification.
 
 ## Native OpenAI Responses
 
@@ -171,9 +170,11 @@ and [function-calling guide](https://developers.openai.com/api/docs/guides/funct
 
 ## WebSockets and session routing
 
-The bundled `coding` profile enables both settings below. To enable them in an
-existing `openai-responses` or `openai-siwc` profile, add the two settings to
-its `llm` block and keep the current model and credentials.
+Coding and Frontend enable both settings below through
+[`builtin/chatgpt-coding`](../lingcore/bundled_models/chatgpt-coding.yaml).
+[`builtin/chatgpt`](../lingcore/bundled_models/chatgpt.yaml) uses WebSockets
+without the session header. To enable both on your own Responses model,
+add `transport` and `send_session_id` to its definition.
 
 ```yaml
 llm:

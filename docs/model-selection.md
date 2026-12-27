@@ -5,28 +5,68 @@ LingCore resolves the settings, checks the selection and keeps it with the
 session. Terminal, browser and mobile clients use the same API. Changing a selection
 leaves the profile file and other conversations alone.
 
+## Choose a starting model
+
+Set the selector in the `.env` next to the profile's `config.yaml`.
+Choose one of the aliases in that row. **Bold** marks the default.
+Each profile links to its environment template.
+
+This table describes the current checkout. The **v0.8.1** templates
+for Frontend, Teaching and Team still use a single model. To add the
+picker to a copy of those templates, see [updating a profile](profiles.md#update-a-profile-copy).
+
+| Profile | Selector | ChatGPT | DeepSeek |
+| --- | --- | --- | --- |
+| [Coding](../profiles/coding/.env.example) | `LINGCORE_CODING_BACKEND` | **`gpt`** | `deepseek` |
+| [Frontend](../profiles/frontend/.env.example) | `LINGCORE_FRONTEND_BACKEND` | **`gpt`** | `deepseek` |
+| [Daily](../profiles/daily/.env.example) | `LINGCORE_DAILY_BACKEND` | `openai-siwc` | **`openai`** |
+| [Emotional support](../profiles/psycho/.env.example) | `LINGCORE_PSYCHO_BACKEND` | **`gpt`** | `deepseek` |
+| [Teaching](../profiles/teaching/.env.example) | `LINGCORE_TEACHING_BACKEND` | **`gpt`** | `deepseek` |
+| [Team](../profiles/team/.env.example) | `LINGCORE_TEAM_BACKEND` | `gpt` | **`deepseek`** |
+
+The selector sets `llm.select`, a key in `llm.options`. The referenced
+definition supplies the model ID, protocol and credential source. Daily retains
+its original aliases. Its `openai` choice uses the Chat Completions
+protocol to talk to DeepSeek by default.
+
+- **ChatGPT** uses [Sign in with ChatGPT](providers.md#sign-in-with-chatgpt-for-open-source-use).
+  Run `lingcore siwc login` and `lingcore siwc models` under the account
+  running LingCore. Coding and Frontend reference `builtin/chatgpt-coding`
+  (`gpt-6.2-sol`, session header enabled). The other profiles reference
+  `builtin/chatgpt` (`gpt-6.3-astra`). Set `LINGCORE_SIWC_MODEL` if needed.
+- **DeepSeek** uses `builtin/deepseek` (`deepseek-flash`). Supply
+  `DEEPSEEK_API_KEY` in the process environment or private `.env`.
+  `LINGCORE_MODEL`, `LINGCORE_BASE_URL` and `LINGCORE_API_KEY_ENV` override
+  this definition. Review the URL and key name together. For a different
+  protocol or a server with different sampling or media support, define
+  a [separate option](providers.md).
+
+For example, to start Frontend with an exported DeepSeek key, add this
+line to `profiles/frontend/.env` and leave Coding's settings alone.
+
+```dotenv
+LINGCORE_FRONTEND_BACKEND=deepseek
+```
+
+Run `uv run lingcore doctor -p profiles/frontend` from the checkout.
+Look for `Default model deepseek (high effort)`. Doctor checks
+only the selected chat option plus the profile's other requirements.
+It makes no provider calls. Restart your frontend after changing `.env`.
+For [Team](workflows-and-superagents.md#run-a-team-service), choose the
+model under the service account before starting the router.
+
 ## Try the controls
 
-In [Coding](../profiles/coding/config.yaml) or
-[Emotional support](psycho.md), use `/model` to choose a model and
-`/effort` to choose a reasoning level. You can also type
-`/model gpt high` or `/effort medium` directly. Use `/status` to inspect
-the active configuration. In LingChat and AgentGUI, use the selectors above
-the composer. On a paired phone, tap the model name or the effort level
-above the message field. The phone shows only the choices offered by the
-connected profile. Finish or stop the current turn before changing either setting.
+1. In the interactive `lingcore -p path/to/profile` CLI, run `/status` to
+   check the current model. Use `/effort low` to change its reasoning level.
+2. With both providers configured, use `/model` between turns. Try
+   `/model gpt high` in Frontend, or `/model openai-siwc high` in Daily.
+   Confirm the switch and check `/status` again.
+3. Open a new chat with `/new` to return to the profile default.
 
-| Profile | New chat by default | Other choice | Environment override for new chats |
-| --- | --- | --- | --- |
-| Coding | `gpt` | `deepseek` | `LINGCORE_CODING_BACKEND` |
-| Daily | `openai` (DeepSeek by default) | `openai-siwc` | `LINGCORE_DAILY_BACKEND` |
-| Emotional support | `gpt` | `deepseek` | `LINGCORE_PSYCHO_BACKEND` |
-
-The ChatGPT entries use [Sign in with ChatGPT](providers.md#sign-in-with-chatgpt-for-open-source-use).
-The DeepSeek chat entry expects `DEEPSEEK_API_KEY` by default. Each profile
-reads its own environment. A listed alternative can require additional setup.
-Run `lingcore doctor -p path/to/profile` to check the startup configuration
-without making a request.
+In LingChat and AgentGUI, use the selectors above the composer. On a
+paired phone, tap the model name or effort above the message field.
+Finish or stop the current turn before changing either setting.
 
 **Review the destination before switching.** A different model can receive
 retained messages, tool results, attachments and profile memory on the next
@@ -53,8 +93,9 @@ effort:
   options: [low, medium, high]
 ```
 
-Use this section in as many profiles as needed. Each profile can choose
-its own default effort for the same file.
+Use the following block in a custom profile. In an existing template,
+add just the `review` line under `llm.options` to keep its other choices.
+Each profile can choose its own default effort for the same file.
 
 ```yaml
 llm:
@@ -62,13 +103,12 @@ llm:
   options:
     chat: {ref: builtin/chatgpt}
     review: {ref: shared/review, effort: high}
-    private: {ref: local/private}
 ```
 
 | Reference | Source |
 | --- | --- |
 | `shared/review` | Per-user `lingcore/models/review.yaml` above |
-| `local/private` | `models/private.yaml` beside the profile configuration |
+| `local/rewrite` | `models/rewrite.yaml` beside the profile configuration, as in [Daily](../profiles/daily/models/rewrite.yaml) |
 | `builtin/chatgpt`, `builtin/chatgpt-coding`, `builtin/deepseek` | [Definitions distributed with LingCore](../lingcore/bundled_models/) |
 
 Only the specific aliases in the profile appear in its picker. Choose short
@@ -83,18 +123,25 @@ primary option is expanded. A missing optional model file or key can be
 configured later. Keep definitions in trusted directories because they
 specify the endpoint that receives requests and credentials.
 
+For an offline check, set `llm.select` to `review` in a test copy, then
+run `lingcore doctor -p path/to/copy`. Check for `review (high effort)`
+and the source of `REVIEW_API_KEY`. Restore your preferred default.
+
 For a single shared model use `llm: {ref: shared/review}`. For a collection
 of local files use `llm: {select: quick, options: [quick, careful]}`.
 You can still write complete inline options or a plain `llm` block.
 The auxiliary fields `media_fallback.image`, `output_rewrite.llm` and
 `delegation.models.<name>` also accept a single reference. They have their
 own settings and remain configured independently of the primary picker.
+LingCore loads these definitions when reading the profile. Keep the
+referenced files alongside the configuration even for disabled rewriting.
 
 ## Reasoning effort
 
-The shared DeepSeek Flash definition offers `low`, `high` and `max`, starting
-at `high`. Daily's Astra option starts at `medium`. Emotional support starts
-at `xhigh`. Set `LINGCORE_REASONING_EFFORT` in a profile's private `.env`
+DeepSeek Flash offers `low`, `high` and `max`, starting at `high`.
+Both ChatGPT definitions offer `low`, `medium`, `high` and `xhigh`.
+ChatGPT starts at `medium` except in Emotional support, which starts at
+`xhigh`. Set `LINGCORE_REASONING_EFFORT` in a profile's private `.env`
 to change its ChatGPT default. Each saved chat keeps its own choices.
 
 For a definition with an environment-controlled model name, the optional

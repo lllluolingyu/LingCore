@@ -69,6 +69,16 @@ build-backend = "hatchling.build"
 [tool.hatch.version]
 path = "lingcore/__init__.py"
 
+# An exported source tree can have no Git metadata. Keep the separate
+# LingChat checkout and profile state out of source archives there too.
+[tool.hatch.build.targets.sdist]
+exclude = [
+    "/LingChat", ".env", "/profiles/*/workspace", "/profiles/*/.lingcore",
+    "/profiles/*/sessions.db*", "/profiles/*/superagent.sqlite3*",
+    "/profiles/*/memory.md*", "/profiles/*/calendar.ics*", "/profiles/*/traces",
+    "/profiles/*/telegram.yaml", "/profiles/*/lark.yaml", "!/profiles/team/lark.yaml",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["lingcore"]
 
@@ -109,6 +119,7 @@ packages = ["lingcore"]
 "profiles/frontend/world.md" = "lingcore/profile_templates/frontend/world.md"
 "profiles/daily/.env.example" = "lingcore/profile_templates/daily/.env.example"
 "profiles/daily/config.yaml" = "lingcore/profile_templates/daily/config.yaml"
+"profiles/daily/models/rewrite.yaml" = "lingcore/profile_templates/daily/models/rewrite.yaml"
 "profiles/daily/role.md" = "lingcore/profile_templates/daily/role.md"
 "profiles/daily/workflow.md" = "lingcore/profile_templates/daily/workflow.md"
 "profiles/daily/world.md" = "lingcore/profile_templates/daily/world.md"

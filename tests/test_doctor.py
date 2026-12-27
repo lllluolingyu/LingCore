@@ -296,8 +296,8 @@ tool_options:
 
 
 def test_every_shipped_profile_that_needs_env_has_complete_safe_example(
-    monkeypatch,
-):
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import lingcore.config as config_module
 
     # A developer may have real ignored files under profiles/. Template tests
@@ -308,7 +308,10 @@ def test_every_shipped_profile_that_needs_env_has_complete_safe_example(
         "LINGCORE_BASE_URL",
         "LINGCORE_MODEL",
         "LINGCORE_WORKSPACE",
-        "LLY_API_KEY",
+        "LINGCORE_SIWC_MODEL",
+        "LINGCORE_REASONING_EFFORT",
+        "LINGCORE_REWRITE_ENABLED",
+        "LINGCORE_SEARCH_API_KEY_ENV",
         "DEEPSEEK_API_KEY",
         "CANVAS_URL",
         "CANVAS_TOKEN",
@@ -316,36 +319,38 @@ def test_every_shipped_profile_that_needs_env_has_complete_safe_example(
         monkeypatch.delenv(name, raising=False)
 
     expected = {
-        "team": {"LINGCORE_API_KEY", "LARK_APP_ID", "LARK_APP_SECRET"},
+        "team": {"DEEPSEEK_API_KEY", "LARK_APP_ID", "LARK_APP_SECRET"},
         "coding": set(),
-        "frontend": {"LLY_API_KEY"},
+        "frontend": set(),
         "psycho": {"DEEPSEEK_API_KEY", "SEARXNG_URL", "PSYCHO_SEARCH_API_KEY"},
         "daily": {"DEEPSEEK_API_KEY", "SEARXNG_URL", "EXA_API_KEY"},
-        "teaching": {"LLY_API_KEY", "CANVAS_URL", "CANVAS_TOKEN"},
+        "teaching": {"CANVAS_URL", "CANVAS_TOKEN"},
     }
     found = {path.name for path in (REPO_ROOT / "profiles").iterdir() if path.is_dir()}
     assert found == set(expected)
 
     for profile_name, names in expected.items():
         root = REPO_ROOT / "profiles" / profile_name
+        selector = f"LINGCORE_{profile_name.upper()}_BACKEND"
+        monkeypatch.delenv(selector, raising=False)
         profile = AgentProfile.load(root)
         assert required_example_names(profile) == names
-        example_path = root / ".env.example"
-        if not names:
-            if example_path.is_file():
-                parsed = dotenv_values(example_path, interpolate=False)
-                assert all(
-                    value in (None, "")
-                    for key, value in parsed.items()
-                    if key.endswith(("KEY", "TOKEN", "SECRET"))
-                )
-            continue
-        assert example_path.is_file()
-        parsed = dotenv_values(example_path, interpolate=False)
-        assert names <= set(parsed)
-        for name in names:
-            if name.endswith(("KEY", "TOKEN")):
-                assert parsed[name] in (None, "")
+        example = root / ".env.example"
+        parsed = dotenv_values(example, interpolate=False)
+        lines = example.read_text("utf-8").splitlines()
+        assert all(
+            value is None
+            for key, value in parsed.items()
+            if key.endswith(("KEY", "TOKEN", "SECRET"))
+        )
+        catalog = profile._model_catalog
+        assert catalog is not None
+        for alias in catalog.options:
+            assert f"# {selector}={alias}" in lines
+            monkeypatch.setenv(selector, alias)
+            for key in required_example_names(AgentProfile.load(root)):
+                # A fresh copy must not mask a credential exported by the host.
+                assert key in parsed and parsed[key] is None
 
 
 def test_daily_example_preserves_exported_search_settings(tmp_path):

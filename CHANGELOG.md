@@ -5,6 +5,17 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+### Changed
+
+- [Frontend, Teaching and Team](docs/model-selection.md#choose-a-starting-model)
+  now offer ChatGPT and DeepSeek. Frontend and Teaching start with ChatGPT.
+  Team starts with DeepSeek. Review the provider before starting an existing
+  deployment with the new templates.
+- Daily keeps its optional editor settings in
+  [`models/rewrite.yaml`](profiles/daily/models/rewrite.yaml). Use
+  [profile upgrade](docs/daily-home.md#upgrade-a-daily-copy) to bring the
+  definition and its reference into a writable copy together.
+
 ## [0.8.1] - 2026-12-27
 
 ### Added

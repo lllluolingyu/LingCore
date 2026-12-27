@@ -43,13 +43,13 @@ Set `LINGCORE_STATE_HOME` in the launching environment to override the
 state directory. This also changes which [CLI session index](coding-cli.md#resume-across-profiles)
 you see. Use `profile init daily --name personal` for a named copy or
 `profile init daily --destination ./my-daily` for an explicit directory.
-Select that directory with `-p`. See [upgrading Daily](daily-home.md#upgrade-a-daily-copy)
-to update an existing copy.
+Select that directory with `-p`. See [updating a profile copy](profiles.md#update-a-profile-copy)
+if you already have a working profile.
 
 ## Connect a model
 
-The [coding profile](../profiles/coding/config.yaml) uses Sign in with
-ChatGPT. Sign in and check that your account lists the configured model.
+The [Coding profile](../profiles/coding/config.yaml) starts with ChatGPT.
+Sign in once and check the list of models available to your account.
 
 ```sh
 lingcore siwc login
@@ -57,10 +57,21 @@ lingcore siwc models
 lingcore doctor
 ```
 
-If you prefer an API key or a local server, use the
-[provider examples](providers.md) in a [custom profile](profiles.md#create-a-profile)
-and run `lingcore doctor -p /path/to/profile`. Only settings referenced in
-the selected YAML affect its model.
+If you need a different slug, set `LINGCORE_SIWC_MODEL` beside Coding's
+`config.yaml` in a private `.env`. The profile also accepts a DeepSeek
+API key. To try that route, supply `DEEPSEEK_API_KEY` in your shell or
+private `.env` and put this line in the same profile's `.env`.
+
+```dotenv
+LINGCORE_CODING_BACKEND=deepseek
+```
+
+Run `lingcore doctor` again. Look for `Default model deepseek (high effort)`
+with the bundled Flash model. Only the starting choice needs credentials.
+You can set up the other one later. The
+[profile table](model-selection.md#choose-a-starting-model) lists the
+selector for each template. For a [local server](providers.md#local-servers)
+or another provider, add your own definition.
 
 `doctor` checks configuration, variable names and sources, example coverage,
 plugin requirements and [local sandbox capabilities](sandboxing.md#diagnostics).
@@ -70,7 +81,7 @@ check cannot verify a remote account’s access to a particular model.
 
 ## Start a session
 
-The coding and frontend profiles expect Linux with `/usr/bin/bwrap` and
+The Coding, Frontend and Team profiles expect Linux with `/usr/bin/bwrap` and
 user namespaces for shell commands. If you use another platform or need
 resource limits, configure [Docker or Podman](sandboxing.md#docker-or-podman)
 in your profile first. Removing the sandbox block enables host execution.
@@ -80,6 +91,9 @@ lingcore -w /path/to/project --mode ask
 ```
 
 Try “Where are the tests for this project? Summarize how to run them.”
+Use `/status` to see the active model. Try `/effort low` and check
+`/status` again. Open `/model` to see the available aliases. Before
+switching, review [what the new provider receives](model-selection.md#try-the-controls).
 In Ask mode you approve each shell command. Review its effects before
 accepting. Use `/mode edit` when you want the assistant to change files,
 then `/exit` to leave. Use the same project path to return.

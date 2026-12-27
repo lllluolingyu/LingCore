@@ -225,6 +225,7 @@ style.css
 
 # Per-profile runtime state written by the agent (session history + memory + calendar + default workspace)
 /profiles/*/sessions.db*
+/profiles/*/superagent.sqlite3*
 /profiles/*/memory.md*
 /profiles/*/calendar.ics*
 /profiles/*/workspace/

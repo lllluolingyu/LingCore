@@ -7,17 +7,26 @@ visual checks at different viewport sizes.
 
 ## Run the profile
 
-In a checkout, install the browser and create a private `.env` from
-[the example](../profiles/frontend/.env.example) if you do not already
-have one. Set the [model and provider](providers.md#chat-completions)
-before running `doctor`.
+Frontend shares [Coding's ChatGPT model](model-selection.md#choose-a-starting-model).
+If you already signed in under the same account, reuse that login.
+For DeepSeek, skip login, set `LINGCORE_FRONTEND_BACKEND=deepseek`
+and supply `DEEPSEEK_API_KEY` in the shell or
+[`profiles/frontend/.env`](../profiles/frontend/.env.example).
+The Coding profile's `.env` applies only to Coding.
 
 ```sh
-uv sync --extra browser
+uv sync --locked --extra browser
 uv run playwright install chromium
+uv run lingcore siwc login  # first ChatGPT setup only
 uv run lingcore doctor -p profiles/frontend
 uv run lingcore -p profiles/frontend -w /path/to/web-app
 ```
+
+Check `/status` for the model, then use `/effort` or `/model` between
+turns. Both bundled definitions declare image input. For a
+[custom model](providers.md#chat-completions), confirm it can read screenshots
+or configure a [vision fallback](workspace-tools.md#attachments). A text
+snapshot can verify a button's label but cannot show clipped text.
 
 Try “Start the development server, check the home page at mobile and
 desktop widths, and report any layout issues.” In Edit mode the profile

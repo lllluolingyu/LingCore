@@ -1,6 +1,5 @@
-# LingCore teaching-assistant profile (keyed provider).
-# Secrets never live here — api_key_env / token_env only *name* env vars.
-# Copy .env.example to .env for local configuration.
+# Teaching with Sign in with ChatGPT or DeepSeek.
+# Configure Canvas separately in this profile's .env.
 #
 # A study companion built around Canvas LMS: it surfaces courses, due dates, and
 # announcements, syncs course files into the workspace, and reads those materials
@@ -13,15 +12,10 @@ name: teaching
 workspace: ${LINGCORE_WORKSPACE:-}
 
 llm:
-  model: ${LINGCORE_MODEL:-claude-opus-5-5}
-  base_url: ${LINGCORE_BASE_URL:-https://www.cctq.ai}
-  api_key_env: ${LINGCORE_API_KEY_ENV:-LLY_API_KEY}
-  # Route same-session requests to the same warm prompt-cache node. Turn off if
-  # your endpoint rejects the prompt_cache_key field.
-  send_prompt_cache_key: true
-  modalities: [image, file]
-  sampling:
-    temperature: 0.4
+  select: ${LINGCORE_TEACHING_BACKEND:-gpt}
+  options:
+    gpt: {ref: builtin/chatgpt}
+    deepseek: {ref: builtin/deepseek}
 
 persona:
   # Inline fallback — world.md / role.md / workflow.md are loaded automatically

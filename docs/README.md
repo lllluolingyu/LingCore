@@ -7,6 +7,7 @@ For an overview of the project, see the [repository README](../README.md).
 
 | I want to… | Guide |
 | --- | --- |
+| Choose a starting model or switch providers | [Profile defaults and setup](model-selection.md#choose-a-starting-model) |
 | Work on a repository, steer a turn or undo edits | [Coding CLI](coding-cli.md) |
 | Choose what commands can run and where | [CLI permissions](coding-cli.md#choose-permissions) and [shell sandboxes](sandboxing.md) |
 | Test a web app with a browser and development server | [Frontend development](frontend.md) |
@@ -18,8 +19,9 @@ For an overview of the project, see the [repository README](../README.md).
 
 ## Configure and extend
 
-- [Profiles](profiles.md) covers YAML, environment variables, prompt layers,
-  guardrails and optional output rewriting.
+- [Build a notes assistant](profiles.md#create-a-profile) or
+  [update an existing profile](profiles.md#update-a-profile-copy). The guide
+  covers YAML, environment variables, permissions and optional output rewriting.
 - [Model selection](model-selection.md) covers shared model files, reasoning
   effort and switching during a conversation.
 - [Model providers](providers.md) covers Chat Completions, Responses, Sign

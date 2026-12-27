@@ -254,21 +254,35 @@ def _profile_command(argv: list[str]) -> int:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
     print(f"Initialized {args.template!r} profile at {destination}")
-    if args.template == "coding":
-        print(
-            "Next: connect your ChatGPT account with `lingcore siwc login`, then run:"
-        )
-    elif (destination / ".env.example").is_file():
-        print("Next: copy .env.example to .env, fill the required values, and run:")
-    else:
-        print("Run it with:")
-    if destination == _DEFAULT_PROFILE:
-        print("  lingcore doctor")
-        print("  lingcore")
-    else:
-        print(f"  lingcore doctor --profile {destination}")
-        print(f"  lingcore --profile {destination}")
+    _profile_instructions(destination)
     return 0
+
+
+def _profile_instructions(destination: Path) -> None:
+    """Describe the selected provider without requiring a working setup to init."""
+    from shlex import quote
+
+    from lingcore.config import AgentProfile
+
+    target = (
+        ""
+        if destination == _DEFAULT_PROFILE
+        else f" --profile {quote(str(destination))}"
+    )
+    print("See .env.example for model choices and integration settings.")
+    try:
+        profile = AgentProfile.load(destination)
+    except ConfigError:
+        # An invalid environment override should not undo a successful copy.
+        print(f"Check the configuration with `lingcore doctor{target}`.")
+        return
+    if profile.llm.backend == "openai-siwc":
+        print("Connect your ChatGPT account with `lingcore siwc login`.")
+    elif profile.llm.api_key_env:
+        print("Set the selected model's API key in .env or the process environment.")
+    print(f"  lingcore doctor{target}")
+    launch = "lingcore superagent start" if profile.superagent else "lingcore"
+    print(f"  {launch}{target}")
 
 
 def _plugin_command(argv: list[str]) -> int:

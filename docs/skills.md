@@ -100,26 +100,34 @@ The [teaching profile](../profiles/teaching/) starts with the
 Its plugin provides `canvas_courses`, `canvas_assignments`,
 `canvas_announcements` and `canvas_sync`. Downloads go into the workspace.
 
-Create `profiles/teaching/.env` using the
-[profile template](../profiles/teaching/.env.example). Fill in the model
-provider settings and your school’s Canvas details.
+Teaching starts with ChatGPT. Run `uv run lingcore siwc login` once.
+To use DeepSeek instead, set `LINGCORE_TEACHING_BACKEND=deepseek`
+and supply `DEEPSEEK_API_KEY`. Both choices need the same Canvas settings.
+Create `profiles/teaching/.env` from the
+[profile template](../profiles/teaching/.env.example) and use your
+school's Canvas URL and your own token.
 
 ```dotenv
 # profiles/teaching/.env
-CANVAS_URL=https://<school>.instructure.com
-CANVAS_TOKEN=<your-canvas-token>
+CANVAS_URL=https://your-school.instructure.com
+CANVAS_TOKEN
 ```
 
-`tool_options.canvas.token_env` names the variable containing the token.
-Keep the actual token in the selected profile or process environment.
-The plugin directory is shared package code and can be replaced on update.
+The bare `CANVAS_TOKEN` line keeps an exported token. To store it locally,
+add `=` and the token in the private `.env`. Keep the YAML setting
+`tool_options.canvas.token_env` set to the variable name. The model can
+receive assignment details and synced readings. Check the
+[selected destination](model-selection.md#try-the-controls) before using
+course material.
 
 ```sh
 uv run lingcore doctor -p profiles/teaching
 uv run lingcore -p profiles/teaching
 ```
 
-Try “Which assignments are due this week?”
+Try “Which assignments are due this week?” Then ask for a summary of
+one reading with its workspace path. To limit the courses the tools
+can access, set `tool_options.canvas.course_ids` in the profile.
 
 ## External coding assistants
 

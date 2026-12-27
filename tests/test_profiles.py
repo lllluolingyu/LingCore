@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from lingcore.__main__ import main
@@ -36,7 +38,6 @@ def test_initialize_profile_copies_only_declared_template_files(tmp_path):
 
 def test_every_template_file_is_packaged_into_the_wheel():
     import tomllib
-    from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
     pyproject = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))
@@ -236,7 +237,11 @@ def test_default_profile_uses_writable_state_outside_a_checkout(tmp_path, monkey
     assert path == tmp_path / "state" / "profiles" / "coding"
 
 
-def test_profile_cli_lists_and_initializes(tmp_path, capsys):
+def test_profile_cli_lists_and_initializes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("LINGCORE_CODING_BACKEND", raising=False)
+    monkeypatch.delenv("LINGCORE_FRONTEND_BACKEND", raising=False)
     assert main(["profile", "list"]) == 0
     listed = capsys.readouterr().out
     assert set(PROFILE_TEMPLATE_FILES) <= set(listed.split())
@@ -255,13 +260,34 @@ def test_profile_cli_lists_and_initializes(tmp_path, capsys):
         == 0
     )
     assert (destination / "config.yaml").is_file()
-    assert "Initialized 'frontend'" in capsys.readouterr().out
+    initialized = capsys.readouterr().out
+    assert "Initialized 'frontend'" in initialized
+    assert "lingcore siwc login" in initialized
 
     coding = tmp_path / "coding"
     assert main(["profile", "init", "coding", "--destination", str(coding)]) == 0
     initialized = capsys.readouterr().out
     assert "lingcore siwc login" in initialized
     assert "copy .env.example" not in initialized
+
+
+def test_init_instructions_follow_the_selected_provider_and_service(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("frontend", "teaching", "team"):
+        monkeypatch.setenv(f"LINGCORE_{name.upper()}_BACKEND", "deepseek")
+        destination = tmp_path / name
+        assert main(["profile", "init", name, "-d", str(destination)]) == 0
+        output = capsys.readouterr().out
+        assert "API key" in output and "siwc login" not in output
+        assert "lingcore doctor --profile" in output
+        assert ("lingcore superagent start --profile" in output) == (name == "team")
+
+    monkeypatch.setenv("LINGCORE_CODING_BACKEND", "unknown")
+    destination = tmp_path / "coding"
+    assert main(["profile", "init", "coding", "-d", str(destination)]) == 0
+    assert (destination / "config.yaml").is_file()
+    assert "lingcore doctor --profile" in capsys.readouterr().out
 
 
 def test_siwc_command_cannot_be_combined_with_profile_session_options(capsys):

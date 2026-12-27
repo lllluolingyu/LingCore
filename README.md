@@ -26,6 +26,11 @@ uv run lingcore doctor -p profiles/coding
 uv run lingcore -w . --mode ask
 ```
 
+To use DeepSeek instead, set `LINGCORE_CODING_BACKEND=deepseek` and supply
+`DEEPSEEK_API_KEY` in the shell or `profiles/coding/.env`. Skip the login
+step. [Check the model choices](docs/model-selection.md#choose-a-starting-model)
+before opening a project.
+
 Try asking **“How does a user message get from the terminal to the model?
 Show me the files involved.”** Here `-w .` selects the LingCore checkout.
 Use `-w /path/to/project` for your own project.
@@ -37,6 +42,10 @@ allow direct edits, `/help` to see commands and `/exit` to leave. The
 rewinding edits and resuming a conversation.
 
 ## Choose a profile
+
+All six templates use [shared model definitions](docs/model-selection.md).
+Each profile chooses its own starting model and keeps its own private
+settings. In an interactive CLI session, try `/model` and `/effort`.
 
 | Profile | What you can do |
 | --- | --- |
@@ -51,8 +60,8 @@ rewinding edits and resuming a conversation.
 
 - [Create a profile](docs/profiles.md) using OpenAI, Anthropic or a local
   OpenAI-compatible server.
-- [Share models across profiles](docs/model-selection.md) and switch models or
-  reasoning effort between turns in the terminal or browser.
+- [Add a model to multiple profiles](docs/model-selection.md#define-one-model-for-multiple-profiles)
+  and switch models between turns in the terminal, browser or mobile app.
 - Connect [Telegram](docs/telegram.md), [Lark or Feishu](docs/lark.md) or
   the [LingChat web app](https://github.com/lllluolingyu/LingChat).
 - [Write a tool](docs/skills.md#write-a-tool), [package a plugin](docs/plugins.md)

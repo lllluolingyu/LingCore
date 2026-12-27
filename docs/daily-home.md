@@ -7,9 +7,13 @@ work](#automation), a local inbox or connected chat accounts.
 
 ## Start Home
 
-Configure [the model](providers.md) in the profile’s private `.env`
-using [the example](../profiles/daily/.env.example). Daily uses DeepSeek
-by default. For search, time zones and calendar options, see
+Daily's `openai` alias uses DeepSeek by default. Supply `DEEPSEEK_API_KEY`
+in the shell or the [profile's private `.env`](../profiles/daily/.env.example).
+For ChatGPT, run `lingcore siwc login` and set
+`LINGCORE_DAILY_BACKEND=openai-siwc`. Use the same profile directory
+and service account for setup and launch. The [chat selection](model-selection.md)
+leaves [optional rewriting](profiles.md#optional-output-rewriting) and
+web search independent. For search, time zones and calendar options, see
 [Daily plugins](daily-plugins.md). In a checkout, prefix each command
 with `uv run`. With an [installed wheel](getting-started.md#from-an-installed-wheel),
 initialize a writable Daily profile and substitute its path below.
@@ -112,7 +116,11 @@ older copies without that receipt, it recognizes unchanged Daily files
 from 0.7.1 and 0.7.2. It preserves local edits and deletions while adding
 new files introduced since those releases. Review
 conflicts manually, especially the tool list in `config.yaml` and the
-permissions in `commands/*.md`. The command leaves `.env`, calendars,
+permissions in `commands/*.md`. Keep the new `local/rewrite` reference
+and [`models/rewrite.yaml`](../profiles/daily/models/rewrite.yaml) together.
+The file is read even when rewriting is off. If you already have a file
+at that path, compare its endpoint and key variable with the template
+before applying the upgrade. The command leaves `.env`, calendars,
 memories, databases, sessions and workspace files alone.
 
 Doctor reports startup tools, timezone, home service state, delivery route

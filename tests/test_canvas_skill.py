@@ -529,7 +529,7 @@ def test_folder_path_reconstruction():
 # --------------------------------------------------------------------------- #
 
 
-async def test_teaching_profile_loads_without_collision(tmp_path, monkeypatch):
+async def test_teaching_profile_loads_without_collision(tmp_path: Path) -> None:
     # This module already registered the canvas tools at import time (the
     # ``canvas = _load_canvas()`` above). Building the *real* teaching profile
     # must still succeed: the framework re-imports the same canvas module path
@@ -538,16 +538,17 @@ async def test_teaching_profile_loads_without_collision(tmp_path, monkeypatch):
     # authorizes the canvas tools (their code is loaded before subset()).
     from lingcore.agent import Agent
     from lingcore.config import AgentProfile
+    from lingcore.profiles import initialize_profile
     from tests.fakes import FakeLLMClient, ScriptedTurn
 
-    monkeypatch.setenv("LLY_API_KEY", "dummy")
-    prof = AgentProfile.load(Path(__file__).parent.parent / "profiles" / "teaching")
-    # Keep the auto-created default workspace out of the real profile dir.
-    prof.workspace = str(tmp_path)
-    agent = Agent.from_profile(prof, llm=FakeLLMClient([ScriptedTurn(text="hi")]))
-    assert {
-        "canvas_courses",
-        "canvas_assignments",
-        "canvas_announcements",
-        "canvas_sync",
-    } <= set(agent.tools.names())
+    root = initialize_profile("teaching", destination=tmp_path / "teaching")
+    prof = AgentProfile.load(root)
+    async with Agent.from_profile(
+        prof, llm=FakeLLMClient([ScriptedTurn(text="hi")])
+    ) as agent:
+        assert {
+            "canvas_courses",
+            "canvas_assignments",
+            "canvas_announcements",
+            "canvas_sync",
+        } <= set(agent.tools.names())

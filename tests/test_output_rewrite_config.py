@@ -74,8 +74,10 @@ async def test_rewrite_builds_an_independent_client(tmp_path, monkeypatch, backe
             self.usage_sink = kwargs["usage_sink"]
             captured.append(kwargs)
 
-    monkeypatch.setattr("lingcore.llm.LLMClient", Client)
+    # Import the Responses subclass before replacing its base class. Otherwise
+    # it keeps inheriting this fake after the monkeypatch is rolled back.
     monkeypatch.setattr("lingcore.llm_responses.ResponsesLLMClient", Client)
+    monkeypatch.setattr("lingcore.llm.LLMClient", Client)
     monkeypatch.setattr("lingcore.llm_anthropic.AnthropicLLMClient", Client)
     (tmp_path / "config.yaml").write_text(
         """

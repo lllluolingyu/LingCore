@@ -171,11 +171,13 @@ jobs:
           /tmp/lingcore-base/bin/lingcore --help
           work="$(mktemp -d)"
           export LINGCORE_STATE_HOME="$work/state"
-          # A placeholder model key, so the Telegram token below is doctor's
-          # only error.
-          export LLY_API_KEY=ci-placeholder
+          # Exercise the keyed alternative without a ChatGPT registration.
+          export LINGCORE_CODING_BACKEND=deepseek
+          export DEEPSEEK_API_KEY=ci-placeholder
           /tmp/lingcore-base/bin/lingcore profile list
           /tmp/lingcore-base/bin/lingcore profile init coding
+          /tmp/lingcore-base/bin/lingcore profile init daily
+          /tmp/lingcore-base/bin/lingcore doctor -p "$work/state/profiles/daily"
           /tmp/lingcore-base/bin/lingcore --list-sessions
           profile="$work/state/profiles/coding"
           printf '%s\n' \

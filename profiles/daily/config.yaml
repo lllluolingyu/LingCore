@@ -1,6 +1,5 @@
-# LingCore general daily-assistant profile (API key or Sign in with ChatGPT).
-# Secrets never live here — api_key_env only *names* the env var holding the key.
-# Copy .env.example to .env to choose a provider locally.
+# Daily with DeepSeek or Sign in with ChatGPT.
+# Choose the chat model in this profile's .env. Search and rewriting are separate.
 #
 # A general-purpose everyday assistant: research, planning, note-taking,
 # keeping your calendar, and remembering your preferences across sessions.
@@ -16,26 +15,17 @@ home:
 workspace: ${LINGCORE_WORKSPACE:-}
 
 llm:
+  # Keep Daily's existing aliases for saved selections and .env settings.
   select: ${LINGCORE_DAILY_BACKEND:-openai}
   options:
     openai: {ref: builtin/deepseek}
     openai-siwc: {ref: builtin/chatgpt}
 
-# Experimental: polish completed replies with a separate model request.
-# These settings are independent of llm above; defaults use the same provider.
-# Enable with LINGCORE_REWRITE_ENABLED=true in this profile's .env.
+# Opt in to sending completed drafts to a separate model. Switching the main
+# model leaves the rewrite provider and its credentials unchanged.
 output_rewrite:
   enabled: ${LINGCORE_REWRITE_ENABLED:-false}
-  llm:
-    backend: ${LINGCORE_REWRITE_BACKEND:-openai}
-    model: ${LINGCORE_REWRITE_MODEL:-deepseek-flash}
-    base_url: ${LINGCORE_REWRITE_BASE_URL:-https://api.deepseek.com}
-    api_key_env: ${LINGCORE_REWRITE_API_KEY_ENV:-DEEPSEEK_API_KEY}
-    modalities: []
-    max_retries: 1
-    stream_retries: 1
-    sampling:
-      temperature: 0.5
+  llm: {ref: local/rewrite}
   timeout_seconds: 30
 
 persona:
@@ -116,19 +106,11 @@ tool_options:
   list_dir:
     max_entries: 200
 
-# Text fallbacks for kinds missing from llm.modalities — consulted only when
-# a kind is NOT registered above, so with [image, file] neither applies.
-# PDFs degrade to extracted markdown automatically (pdf: markdown is the
-# default; needs the optional pymupdf extra — a dev clone has it via
-# `uv sync`). Without an image fallback, attached images become a short
-# "cannot view images" note. To have them described by a vision-capable
-# model instead, drop `image` from modalities, then uncomment and name one
-# (and document its api_key_env in .env.example):
+# For a custom text-only model, PDFs use Markdown extraction with lingcore[pdf].
+# To also send images to a separate vision model, enable a fallback such as
+# the one below and configure its credentials in this profile.
 # media_fallback:
-#   image:
-#     model: Qwen/Qwen3.6-27B
-#     base_url: https://your-provider.example/v1
-#     api_key_env: VISION_API_KEY
+#   image: {ref: builtin/chatgpt}
 
 context:
   # Keep searches and verified source pages across a multi-turn research task.

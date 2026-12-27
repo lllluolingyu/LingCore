@@ -8,19 +8,30 @@ environment and default state.
 ## Create a profile
 
 For a small assistant that answers questions about local notes, create
-`my-agent/config.yaml` with the following contents. The example uses
-[Sign in with ChatGPT](providers.md#sign-in-with-chatgpt-for-open-source-use).
-Use a model listed by `lingcore siwc models` or replace the entire `llm`
-block with another [provider configuration](providers.md).
+`my-agent/config.yaml` with the following contents. Like the shipped
+templates, it chooses from [bundled models](model-selection.md#choose-a-starting-model).
 
 ```yaml
 name: notes
 llm:
-  backend: openai-siwc
-  model: gpt-6.2-sol
+  select: ${NOTES_BACKEND:-gpt}
+  options:
+    gpt: {ref: builtin/chatgpt}
+    deepseek: {ref: builtin/deepseek}
 persona:
   system_prompt: Answer from the workspace notes. Cite file paths and line numbers.
 tools: [list_dir, search, read_file]
+```
+
+Run `lingcore siwc login` for the default. To use DeepSeek, put
+`NOTES_BACKEND=deepseek` in `my-agent/.env` and supply `DEEPSEEK_API_KEY`
+there or in the shell. You only need to configure one provider to start.
+If you share the profile, include a secret-free `my-agent/.env.example`.
+
+```dotenv
+# NOTES_BACKEND=gpt
+# NOTES_BACKEND=deepseek
+DEEPSEEK_API_KEY
 ```
 
 ```sh
@@ -38,6 +49,26 @@ For more complete examples, inspect the templates for
 [Daily](daily-home.md), [emotional support](psycho.md),
 [teaching](skills.md#canvas-and-the-teaching-profile)
 and the [team service](workflows-and-superagents.md#run-a-team-service).
+
+## Update a profile copy
+
+Updating the package leaves writable profiles in place. For Daily, use
+[the template upgrade commands](daily-home.md#upgrade-a-daily-copy).
+For other profiles, initialize a fresh template from the current checkout
+in a new directory. For example, run
+`uv run lingcore profile init frontend -d ./new-frontend`. Compare its
+`llm` and `.env.example` with your copy. Copy the choices you want and
+keep your private `.env`, custom tools and permissions.
+
+Older Frontend and Teaching copies used a gateway. Older Team copies
+used a single API key. To retain a custom endpoint, save the fields
+from the old `llm` block in `models/gateway.yaml` without the `llm:`
+wrapper. Add `gateway: {ref: local/gateway}` under `llm.options` and set
+the [profile selector](model-selection.md#choose-a-starting-model) to
+`gateway`. Give that definition its own key variable and check the URL.
+Remove obsolete endpoint overrides from the profile before using DeepSeek.
+Run `lingcore doctor -p path/to/copy`, restart the frontend and try a new
+chat before sending any project, course or ticket data.
 
 ## Files and paths
 
@@ -61,14 +92,15 @@ my-agent/
   .lingcore/      # private runtime state
 ```
 
-Only the configuration file is required. Keep secrets and mutable state
-out of version control. For an installed wheel,
+The notes example can start with just `config.yaml` and a connected
+account. Other profiles may reference additional files. Keep secrets
+and mutable state out of version control. For an installed wheel,
 [initialize a writable copy](getting-started.md#from-an-installed-wheel)
 before changing a template.
 
 An unset `workspace` creates `<profile>/workspace/` during assembly.
 A relative `workspace` resolves from the directory where you launched
-LingCore. The bundled coding profiles use `workspace: ${LINGCORE_WORKSPACE:-}`,
+LingCore. Coding, Frontend, Daily and Teaching use `workspace: ${LINGCORE_WORKSPACE:-}`,
 so an empty setting takes the profile default. The CLI’s `--workspace`
 overrides the profile. Memory, history and authored prompts keep their
 profile-relative paths when you switch workspaces.
@@ -78,13 +110,15 @@ profile-relative paths when you switch workspaces.
 LingCore reads only the `.env` beside the selected YAML. It parses values
 literally, without interpolating references inside secrets. Values stay
 local to that profile. The process environment supplies any missing names.
-An explicit empty value in `.env` masks an exported value of the same name.
+A bare name such as `DEEPSEEK_API_KEY` in a copied example leaves an
+exported value intact. Use `NAME=value` for a local setting. An explicit
+empty value such as `NAME=` masks an exported value of the same name.
 
 Use `${VAR}` in YAML for required settings or `${VAR:-default}` for a
 fallback. Expansion produces strings. Use actual YAML booleans for options
 that require strict booleans. To select between complete model configurations,
-set `llm.select` to a key in `llm.options`. Only that option’s variables
-are expanded. [Daily’s configuration](../profiles/daily/config.yaml)
+set `llm.select` to a key in `llm.options`. Within that list, only the
+selected option's variables are expanded. [Daily’s configuration](../profiles/daily/config.yaml)
 shows this pattern. See [model selection](model-selection.md) to share a
 model definition across profiles, choose reasoning levels and switch models
 in an open conversation.
@@ -135,25 +169,23 @@ already in scrollback as superseded but cannot retract it.
 
 The experimental `output_rewrite` stage sends a completed draft to a
 second model for wording changes. Configure its provider independently.
+For example, copy [Daily's editor definition](../profiles/daily/models/rewrite.yaml)
+to `models/rewrite.yaml` beside your profile and add this section.
 
 ```yaml
 output_rewrite:
   enabled: true
-  llm:
-    model: your-rewrite-model
-    backend: openai  # also openai-responses or anthropic
-    base_url: https://your-rewrite-provider.example/v1
-    api_key_env: REWRITE_API_KEY
-    max_retries: 1
-    stream_retries: 1
+  llm: {ref: local/rewrite}
   timeout_seconds: 30
 ```
 
-Set the named key in the profile's `.env`. For `daily`, use
-`LINGCORE_REWRITE_MODEL`, `LINGCORE_REWRITE_BASE_URL`, and
-`LINGCORE_REWRITE_API_KEY_ENV` (plus `LINGCORE_REWRITE_BACKEND` when needed).
-Its defaults use a separate DeepSeek request with the existing `DEEPSEEK_API_KEY`.
-Set `LINGCORE_REWRITE_ENABLED=true` to enable it in `daily`.
+Daily already includes both files with rewriting off. Set
+`LINGCORE_REWRITE_ENABLED=true` to enable it. The editor defaults to DeepSeek
+and requires `DEEPSEEK_API_KEY` even when the chat uses ChatGPT.
+To change the destination, configure `LINGCORE_REWRITE_MODEL`,
+`LINGCORE_REWRITE_BASE_URL`, `LINGCORE_REWRITE_API_KEY_ENV` and, when needed,
+`LINGCORE_REWRITE_BACKEND`. Set the named key in the profile's private `.env`
+or the process environment.
 
 The rewriting model receives only the draft, without tools, history or
 attachments. LingCore buffers the result and runs the output guardrail

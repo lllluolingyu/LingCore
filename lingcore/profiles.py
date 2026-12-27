@@ -81,6 +81,7 @@ PROFILE_TEMPLATE_FILES: dict[str, tuple[str, ...]] = {
     "daily": (
         ".env.example",
         "config.yaml",
+        "models/rewrite.yaml",
         "role.md",
         "workflow.md",
         "world.md",

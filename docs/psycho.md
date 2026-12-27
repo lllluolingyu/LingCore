@@ -8,7 +8,11 @@ time context.
 ## Start a conversation
 
 From the LingCore checkout, connect a ChatGPT account if needed with
-`uv run lingcore siwc login`, then run the following commands.
+`uv run lingcore siwc login`. The bundled ChatGPT choice starts at
+`xhigh` effort. To use DeepSeek Flash instead, set
+`LINGCORE_PSYCHO_BACKEND=deepseek` and supply `DEEPSEEK_API_KEY` in
+your private [profile environment](../profiles/psycho/.env.example) or
+the shell. Check your choice before sharing personal details.
 
 ```sh
 uv run lingcore doctor -p profiles/psycho

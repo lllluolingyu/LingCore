@@ -17,12 +17,7 @@ resolve relative to the lock. Create these three files in a directory such as
 
 ```yaml
 name: file-evaluation
-llm:
-  backend: openai
-  model: ${LINGCORE_MODEL}
-  base_url: ${LINGCORE_BASE_URL}
-  api_key_env: LINGCORE_API_KEY
-  modalities: []
+llm: {ref: builtin/deepseek}
 persona:
   system_prompt: Complete the task using the available tools and verify the result.
   project_instructions: []
@@ -31,10 +26,11 @@ sessions:
   enabled: false
 ```
 
-Set the three environment variables in your shell or a private `.env` beside
-the profile. Credentials never belong in suites, cases, or locks. Select
-`backend: openai-responses` for the native Responses API; `openai` uses Chat
-Completions. See the [backend configuration](providers.md#native-openai-responses).
+This example fixes one candidate with a [model reference](model-selection.md).
+For live runs supply `DEEPSEEK_API_KEY` in your shell or a private `.env`
+beside `agent.yaml`. To evaluate another model, use its own definition,
+such as `llm: {ref: shared/review}`, and resolve a new lock. Keep credentials
+out of suites, cases and locks.
 
 `case.yaml` contains the task and evaluator-only assertions:
 

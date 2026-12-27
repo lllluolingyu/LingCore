@@ -82,18 +82,16 @@ file. Channels can impose tighter limits.
 | `text` | UTF-8 without NUL bytes. Inline up to 32,768 characters. |
 | `binary` | Other bytes. The model receives a workspace pointer when the copy succeeds. |
 
-`llm.modalities` defaults to `[image, file]`. List only the native kinds
-your model accepts. For a text-only model, use an empty list. You can
-configure the following fallback options alongside the main `llm` block.
+`modalities` defaults to `[image, file]` in each
+[model definition](model-selection.md). List only the native kinds
+your model accepts. For a text-only model, use an empty list. Add the
+following fallback alongside the profile's top-level `llm` block to use
+the bundled ChatGPT model for images.
 
 ```yaml
 media_fallback:
   pdf: markdown
-  image:
-    backend: openai
-    model: your-vision-model
-    api_key_env: VISION_API_KEY
-    modalities: [image]
+  image: {ref: builtin/chatgpt}
 ```
 
 The extra vision request sends the image to that provider and contributes

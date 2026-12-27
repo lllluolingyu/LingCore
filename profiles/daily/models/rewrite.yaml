@@ -1,0 +1,11 @@
+# Daily's optional text-only editor. It has its own settings even when the
+# primary model also uses DeepSeek.
+backend: ${LINGCORE_REWRITE_BACKEND:-openai}
+model: ${LINGCORE_REWRITE_MODEL:-deepseek-flash}
+base_url: ${LINGCORE_REWRITE_BASE_URL:-https://api.deepseek.com}
+api_key_env: ${LINGCORE_REWRITE_API_KEY_ENV:-DEEPSEEK_API_KEY}
+modalities: []
+max_retries: 1
+stream_retries: 1
+sampling:
+  temperature: 0.5
