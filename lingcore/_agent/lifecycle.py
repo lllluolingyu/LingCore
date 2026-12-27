@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from typing import TYPE_CHECKING, Any, Literal
 
+from lingcore.errors import SessionError
 from lingcore.events import (
     Error,
     Final,
@@ -20,6 +22,46 @@ from lingcore.usage import TurnStats
 
 if TYPE_CHECKING:
     from lingcore.agent import Agent
+    from lingcore.message import Message
+
+
+async def rebuild_for_edit(
+    self: Agent, seq: int, rebuild: Callable[[Message], Agent]
+) -> tuple[Agent, Message]:
+    store, lease = self._session_store, self._session_lease
+    if store is None or lease is None or self._closed:
+        raise SessionError("editing requires an open session")
+    if (
+        self._switching
+        or self._turn_checkpoint is not None
+        or self._pending_turn_message_seq is not None
+    ):
+        raise SessionError("wait for the current operation to finish before editing")
+    if type(seq) is not int or seq < 0:
+        raise SessionError("invalid message sequence")
+
+    replacement = None
+    try:
+        # Only synchronous construction and replay happen under the write
+        # lock. Cleanup and the regenerated turn must run outside it.
+        with store._edit(lease, seq) as original:
+            replacement = rebuild(original)
+            if (
+                replacement._session_store is not store
+                or replacement._session_id != lease.session_id
+                or replacement._session_lease is None
+                or replacement._session_lease
+                != store._leases.owned.get(lease.session_id)
+            ):
+                raise SessionError("replacement must attach to the edited session")
+    except BaseException:
+        if replacement is not None and replacement is not self:
+            await replacement.aclose()
+        raise
+    if self._owned_session_store is not None:
+        replacement._owned_session_store = self._owned_session_store
+        self._owned_session_store = None
+    return replacement, original
 
 
 async def aclose(self: Agent) -> None:

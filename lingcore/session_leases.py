@@ -31,7 +31,7 @@ class SessionLease:
 
 
 class SessionLeases:
-    def __init__(self, connection: sqlite3.Connection, lock: threading.Lock) -> None:
+    def __init__(self, connection: sqlite3.Connection, lock: threading.RLock) -> None:
         self.connection = connection
         self.lock = lock
         self.owned: dict[str, SessionLease] = {}

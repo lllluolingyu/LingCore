@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import random
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import AbstractContextManager, AsyncExitStack
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -479,6 +479,18 @@ class Agent:
         Closing never invokes turn_end; Stop remains a synchronous rollback.
         """
         return await lifecycle.aclose(self)
+
+    async def rebuild_for_edit(
+        self, seq: int, rebuild: Callable[[Message], Agent]
+    ) -> tuple[Agent, Message]:
+        """Rewind and attach a replacement, preserving this agent on failure.
+
+        The synchronous factory can validate the original message and must
+        build a new agent for the same session and store. On success, install
+        the replacement, close the old agent and reuse the returned message's
+        attachments for regeneration.
+        """
+        return await lifecycle.rebuild_for_edit(self, seq, rebuild)
 
     def drain_usage(self) -> list[UsageReported | DelegatedUsageReported]:
         """Return usage recorded but not yet emitted by ``run``.

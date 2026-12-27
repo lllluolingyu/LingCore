@@ -92,7 +92,10 @@ class SessionDatabase:
         self.db_path = db_path
         self._profile_name = profile_name
         self.cli_identity: dict[str, str] | None = None
-        self._lock = threading.Lock()
+        # A synchronous edit re-enters the store to hydrate the replacement
+        # from the uncommitted prefix. Other threads must never see that view.
+        self._lock = threading.RLock()
+        self._editing: str | None = None
         self._closed = False
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self._leases = SessionLeases(self._conn, self._lock)
@@ -117,6 +120,41 @@ class SessionDatabase:
             raise
 
     @contextmanager
+    def _transaction_locked(self, session_id: str) -> Iterator[None]:
+        """Rewind, acquire and heartbeat share one commit during an edit."""
+        if self._editing is not None:
+            if self._editing != session_id:
+                raise SessionError("cannot modify another session during an edit")
+            yield
+            return
+        with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            yield
+
+    @contextmanager
+    def _edit(self, lease: SessionLease, seq: int) -> Iterator[Message]:
+        """Stage the rewind and ownership handoff. Never await inside this block."""
+        sid = lease.session_id
+        with self._lock:
+            if self._editing is not None or self._leases.owned.get(sid) != lease:
+                raise SessionError("edit requires the current session owner")
+            try:
+                with self._transaction_locked(sid):
+                    self._editing = sid
+                    yield self.rewind_to_user_message(sid, seq, lease=lease)
+                    replacement = self._leases.owned.get(sid)
+                    if replacement is None or replacement == lease:
+                        raise SessionError("edit did not attach a replacement")
+                    self._leases.check_locked(sid, replacement)
+            except BaseException:
+                # SQLite rolled back even the lease epoch. Restore the heartbeat
+                # owner's matching in-memory token before releasing the lock.
+                self._leases.owned[sid] = lease
+                raise
+            finally:
+                self._editing = None
+
+    @contextmanager
     def _write(
         self,
         session_id: str,
@@ -125,8 +163,7 @@ class SessionDatabase:
         detach: bool = False,
     ) -> Iterator[None]:
         with self._lock:
-            with self._conn:
-                self._conn.execute("BEGIN IMMEDIATE")
+            with self._transaction_locked(session_id):
                 self._leases.check_locked(session_id, lease)
                 yield
                 if detach:
@@ -142,8 +179,7 @@ class SessionDatabase:
         if not is_session_id(session_id):
             raise SessionError(f"invalid session id: {session_id!r}")
         with self._lock:
-            with self._conn:
-                self._conn.execute("BEGIN IMMEDIATE")
+            with self._transaction_locked(session_id):
                 lease = self._leases.acquire_locked(session_id)
             self._leases.owned[session_id] = lease
             self._leases.start_heartbeat()
@@ -195,8 +231,7 @@ class SessionDatabase:
         with self._lock:
             try:
                 if not self._closed:
-                    with self._conn:
-                        self._conn.execute("BEGIN IMMEDIATE")
+                    with self._transaction_locked(lease.session_id):
                         self._leases.release_locked(lease)
             finally:
                 # Even if SQLite cannot release it now, a closed owner must

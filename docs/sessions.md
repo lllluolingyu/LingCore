@@ -107,14 +107,18 @@ before upgrading. The current store migrates existing history to schema v5.
 | --- | --- |
 | Stop | The submitted message and reported spend remain. Partial assistant and tool history rolls back. Completed external effects can remain. |
 | [Steer](coding-cli.md#steer-while-the-agent-works) | The submitted message and complete tool batches remain for the next instruction. A running command finishes first. |
-| Edit a stored message | The frontend rebuilds the branch from the surviving prefix and can reuse the original attachments. |
+| Edit a stored message | `Agent.rebuild_for_edit` commits the rewind only after the new agent loads the surviving prefix. If it fails, the original agent keeps the session and its full history. |
 | Same-profile fork | A validated prefix, compatible events and retained checkpoints are copied with new event IDs. The source is preserved. |
 | [Cross-profile resume](coding-cli.md#resume-across-profiles) | The selected profile receives a transcript copy with its own permissions. The destination provider can receive the copied content, including attachments. Source grants and file checkpoints stay behind. |
 | [CLI rewind](coding-cli.md#review-and-rewind-changes) | Chat rewind starts a branch before a selected prompt. File restoration is a separate, confirmed operation. |
 
 Branches share the workspace. A conversation fork never restores files on
 its own. Library users can call `SessionStore.fork_session` for a local
-fork. Close an agent with `await agent.aclose()` or `async with agent`.
+fork. For an edit, pass a synchronous factory to `await agent.rebuild_for_edit(seq, factory)`.
+It receives the original user message and builds a replacement on the same
+store and session. Install the returned agent, close the old one, and reuse
+the returned message's attachments when regenerating the turn.
+Close an agent with `await agent.aclose()` or `async with agent`.
 Direct `attach_session` callers close the returned context. See
 [session invariants](invariants.md#14-session-storage-and-replay) for
 transaction boundaries, recovery and event cursors.

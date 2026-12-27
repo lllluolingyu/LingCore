@@ -77,6 +77,14 @@ class Supervisor:
         self._turn = 0.0
         self._turn_workers = 0
         self._closed = False
+        # During an edit the old supervisor still owns its live work. Recovery
+        # and pruning would commit journal writes inside the staged rewind.
+        if (
+            parent._session_id is not None
+            and self.journal.store is not None
+            and self.journal.store._editing == parent._session_id
+        ):
+            return
         # Attaching the parent already acquired its session lease. Only that
         # parent's orphaned records can now be recovered safely.
         if parent._session_id is not None:
