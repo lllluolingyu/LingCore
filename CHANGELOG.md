@@ -5,6 +5,8 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-28
+
 ### Added
 
 - [Check every configured model](docs/model-selection.md#check-all-choices-before-starting)
@@ -1010,7 +1012,8 @@ Notable user-facing changes to LingCore are documented here. The project uses
 - The `v0.1.0` tag still reports `0.0.1` in both the package metadata and
   `lingcore.__version__`.
 
-[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/lllluolingyu/LingCore/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/lllluolingyu/LingCore/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/lllluolingyu/LingCore/compare/v0.7.5...v0.8.0
 [0.7.5]: https://github.com/lllluolingyu/LingCore/compare/v0.7.4...v0.7.5

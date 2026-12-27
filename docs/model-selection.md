@@ -11,7 +11,7 @@ Set the selector in the `.env` next to the profile's `config.yaml`.
 Choose one of the aliases in that row. **Bold** marks the default.
 Each profile links to its environment template.
 
-This table describes the current checkout. The **v0.8.1** templates
+This table describes **v0.8.2**. The **v0.8.1** templates
 for Frontend, Teaching and Team still use a single model. To add the
 picker to a copy of those templates, see [updating a profile](profiles.md#update-a-profile-copy).
 
@@ -56,8 +56,8 @@ choose the model under the service account before starting the router.
 
 ## Check all choices before starting
 
-The current checkout adds two commands for trying a different model without
-editing the profile. For example, with a DeepSeek key available to Frontend, run
+In LingCore 0.8.2 or later, you can try a model without editing the profile.
+For example, with a DeepSeek key available to Frontend, run
 
 ```sh
 uv run lingcore doctor -p profiles/frontend --all-models
@@ -90,7 +90,7 @@ With piped input, startup stops with a diagnostic and leaves stdin alone.
 In LingChat and AgentGUI, use the selectors above the composer. On a
 paired phone, tap the model name or effort above the message field.
 Finish or stop the current turn before changing either setting. With
-current checkouts of both projects, the picker shows local availability.
+LingCore and LingChat 0.8.2 or later, the picker shows local availability.
 If setup blocks a chat, choose a configured alternative or sign in on the
 computer and select **Try again**. Restart the server for file changes.
 
