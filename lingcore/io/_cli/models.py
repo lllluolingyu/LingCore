@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from rich.text import Text
 
 from lingcore.errors import ConfigError
-from lingcore.io._cli.history import choose
+from lingcore.io._cli.history import _safe, choose
 from lingcore.model_readiness import (
     ModelReadiness,
     ModelStart,
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from lingcore.config import AgentProfile
     from lingcore.io.cli import CLIFrontend
     from lingcore.model_catalog import ModelChoice
+    from lingcore.sessions import SessionMeta
 
 
 def label(choice: ModelChoice) -> str:
@@ -38,33 +39,83 @@ async def recover(
     """Offer only usable alternatives. Never consume piped conversation input."""
     if not cli._tty:
         return None
-    choices = await asyncio.to_thread(model_readiness, profile)
+    choices = await asyncio.to_thread(error.choices, profile)
     cli.console.print(Text(str(error), style="yellow"))
-    options = [
-        (entry.name, _destination(entry))
-        for entry in choices
-        if entry.ready and entry.name != error.name
-    ]
-    if not options:
+    if not error.requires_consent:
+        choices = tuple(item for item in choices if item.name != error.name)
+    return await _choose_start(
+        cli,
+        choices,
+        history=error.history,
+        preferred=error.name if error.requires_consent else None,
+    )
+
+
+async def confirm_branch(
+    cli: CLIFrontend, profile: AgentProfile, source: SessionMeta
+) -> ModelStart:
+    """Never treat a resume command or a piped chat message as permission."""
+    if cli._tty:
+        choices = await asyncio.to_thread(model_readiness, profile)
+        if not any(item.ready for item in choices):
+            raise ConfigError(
+                "No configured model is available. Check `lingcore doctor --all-models`. "
+                "No conversation was copied."
+            )
+        catalog = profile._model_catalog
+        origin = _safe(source.profile_name) or "another profile"
+        cli.console.print(
+            Text(
+                f"Copy conversation {source.id[:8]} from {origin} to {_safe(profile.name)}? "
+                "This includes saved messages, tool results and attachments.",
+                style="yellow",
+            )
+        )
+        start = await _choose_start(
+            cli,
+            choices,
+            history=True,
+            preferred=catalog.default if catalog else "default",
+        )
+        if start is not None:
+            return start
+    raise ConfigError(
+        "Cross-profile resume requires interactive confirmation. No conversation was copied."
+    )
+
+
+async def _choose_start(
+    cli: CLIFrontend,
+    choices: tuple[ModelReadiness, ...],
+    *,
+    history: bool,
+    preferred: str | None,
+) -> ModelStart | None:
+    ready = {item.name: item for item in choices if item.ready}
+    if not ready:
         return None
     try:
-        name = await choose(cli, "Choose another configured model", options)
-        if name and await _confirm(cli, dict(options)[name]):
-            return ModelStart(name, confirm_history=True)
+        name = preferred
+        if name not in ready:
+            options = [(key, _destination(item)) for key, item in ready.items()]
+            name = await choose(cli, "Choose a configured model", options)
+        if name and await _confirm(cli, _destination(ready[name]), resume=history):
+            return ready[name].confirmed_start()
     except (KeyboardInterrupt, EOFError):
         pass
     return None
 
 
-async def _confirm(cli: CLIFrontend, name: str) -> bool:
+async def _confirm(cli: CLIFrontend, name: str, *, resume: bool = False) -> bool:
     cli.console.print(
         Text(
-            f"Switching to {name} may send retained messages, tool results, "
+            f"Using {name} may send retained messages, tool results, "
             "attachments and profile memory to another provider.",
             style="yellow",
         )
     )
-    return (await cli._ask("Switch model? (y/N) ") or "").lower() in {"yes", "y"}
+    prompt = "Share saved conversation? (y/N) " if resume else "Switch model? (y/N) "
+    return (await cli._ask(prompt) or "").lower() in {"yes", "y"}
 
 
 async def select(cli: CLIFrontend, command: str, args: list[str]) -> None:

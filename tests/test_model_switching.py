@@ -15,6 +15,7 @@ from lingcore.events import Final, TextDelta
 from lingcore.io.base import run_session
 from lingcore.io.cli import CLIFrontend
 from lingcore.message import Message, ToolCall
+from lingcore.model_readiness import ModelStart, ModelUnavailable
 from lingcore.sessions import SessionStore
 from lingcore.usage import TokenUsage
 from tests.fakes import FakeLLMClient, ScriptedTurn
@@ -335,7 +336,7 @@ async def test_effort_rollback_and_post_commit_close_failure(
     assert all(client.closed == 1 for client in clients)
 
 
-async def test_legacy_session_pins_default_on_first_new_message(
+async def test_legacy_session_requires_approval_before_pinning_default(
     tmp_path: Path, profile: AgentProfile, clients: list[OfflineClient]
 ) -> None:
     from lingcore.sessions import new_session_id
@@ -343,15 +344,33 @@ async def test_legacy_session_pins_default_on_first_new_message(
     sid = new_session_id()
     with SessionStore(tmp_path / "history") as store:
         store.append(sid, Message.user("old message"))
-        store.append(sid, Message.assistant("old answer"))
+        store.append(
+            sid, Message.assistant("old answer", reasoning_content="unverified")
+        )
         original = store.messages(sid)
         assert store.model_selection(sid) is None
+        for start in (
+            None,
+            ModelStart(),
+            ModelStart("local"),
+            ModelStart(confirm_history=1),
+        ):  # type: ignore[arg-type]
+            with pytest.raises(ModelUnavailable) as error:
+                Agent.from_profile(
+                    profile, session_store=store, session_id=sid, model_start=start
+                )
+            assert error.value.history and error.value.requires_consent
+            assert not clients and store.model_selection(sid) is None
         async with Agent.from_profile(
-            profile, session_store=store, session_id=sid
+            profile,
+            session_store=store,
+            session_id=sid,
+            model_start=ModelStart(confirm_history=True),
         ) as agent:
             assert agent.supports_model_selection
-            await _turn(agent, "new turn")
             assert store.model_selection(sid)["name"] == "local"
+            await _turn(agent, "new turn")
+            assert agent.llm.calls[0][2].reasoning_content is None
             assert store.messages(sid)[:2] == original
         config = tmp_path / "config.yaml"
         config.write_text(config.read_text().replace("select: local", "select: second"))

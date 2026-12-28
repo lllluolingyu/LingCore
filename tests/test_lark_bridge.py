@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -107,6 +108,34 @@ async def test_session_commands_and_explicit_selection_survive_restart(
         assert (
             await restarted.runtime_for(message(user_id="ou_bob"))
         ).agent.tool_ctx.session_id != first
+    finally:
+        await restarted.shutdown()
+
+
+async def test_changed_destination_blocks_reconnect_but_allows_new_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    profile, config, bridge, sender = setup_bridge(tmp_path, monkeypatch)
+    try:
+        await bridge.handle_message(message(text="private"))
+        await finish(bridge)
+        runtime = await bridge.runtime_for(message())
+        original = runtime.agent.tool_ctx.session_id
+        assert original
+    finally:
+        await bridge.shutdown()
+    profile.llm.base_url = "https://other.example/v1"
+    fake = FakeLLMClient([])
+    restarted = LarkBridge(profile, config, sender, llm_factory=lambda _: fake)
+    try:
+        await restarted.handle_message(message("om_reply", "yes"))
+        assert "/new" in sender.sent[-1][1] and not fake.calls
+        assert restarted._state.get(runtime.scope_id) == original
+        await restarted.handle_message(message("om_new", "/new"))
+        fresh = await restarted.runtime_for(message())
+        assert fresh.agent.tool_ctx.session_id != original
+        assert not fresh.agent.context.messages
+        assert fresh.store.messages(original)[0].content == "private"
     finally:
         await restarted.shutdown()
 

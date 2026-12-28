@@ -10,11 +10,14 @@ import pytest
 from lingcore.__main__ import main
 from lingcore._sessions.catalog import SessionCatalog
 from lingcore.agent import Agent
+from lingcore.config import AgentProfile
 from lingcore.errors import SessionError
 from lingcore.io.cli import CLIFrontend
 from lingcore.message import Message, ToolCall
+from lingcore.model_readiness import ModelStart
 from lingcore.sessions import SessionStore
 from tests.fakes import FakeLLMClient, ScriptedTurn
+from tests.support.cli import scripted_approvals
 
 
 def _profile(root: Path, name: str, *, tools: str = "read_file") -> Path:
@@ -67,6 +70,7 @@ def test_cli_resumes_across_profiles_without_changing_source(
         return next(prompts)
 
     monkeypatch.setattr(CLIFrontend, "_read_message", scripted)
+    approvals = scripted_approvals(monkeypatch, "yes")
 
     def args(profile, workspace):
         return ["-p", str(profile), "-w", str(workspace)]
@@ -84,6 +88,7 @@ def test_cli_resumes_across_profiles_without_changing_source(
         and seen[1]._session_id[:8] not in out
     )
     assert main([*args(b, project), "-c"]) == 0
+    assert len(approvals) == 1
     copied = seen[-1]
     assert copied._session_id != original_id
     assert copied.tool_ctx.access_mode is None
@@ -110,7 +115,7 @@ def test_cli_resumes_across_profiles_without_changing_source(
     assert seen[-1].tool_ctx.workspace == project
 
 
-def test_branch_excludes_provider_data_and_runtime_grants(tmp_path: Path) -> None:
+async def test_branch_excludes_provider_data_and_runtime_grants(tmp_path: Path) -> None:
     source = _profile(tmp_path, "source")
     dest = _profile(tmp_path, "destination")
     sid = "a" * 32
@@ -136,10 +141,22 @@ def test_branch_excludes_provider_data_and_runtime_grants(tmp_path: Path) -> Non
         catalog.register()
     with SessionStore(dest / "sessions.db", profile_name="destination") as store:
         catalog = SessionCatalog(store, dest, tmp_path)
-        copied = catalog.resume(catalog.select("aaaa"))
-        assert store.messages(copied.id)[1] == Message.assistant("there")
-        assert store.events(copied.id) == []
-        assert catalog.resume(catalog.select(copied.id)).id == copied.id
+        selected = catalog.select("aaaa")
+        with pytest.raises(SessionError, match="Confirm"):
+            catalog.prepare_branch(selected, confirm_history=False)
+        branch = catalog.prepare_branch(selected, confirm_history=True)
+        with catalog.stage_branch(branch) as copied:
+            agent = Agent.from_profile(
+                AgentProfile.load(dest),
+                session_store=store,
+                session_id=copied,
+                llm=FakeLLMClient([]),
+                model_start=ModelStart(confirm_history=True),
+            )
+        await agent.aclose()
+        assert store.messages(copied)[1] == Message.assistant("there")
+        assert store.events(copied) == []
+        assert not catalog.needs_branch(catalog.select(copied))
         assert len(store.list()) == 1
         for path in (tmp_path / "state" / "cli-stores").iterdir():
             assert path.stat().st_mode & 0o077 == 0
@@ -154,7 +171,7 @@ def test_incomplete_copy_never_leaves_half_a_session(tmp_path: Path) -> None:
         store.append(sid, Message.assistant(tool_calls=[ToolCall(id="1", name="git")]))
         catalog2 = SessionCatalog(store, tmp_path / "b", tmp_path)
         with pytest.raises(SessionError, match="incomplete"):
-            catalog2.resume(catalog2.select(sid))
+            catalog2.prepare_branch(catalog2.select(sid), confirm_history=True)
         assert store.list() == catalog.list()
 
 
@@ -198,6 +215,7 @@ def test_resume_picker_handles_cancel_then_selection(
         lambda profile, **kwargs: original(profile, llm=FakeLLMClient([]), **kwargs),
     )
     monkeypatch.setattr(CLIFrontend, "_input", scripted)
+    scripted_approvals(monkeypatch, "yes")
     args = ["-p", str(profile), "-w", str(workspace)]
     if startup:
         args.append("--resume")

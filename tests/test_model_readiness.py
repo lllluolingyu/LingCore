@@ -206,7 +206,10 @@ async def test_recovery_prompt_lists_only_ready_options_and_requires_explicit_ye
     monkeypatch.setattr(cli, "_input", reply)
     failure = ModelUnavailable("primary", "Check the current model.", history=True)
     assert await recover(cli, profile, failure) is None
-    assert await recover(cli, profile, failure) == ModelStart("local", True)
+    assert (
+        await recover(cli, profile, failure)
+        == model_readiness(profile)[-1].confirmed_start()
+    )
     assert len(prompts) == 4
     output = " ".join(cli.console.export_text().split())
     assert "local · third · openai" in output and "another provider" in output

@@ -7,13 +7,15 @@ import asyncio
 import copy
 import sys
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from pathlib import Path
+from typing import Any
 
-from lingcore._sessions.catalog import SessionCatalog
+from lingcore._sessions.catalog import LocatedSession, SessionCatalog
 from lingcore.agent import Agent
 from lingcore.config import AgentProfile
 from lingcore.errors import ConfigError, LingCoreError, SessionError
-from lingcore.io._cli.models import recover
+from lingcore.io._cli.models import confirm_branch, recover
 from lingcore.io.cli import CLIFrontend
 from lingcore.model_readiness import ModelStart, ModelUnavailable
 from lingcore.permissions import AccessMode
@@ -61,6 +63,61 @@ def _print_saved_session(
         )
 
 
+async def _build(
+    frontend: CLIFrontend,
+    profile: AgentProfile,
+    store: SessionStore | None,
+    session_id: str | None,
+    start: ModelStart,
+    source: LocatedSession | None,
+) -> tuple[Agent, dict[str, Any]]:
+    catalog = frontend._catalog
+    branch = None
+    if source is not None:
+        assert catalog is not None
+        start = await confirm_branch(frontend, profile, source.meta)
+        branch = await asyncio.to_thread(
+            catalog.prepare_branch, source, confirm_history=start.confirm_history
+        )
+    while True:
+        options = copy.deepcopy(profile.tool_options)
+        candidate = None
+        try:
+            # All input, including any retry, happens outside the transaction.
+            with (
+                catalog.stage_branch(branch)
+                if catalog is not None and branch is not None
+                else nullcontext(session_id)
+            ) as sid:
+                candidate = Agent.from_profile(
+                    profile,
+                    confirm=frontend.confirm,
+                    base_dir=Path.cwd(),
+                    tool_options=options,
+                    session_store=store,
+                    session_id=sid,
+                    model_start=start,
+                )
+            return candidate, options
+        except ModelUnavailable as exc:
+            alternative = await recover(frontend, profile, exc)
+            if alternative is None:
+                if exc.requires_consent:
+                    raise ConfigError(
+                        "Resume requires interactive confirmation. History is unchanged."
+                    ) from None
+                raise ConfigError(
+                    f"{exc} Check `lingcore doctor --all-models` "
+                    "or start a new chat with --model ALIAS."
+                ) from None
+            start = alternative
+        except BaseException:
+            # A failed outer COMMIT rolls back both the copy and its lease.
+            if candidate is not None:
+                await candidate.aclose()
+            raise
+
+
 async def interactive(
     args: argparse.Namespace,
     profile: AgentProfile,
@@ -85,7 +142,8 @@ async def interactive(
         if args.list_sessions:
             return _print_sessions(catalog, notice, include_delegated=args.all)
 
-        resume_meta = None
+        session_id = None
+        branch = None
         if args.continue_ or args.resume is not None:
             if catalog is None:
                 reason = notice or "sessions are disabled for this profile"
@@ -123,13 +181,11 @@ async def interactive(
                         profile.tool_options["_home_workspace"] = catalog.workspace
                     profile.workspace = str(workspace)
                     catalog = SessionCatalog(store, Path(args.profile), workspace)
-                resume_meta = await asyncio.to_thread(catalog.resume, selected)
+                if catalog.needs_branch(selected):
+                    branch = selected
+                session_id = selected.meta.id
                 if catalog.warning:
                     print(catalog.warning, file=sys.stderr)
-                if resume_meta.id != selected.meta.id:
-                    print(
-                        f"Branched {selected.meta.id[:8]} into {resume_meta.id[:8]} using the selected profile."
-                    )
             except SessionError as exc:
                 print(str(exc), file=sys.stderr)
                 return 2
@@ -142,7 +198,6 @@ async def interactive(
             review_model=args.review_model,
             catalog=catalog,
         )
-        session_id = resume_meta.id if resume_meta else None
         draft = ""
         agent: Agent | None = None
         first = True
@@ -150,34 +205,21 @@ async def interactive(
             while True:
                 if (
                     agent is None
+                    or branch is not None
                     or session_id is None
                     or session_id != getattr(agent.context, "session_id", None)
                 ):
                     # Build and acquire the target before retiring the current
                     # agent. Failed switches preserve its lease and frontend state.
-                    start = ModelStart(args.model if first else None)
                     try:
-                        while True:
-                            tool_options = copy.deepcopy(profile.tool_options)
-                            try:
-                                replacement = Agent.from_profile(
-                                    profile,
-                                    confirm=frontend.confirm,
-                                    base_dir=Path.cwd(),
-                                    tool_options=tool_options,
-                                    session_store=store,
-                                    session_id=session_id,
-                                    model_start=start,
-                                )
-                                break
-                            except ModelUnavailable as exc:
-                                alternative = await recover(frontend, profile, exc)
-                                if alternative is None:
-                                    raise ConfigError(
-                                        f"{exc} Check `lingcore doctor --all-models` "
-                                        "or start a new chat with --model ALIAS."
-                                    ) from None
-                                start = alternative
+                        replacement, tool_options = await _build(
+                            frontend,
+                            profile,
+                            store,
+                            session_id,
+                            ModelStart(args.model if first else None),
+                            branch,
+                        )
                     except LingCoreError as e:
                         if agent is None:
                             print(f"failed to build agent: {e}", file=sys.stderr)
@@ -189,6 +231,12 @@ async def interactive(
                         )
                     else:
                         previous, agent = agent, replacement
+                        if branch is not None:
+                            session_id = agent.tool_ctx.session_id
+                            assert session_id is not None
+                            frontend.console.print(
+                                f"Branched {branch.meta.id[:8]} into {session_id[:8]} using the selected profile."
+                            )
                         if previous is not None:
                             _print_saved_session(frontend, store, previous)
                             await previous.aclose()
@@ -248,6 +296,7 @@ async def interactive(
                     _print_saved_session(frontend, store, agent)
                     break
                 session_id = switch.session_id
+                branch = switch.branch
                 draft = switch.draft
         finally:
             if agent is not None:

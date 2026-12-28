@@ -287,11 +287,12 @@ def _command(self: CLIFrontend, line: str) -> bool | None:
         try:
             if self._catalog:
                 selected = self._catalog.select(rest[0])
-                meta = self._catalog.resume(selected)
-                if selected.meta.id != meta.id:
-                    self.console.print(
-                        f"Branched {selected.meta.id[:8]} into {meta.id[:8]} using the selected profile."
+                if self._catalog.needs_branch(selected):
+                    self._session_switch = SessionSwitch(
+                        selected.meta.id, branch=selected
                     )
+                    return None
+                meta = selected.meta
             else:
                 meta = self._store.resolve_prefix(rest[0])
         except SessionError as e:
@@ -390,8 +391,7 @@ async def _local_command(self: CLIFrontend, line: str) -> bool | None:
         self._session_switch = await self._history.rewind(self, args)
         return None if self._session_switch is not None else True
     if name in {"/sessions", "/resume"} and self._catalog:
-        # A catalog can span many stores. Finish a started branch copy even
-        # when the session driver is cancelled, before closing its store.
+        # A catalog can span many stores. Let the reader finish before closing.
         job = asyncio.create_task(asyncio.to_thread(self._command, line.strip()))
         try:
             return await asyncio.shield(job)

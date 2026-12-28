@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -13,24 +11,17 @@ from lingcore.config import LLMCfg
 from lingcore.errors import ConfigError
 from lingcore.message import Message
 from lingcore.model_catalog import ModelChoice
-from lingcore.model_readiness import ModelStart, ModelUnavailable, check_model
+from lingcore.model_readiness import (
+    ModelStart,
+    ModelUnavailable,
+    check_model,
+    destination_scope,
+)
 from lingcore.sessions import SessionContext
 
 if TYPE_CHECKING:
     from lingcore.agent import Agent
     from lingcore.context import SummarizingContext
-
-
-def scope(cfg: LLMCfg) -> str:
-    # Keep endpoints and account identities out of persisted metadata.
-    values = [
-        cfg.backend,
-        cfg.base_url.rstrip("/"),
-        cfg.model,
-        cfg.siwc_account,
-        cfg.api_key_env,
-    ]
-    return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
 
 def _label(cfg: LLMCfg, choice: ModelChoice) -> str:
@@ -59,7 +50,9 @@ class ModelSession:
         profile = clients.profile
         self.catalog = profile._model_catalog
         cfg = profile.llm
-        self.legacy_scope = scope(cfg)
+        # Approving visible history does not prove which provider produced
+        # unscoped reasoning on an older transcript.
+        self.legacy_scope = "" if history else destination_scope(cfg)
         self.efforts: dict[str, str] = {}
         self.choice = ModelChoice("default", cfg.model, cfg.backend)
         if self.catalog is not None:
@@ -68,49 +61,46 @@ class ModelSession:
                 cat.default, cfg.model, cfg.backend, cat.effort, cat.efforts
             )
         previous = self.choice.name
+        saved_alias = False
         if saved is not None:
             saved_name, efforts = saved.get("name"), saved.get("efforts")
             if (
-                self.catalog is None
-                or not isinstance(saved_name, str)
+                not isinstance(saved_name, str)
                 or not isinstance(efforts, dict)
                 or not all(isinstance(e, str) for e in efforts.values())
             ):
                 raise ConfigError(
                     "Saved model selection is unavailable in this profile"
                 )
-            previous = saved_name
-            self.efforts = {
-                k: v for k, v in efforts.items() if k in self.catalog.options
-            }
+            if self.catalog is not None and saved.get("fixed") is not True:
+                saved_alias = True
+                previous = saved_name
+                self.efforts = {
+                    k: v for k, v in efforts.items() if k in self.catalog.options
+                }
             self.legacy_scope = str(saved.get("legacy", ""))
         requested = start.name if start is not None else None
+        confirmed = start is not None and start.confirm_history is True
         if requested is not None:
             if clients.injected is not None or self.catalog is None:
-                raise ConfigError("The model is fixed for this session")
-            if requested not in self.catalog.options:
+                if not (history and confirmed and requested == previous):
+                    raise ConfigError("The model is fixed for this session")
+            elif requested not in self.catalog.options:
                 raise ConfigError("Model is not enabled by this profile")
-            if (
-                history
-                and requested != previous
-                and (start is None or start.confirm_history is not True)
-            ):
+            if history and requested != previous and not confirmed:
                 raise ConfigError("Confirm sharing history with the selected model")
         name = previous if requested is None else requested
         try:
-            if saved is not None or requested is not None:
-                assert self.catalog is not None
+            if self.catalog is not None and (saved_alias or requested is not None):
                 cfg, self.choice = self.catalog.resolve(
                     profile, name, self.efforts.get(name)
                 )
-                if (
-                    saved is not None
-                    and name == previous
-                    and saved.get("scope") != scope(cfg)
-                ):
-                    raise ConfigError(
-                        "Saved model destination changed. Restore its definition or start a new session."
-                    )
+            self.active_scope = destination_scope(cfg)
+            matches = saved is not None and saved.get("scope") == self.active_scope
+            if saved_alias and name == previous and not matches:
+                raise ConfigError(
+                    "Saved model destination changed. Restore its definition or start a new session."
+                )
         except ConfigError:
             if start is None or clients.injected is not None:
                 raise
@@ -123,23 +113,38 @@ class ModelSession:
             status = check_model(profile, name, cfg)
             if not status.ready:
                 raise ModelUnavailable(name, status.hint, history=history)
+        stale = start is not None and start.expected_scope not in (
+            None,
+            self.active_scope,
+        )
+        if stale or (history and not matches and not confirmed):
+            raise ModelUnavailable(
+                name,
+                "The model destination changed during setup. Review it again."
+                if stale
+                else "The previous model destination is unknown or has changed. "
+                "Confirm before sharing this saved conversation.",
+                history=history,
+                requires_consent=True,
+                fixed_choice=check_model(profile, name, cfg, injected=True)
+                if clients.injected is not None
+                else None,
+            )
         if self.choice.effort:
             self.efforts[self.choice.name] = self.choice.effort
         self.binding = ModelBinding(cfg)
-        self.active_scope = scope(cfg)
 
     @property
     def cfg(self) -> LLMCfg:
         return self.binding.cfg
 
-    def selection(self) -> dict[str, Any] | None:
-        if self.catalog is None:
-            return None
+    def selection(self) -> dict[str, Any]:
         return {
             "name": self.choice.name,
             "efforts": self.efforts,
             "scope": self.active_scope,
             "legacy": self.legacy_scope,
+            **({"fixed": True} if self.catalog is None else {}),
         }
 
     def bind(self, agent: Agent, compactor: SummarizingContext) -> None:
@@ -212,7 +217,7 @@ class ModelSession:
             raise ConfigError("Agent is closed")
         if choice == self.choice:
             return self.choice
-        target = scope(cfg)
+        target = destination_scope(cfg)
         efforts = dict(self.efforts)
         if choice.effort:
             efforts[name] = choice.effort

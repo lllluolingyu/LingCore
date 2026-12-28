@@ -50,7 +50,8 @@ async def _handle_command(
         await sender.send_message(chat_id, "Unknown command. Use /help.")
         return
     try:
-        runtime = await self.runtime_for(user_id, chat_id, sender)
+        fresh = command == "new" and user_id not in self._runtimes
+        runtime = await self.runtime_for(user_id, chat_id, sender, fresh=fresh)
     except Exception as exc:
         await sender.send_message(
             chat_id,
@@ -67,6 +68,11 @@ async def _handle_command(
         )
         return
     if command == "new":
+        if fresh:
+            sid = runtime.agent.tool_ctx.session_id
+            assert sid
+            await sender.send_message(chat_id, f"Started session {sid[:8]}.")
+            return
         await self._replace_session(
             runtime, new_session_id(), chat_id, sender, resumed=False
         )

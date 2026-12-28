@@ -25,6 +25,7 @@ from lingcore.message import ToolCall, ToolResult
 from lingcore.usage import TokenUsage, TurnStats
 
 if TYPE_CHECKING:
+    from lingcore._sessions.catalog import LocatedSession
     from lingcore.message import Message
     from lingcore.sessions import SessionMeta
 
@@ -118,6 +119,7 @@ class SessionSwitch:
 
     session_id: str | None  # None = start a fresh session
     draft: str = ""
+    branch: LocatedSession | None = None
 
 
 def _diff_lines(call: ToolCall) -> list[str] | None:

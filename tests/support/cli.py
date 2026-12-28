@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from lingcore.config import AgentProfile
 from lingcore.events import (
@@ -12,6 +15,29 @@ from lingcore.io.cli import (
     CLIFrontend,
 )
 from lingcore.message import ToolCall
+
+
+def scripted_approvals(monkeypatch: pytest.MonkeyPatch, *answers: str) -> list[str]:
+    """Simulate a terminal while keeping confirmation answers separate from chat."""
+    replies = iter(answers)
+    prompts: list[str] = []
+
+    class Terminal(CLIFrontend):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            self._tty = True
+
+        @property
+        def _rich_prompt(self) -> bool:
+            return False
+
+        async def _ask(self, prompt: str) -> str:
+            prompts.append(prompt)
+            return next(replies)
+
+    monkeypatch.setattr("lingcore.io._cli.launch.CLIFrontend", Terminal)
+    return prompts
+
 
 PROFILE = """
 name: smoke

@@ -36,6 +36,7 @@ from lingcore.integrations.telegram.rendering import TelegramTurnRenderer
 from lingcore.integrations.telegram.state import TelegramStateStore
 from lingcore.media import FILE_MAX_BYTES, IMAGE_MAX_BYTES, attachment_from_bytes
 from lingcore.message import UserInput
+from lingcore.model_readiness import ModelUnavailable
 from lingcore.plugins.commands import discover_commands
 from lingcore.sessions import SessionStore, new_session_id
 
@@ -226,6 +227,8 @@ class TelegramBridge:
         user_id: int,
         chat_id: int,
         sender: TelegramSender,
+        *,
+        fresh: bool = False,
     ) -> TelegramUserRuntime:
         """Return the cached, isolated user runtime, constructing it lazily."""
         existing = self._runtimes.get(user_id)
@@ -248,7 +251,7 @@ class TelegramBridge:
             try:
                 principal = linked.tool_options["_home_principal"] if linked else None
                 saved = self._state.active_session(user_id, principal)
-                session_id = saved or new_session_id()
+                session_id = new_session_id() if fresh else saved or new_session_id()
                 try:
                     scoped, agent = self._build_agent(
                         user_id, user_dir, store, session_id
@@ -689,6 +692,8 @@ class TelegramBridge:
 
     @staticmethod
     def _safe_runtime_error(exc: Exception) -> str:
+        if isinstance(exc, ModelUnavailable) and exc.requires_consent:
+            return "Saved history needs model confirmation. Use /new to start a fresh chat."
         if isinstance(exc, (ConfigError, LingCoreError, OSError)):
             return str(exc)
         return type(exc).__name__

@@ -27,10 +27,14 @@ from lingcore.integrations.lark.rendering import deliver
 from lingcore.integrations.lark.state import LarkStateStore
 from lingcore.media import FILE_MAX_BYTES, IMAGE_MAX_BYTES, attachment_from_bytes
 from lingcore.message import UserInput
+from lingcore.model_readiness import ModelUnavailable
 from lingcore.plugins.commands import discover_commands
 from lingcore.sessions import SessionStore, new_session_id
 
 _LOG = logging.getLogger(__name__)
+_CONFIRM_HISTORY = (
+    "Saved history needs model confirmation. Use /new to start a fresh chat."
+)
 _RESERVED = {
     "status",
     "compact",
@@ -182,13 +186,22 @@ class LarkBridge:
             if not text and not message.resources:
                 return
             try:
-                runtime = await self.runtime_for(message)
+                fresh = command == "new" and message.scope not in self._runtimes
+                runtime = await self.runtime_for(message, fresh=fresh)
+            except ModelUnavailable:
+                await self.sender.send_text(message, _CONFIRM_HISTORY)
+                return
             except Exception as exc:
                 _LOG.warning("Lark runtime creation failed: %s", type(exc).__name__)
                 await self.sender.send_text(
                     message,
                     "Could not start your LingCore runtime. Check the server configuration.",
                 )
+                return
+            if fresh:
+                sid = runtime.agent.tool_ctx.session_id
+                assert sid
+                await self.sender.send_text(message, f"Started session {sid[:8]}.")
                 return
             if command in {"new", "sessions", "resume", "fork"}:
                 await self._session_command(runtime, message, command, argument)
@@ -228,7 +241,9 @@ class LarkBridge:
         task.add_done_callback(self._task_done)
         task.add_done_callback(lambda _: self._next(runtime))
 
-    async def runtime_for(self, message: LarkMessage) -> LarkRuntime:
+    async def runtime_for(
+        self, message: LarkMessage, *, fresh: bool = False
+    ) -> LarkRuntime:
         existing = self._runtimes.get(message.scope)
         if existing is not None:
             return existing
@@ -246,7 +261,7 @@ class LarkBridge:
         store = end_store(self.profile, linked, user_dir)
         agent = None
         try:
-            saved = self._state.get(scope_id)
+            saved = None if fresh else self._state.get(scope_id)
             session_id = saved or new_session_id()
             try:
                 agent = self._build_agent(message, user_dir, store, session_id)
@@ -345,11 +360,12 @@ class LarkBridge:
         except Exception as exc:
             if replacement is not None:
                 await replacement.aclose()
-            text = (
-                str(exc)
-                if isinstance(exc, SessionError)
-                else "Could not switch sessions. Check the server configuration."
-            )
+            if isinstance(exc, ModelUnavailable):
+                text = _CONFIRM_HISTORY
+            elif isinstance(exc, SessionError):
+                text = str(exc)
+            else:
+                text = "Could not switch sessions. Check the server configuration."
             await self.sender.send_text(message, text)
             return
         previous = runtime.agent

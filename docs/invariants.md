@@ -97,9 +97,11 @@ Reject unknown profile fields. Preserve explicitly supported provider
 sampling options. [Doctor](getting-started.md#connect-a-model) checks
 names, sources and example coverage without creating runtime state,
 contacting model providers or importing plugin code. Inspecting model
-options must not refresh credentials or change the selection. A new
-destination for a saved chat needs explicit consent. Publish it under
-the session lease only after successful initialization.
+options must not refresh credentials or change the selection. Record
+the destination even for a single model. If the previous destination is
+unknown or changes, require explicit consent. Recheck the approved
+destination under the session lease and publish it only after successful
+initialization.
 
 ## 5. Errors and retries
 
@@ -300,10 +302,11 @@ lease.
 - **Forks.** Validate a complete inclusive prefix. Copy messages and
   compatible events under `BEGIN IMMEDIATE` with fresh event IDs and
   immediate parent, root and boundary metadata. Preserve the source.
-  [Cross-profile resume](coding-cli.md#resume-across-profiles) reads a
-  consistent workspace-bound CLI transcript and starts a branch under the
-  selected profile. Do not import source permissions, usage, opaque
-  provider state or file checkpoints.
+  [Cross-profile resume](coding-cli.md#resume-across-profiles) requires
+  explicit consent before copying a consistent workspace-bound CLI
+  transcript. Commit the branch, destination and new lease together after
+  startup succeeds. Do not import source permissions, usage, opaque provider
+  state or file checkpoints.
 - **File checkpoints.** Keep tracked writes distinct from observations
   around commands. Read content and mode from the same file descriptor.
   Omit verified net-zero changes. Keep conflicts visible and refuse

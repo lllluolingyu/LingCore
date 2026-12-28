@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from lingcore.errors import ConfigError
@@ -12,6 +14,18 @@ if TYPE_CHECKING:
     from lingcore.config import AgentProfile, LLMCfg
 
 Status = Literal["ready", "missing_key", "sign_in", "invalid"]
+
+
+def destination_scope(cfg: LLMCfg) -> str:
+    """Stable identity shared by saved choices, host approvals and native replay."""
+    values = [
+        cfg.backend,
+        cfg.base_url.rstrip("/"),
+        cfg.model,
+        cfg.siwc_account,
+        cfg.api_key_env,
+    ]
+    return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,10 +42,17 @@ class ModelReadiness:
     hint: str
     model: str | None = None
     key_env: str | None = None
+    _scope: str | None = field(default=None, repr=False)
 
     @property
     def ready(self) -> bool:
         return self.status == "ready"
+
+    def confirmed_start(self) -> ModelStart:
+        """Call only after the user approves this specific destination."""
+        if not self.ready or self._scope is None:
+            raise ConfigError("The selected model is unavailable")
+        return ModelStart(self.name, confirm_history=True, expected_scope=self._scope)
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,18 +61,37 @@ class ModelStart:
 
     name: str | None = None
     confirm_history: bool = False
+    expected_scope: str | None = field(default=None, repr=False)
 
 
 class ModelUnavailable(ConfigError):
     """An interactive host can offer an explicit choice before trying again."""
 
-    def __init__(self, name: str, message: str, *, history: bool) -> None:
+    def __init__(
+        self,
+        name: str,
+        message: str,
+        *,
+        history: bool,
+        requires_consent: bool = False,
+        fixed_choice: ModelReadiness | None = None,
+    ) -> None:
         super().__init__(message)
         self.name = name
         self.history = history
+        self.requires_consent = requires_consent
+        self.fixed_choice = fixed_choice
+
+    def choices(self, profile: AgentProfile) -> tuple[ModelReadiness, ...]:
+        """An injected client cannot be replaced by any profile alias."""
+        if self.fixed_choice is not None:
+            return (self.fixed_choice,)
+        return model_readiness(profile)
 
 
-def check_model(profile: AgentProfile, name: str, cfg: LLMCfg) -> ModelReadiness:
+def check_model(
+    profile: AgentProfile, name: str, cfg: LLMCfg, *, injected: bool = False
+) -> ModelReadiness:
     """Check only the primary model and the auxiliary clients it needs."""
     # Arbitrary model strings can be paths, URLs or other provider data.
     # Only publish plain model IDs in the list of inactive destinations.
@@ -60,6 +100,15 @@ def check_model(profile: AgentProfile, name: str, cfg: LLMCfg) -> ModelReadiness
         if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}", cfg.model)
         else None
     )
+    if injected:
+        return ModelReadiness(
+            name,
+            "injected",
+            "ready",
+            "Host-supplied client",
+            model,
+            _scope=destination_scope(cfg),
+        )
     checks = [cfg]
     if "image" not in cfg.modalities and profile.media_fallback.image is not None:
         checks.append(profile.media_fallback.image)
@@ -98,7 +147,9 @@ def check_model(profile: AgentProfile, name: str, cfg: LLMCfg) -> ModelReadiness
         if cfg.backend == "openai-siwc"
         else "Ready locally"
     )
-    return ModelReadiness(name, cfg.backend, "ready", hint, model)
+    return ModelReadiness(
+        name, cfg.backend, "ready", hint, model, _scope=destination_scope(cfg)
+    )
 
 
 def model_readiness(profile: AgentProfile) -> tuple[ModelReadiness, ...]:

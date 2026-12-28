@@ -212,10 +212,9 @@ def from_profile(
         # Read and validate the previous selection under the same lease used
         # for publication. A failed or cancelled setup never reroutes a chat.
         history = saved is not None or (
-            model_start is not None
-            and session_store is not None
-            and sid is not None
-            and session_store.get(sid) is not None
+            session_store is not None
+            and session_id is not None
+            and session_store.get(session_id) is not None
         )
         models = ModelSession(clients, saved, start=model_start, history=history)
         client, summary = clients.main(models.binding)
@@ -519,10 +518,9 @@ def from_profile(
                         "relation": "fork",
                     },
                 )
-        if history and model_start is not None and model_start.name is not None:
+        if history:
             assert session_store is not None and session_lease is not None
             selection = models.selection()
-            assert selection is not None
             if selection != saved:
                 session_store.set_model_selection(session_lease, selection)
         return agent

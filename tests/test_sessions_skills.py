@@ -7,6 +7,7 @@ from pathlib import Path
 
 from lingcore.agent import Agent
 from lingcore.message import Message, ToolCall
+from lingcore.model_readiness import ModelStart
 from lingcore.sessions import (
     SessionStore,
     new_session_id,
@@ -111,6 +112,7 @@ initial_tools:
         resumed = Agent.from_profile(
             profile,
             llm=FakeLLMClient([ScriptedTurn(text="unused")]),
+            model_start=ModelStart(confirm_history=True),
             base_dir=tmp_path,
             session_store=store,
             session_id=sid,

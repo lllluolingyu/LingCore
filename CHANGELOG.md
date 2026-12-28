@@ -5,6 +5,15 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+### Fixed
+
+- Saved chats now record the model destination even on single-model
+  profiles. An unknown or changed destination requires confirmation before
+  sharing history. Update LingCore and LingChat together. In Home, Telegram
+  or Lark, use `/new` to start fresh when a saved chat needs confirmation.
+- Cross-profile `-c`, `--resume` and `/resume` ask before copying history,
+  tool results or attachments. A failed startup leaves no branch behind.
+
 ## [0.8.3] - 2026-12-28
 
 ### Added

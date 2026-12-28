@@ -198,19 +198,26 @@ effort:
 
 ## Session behavior and embedding
 
-The first saved message records the selection. A saved session remembers
-its active alias and last effort for each model, including on resume and
-same-profile forks. A new session starts from the profile default. If the
-saved alias disappears or its configured destination changes, restore the
-definition, explicitly choose another enabled alias or open a new chat.
-LingCore refuses to reuse a saved alias for a changed destination.
-There is no automatic rerouting on failure.
+The first saved message records a fingerprint of the configured model
+destination, even for a profile with just one model. Same-profile forks
+inherit it. Older chats without a recorded destination and chats whose
+single-model destination changed require confirmation before resume.
+Check the profile's model and endpoint before approving. LingCore remembers
+the approved destination after successful startup. Starting a new chat
+leaves the old one untouched.
+
+For profiles with a model picker, the session also remembers its active
+alias and the last effort for each model. If a saved alias disappears or
+points to a different destination, restore its definition, explicitly
+choose another enabled alias or open a new chat. LingCore refuses to
+reuse a saved alias for a changed destination.
 
 Switching keeps the conversation, active tools, permissions, session lease
 and usage totals. Provider-specific reasoning and signed or encrypted
 blocks stay in the original transcript. Requests to a different model omit
 those blocks and keep the visible messages and tool-call groups together.
-Changing only effort reuses the connection.
+Approving an older chat does not authorize replay of private reasoning
+whose origin is unknown. Changing only effort reuses the connection.
 
 Before constructing an agent, a frontend can call
 `model_readiness(profile)` from `lingcore.model_readiness`. Use
@@ -219,11 +226,19 @@ backend and a local status (`ready`, `missing_key`, `sign_in` or `invalid`).
 Keep the diagnostic hint on the host. Plain model IDs are available for
 display when the definition resolves.
 
-Pass `model_start=ModelStart()` to `Agent.from_profile` to check the
-selected model at startup. Catch `ModelUnavailable` to offer alternatives.
-Retry with `ModelStart(name, confirm_history=True)` only after approval.
-LingCore rechecks the saved destination under the session lease. Cancelling
-setup leaves the previous selection and history intact.
+Pass `model_start=ModelStart()` to `Agent.from_profile` to check local
+readiness at startup. The history check applies even if you omit this
+argument. Catch `ModelUnavailable` and use
+`await asyncio.to_thread(error.choices, profile)` to find ready options.
+When `error.requires_consent` is true, the requested model itself may be
+eligible. Otherwise exclude `error.name` from the alternatives.
+
+After the user explicitly approves a ready option, retry with
+`model_start=choice.confirmed_start()`. LingCore rechecks the approved
+destination under the session lease. Ask again if the destination changed
+during setup. Cancelling or failing startup leaves the previous selection
+and history intact. Hosts without a confirmation prompt should keep the
+saved conversation closed.
 
 A running frontend can read `agent.available_models()`,
 `agent.model_readiness()` and `agent.current_model`.
@@ -231,5 +246,6 @@ Use the latter's `efforts` to build the active model's picker. Await
 `agent.switch_model(name, effort, confirm_history=approved)` between turns.
 Pass `True` only after the user agrees to a change of alias. Handle
 `ConfigError` by showing the error and retaining the current choice.
-A host-supplied `llm=` client is fixed for its lifetime. Use
+A host-supplied `llm=` client is fixed for its lifetime. The host must
+ensure its destination matches the profile used for the fingerprint. Use
 `async with Agent.from_profile(...)` or call `await agent.aclose()` as usual.

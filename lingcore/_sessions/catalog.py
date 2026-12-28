@@ -14,6 +14,7 @@ from uuid import uuid4
 from lingcore._sessions.database import _META_QUERY
 from lingcore._sessions.models import _PREFIX_RE, _row_to_meta, _stored_message
 from lingcore.errors import SessionError
+from lingcore.message import Message
 from lingcore.paths import PathEscapeError, confined_directory
 from lingcore.profiles import state_home
 from lingcore.sessions import SessionMeta, SessionStore, new_session_id, trim_dangling
@@ -23,6 +24,12 @@ from lingcore.sessions import SessionMeta, SessionStore, new_session_id, trim_da
 class LocatedSession:
     path: Path
     meta: SessionMeta
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PreparedBranch:
+    source: SessionMeta
+    rows: list[tuple[int, str, str, str]]
 
 
 def _key(raw: bytes) -> str:
@@ -175,24 +182,37 @@ class SessionCatalog:
             raise SessionError(f"session id prefix {prefix!r} is ambiguous: {ids}")
         return candidates[0]
 
-    def resume(self, selected: LocatedSession) -> SessionMeta:
+    def needs_branch(self, selected: LocatedSession) -> bool:
+        """Check routing without copying anything into the selected profile."""
         source = selected.meta
         if source.workspace is not None and source.workspace != self.workspace:
             raise SessionError(
                 f"Session belongs to a different workspace. Resume with -w {source.workspace!r} --resume {source.id[:8]}"
             )
         if selected.path == self.path and source.profile_path in {None, self.profile}:
-            return source
+            return False
         if not source.workspace or not source.profile_path or source.delegation:
             raise SessionError("Only workspace-bound CLI conversations can be copied.")
+        return True
+
+    def prepare_branch(
+        self, selected: LocatedSession, *, confirm_history: bool
+    ) -> PreparedBranch:
+        """Read and validate off the host loop, after consent and before any write."""
+        if confirm_history is not True or not self.needs_branch(selected):
+            raise SessionError(
+                "Confirm copying this conversation to the selected profile."
+            )
         try:
-            return self._branch(selected)
+            return self._read_branch(selected)
         except (OSError, sqlite3.Error, ValueError):
             raise SessionError("Could not copy the selected conversation.") from None
 
-    def _branch(self, selected: LocatedSession) -> SessionMeta:
+    def _read_branch(self, selected: LocatedSession) -> PreparedBranch:
         """Copy one consistent transcript. No runtime state, grants or native reasoning."""
         source = selected.meta
+        messages: list[Message] = []
+        timestamps: list[str] = []
         with self._read(selected.path) as db:
             rows = db.execute(
                 """SELECT m.seq,m.created_at,m.payload FROM messages m JOIN sessions s
@@ -205,19 +225,42 @@ class SessionCatalog:
                     self.workspace,
                     source.profile_path,
                 ),
-            ).fetchall()
-        if not rows or len(rows) != source.message_count:
+            )
+            for seq, created, payload in rows:
+                if seq != len(messages):
+                    raise SessionError("Cannot branch an incomplete conversation.")
+                messages.append(_stored_message(source.id, seq, payload))
+                timestamps.append(created)
+        if not messages or len(messages) != source.message_count:
             raise SessionError("Source changed during resume. Select it again.")
-        messages = [
-            _stored_message(source.id, seq, payload) for seq, _, payload in rows
-        ]
-        if (
-            any(seq != i for i, (seq, _, _) in enumerate(rows))
-            or trim_dangling(messages) != messages
-        ):
+        if trim_dangling(messages) != messages:
             raise SessionError(
                 "Cannot branch an incomplete conversation. Finish the source turn first."
             )
+        return PreparedBranch(
+            source,
+            [
+                (
+                    seq,
+                    m.role,
+                    timestamps[seq],
+                    m.model_dump_json(
+                        exclude={
+                            "replay_scope",
+                            "reasoning_content",
+                            "anthropic_content",
+                            "responses_content",
+                        }
+                    ),
+                )
+                for seq, m in enumerate(messages)
+            ],
+        )
+
+    @contextmanager
+    def stage_branch(self, branch: PreparedBranch) -> Iterator[str]:
+        """Publish the copy only if its agent attaches and commits successfully."""
+        source = branch.source
         sid, now = new_session_id(), self.store._now()
         meta = {
             "cli": self.store.cli_identity,
@@ -226,42 +269,27 @@ class SessionCatalog:
                 "root_session_id": source.fork.root_session_id
                 if source.fork
                 else source.id,
-                "through_seq": len(rows) - 1,
+                "through_seq": len(branch.rows) - 1,
             },
         }
-        with self.store._write(sid):
-            self.store._conn.execute(
-                "INSERT INTO sessions(id,title,profile_name,created_at,updated_at,meta) VALUES(?,?,?,?,?,?)",
-                (
-                    sid,
-                    source.title,
-                    self.store._profile_name,
-                    now,
-                    now,
-                    json.dumps(meta),
-                ),
-            )
-            self.store._conn.executemany(
-                "INSERT INTO messages(session_id,seq,role,created_at,payload) VALUES(?,?,?,?,?)",
-                (
+        try:
+            with self.store._stage_attachment(sid):
+                self.store._conn.execute(
+                    "INSERT INTO sessions(id,title,profile_name,created_at,updated_at,meta) VALUES(?,?,?,?,?,?)",
                     (
                         sid,
-                        seq,
-                        m.role,
-                        created,
-                        m.model_dump_json(
-                            exclude={
-                                "replay_scope",
-                                "reasoning_content",
-                                "anthropic_content",
-                                "responses_content",
-                            }
-                        ),
-                    )
-                    for (seq, created, _), m in zip(rows, messages, strict=True)
-                ),
-            )
+                        source.title,
+                        self.store._profile_name,
+                        now,
+                        now,
+                        json.dumps(meta),
+                    ),
+                )
+                self.store._conn.executemany(
+                    "INSERT INTO messages(session_id,seq,role,created_at,payload) VALUES(?,?,?,?,?)",
+                    ((sid, *row) for row in branch.rows),
+                )
+                yield sid
+        except sqlite3.Error:
+            raise SessionError("Could not save the copied conversation.") from None
         self.register()
-        result = self.store.get(sid)
-        assert result is not None
-        return result

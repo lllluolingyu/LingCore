@@ -283,6 +283,40 @@ async def test_resume_selection_survives_silent_restart(tmp_path, monkeypatch):
     await restarted.shutdown()
 
 
+async def test_changed_destination_blocks_reconnect_but_allows_new_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    profile, config, bridge = _setup(tmp_path, monkeypatch)
+    sender = FakeSender()
+    try:
+        await bridge.handle_message(
+            TelegramMessage(1, 11, 11, "private", text="private"), sender
+        )
+        await _finish(bridge)
+        original = bridge._state.active_session(11)
+        assert original
+    finally:
+        await bridge.shutdown()
+    profile.llm.base_url = "https://other.example/v1"
+    fake = FakeLLMClient([])
+    restarted = TelegramBridge(profile, config, llm_factory=lambda _: fake)
+    try:
+        await restarted.handle_message(
+            TelegramMessage(2, 11, 11, "private", text="yes"), sender
+        )
+        assert "/new" in sender.sent[-1][1] and not fake.calls
+        assert restarted._state.active_session(11) == original
+        await restarted.handle_message(
+            TelegramMessage(3, 11, 11, "private", text="/new"), sender
+        )
+        runtime = await restarted.runtime_for(11, 11, sender)
+        assert runtime.agent.tool_ctx.session_id != original
+        assert not runtime.agent.context.messages
+        assert runtime.store.messages(original)[0].content == "private"
+    finally:
+        await restarted.shutdown()
+
+
 async def test_resume_active_session_keeps_agent_and_lease(tmp_path, monkeypatch):
     _, _, bridge = _setup(tmp_path, monkeypatch)
     sender = FakeSender()

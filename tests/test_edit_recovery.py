@@ -15,6 +15,7 @@ from lingcore.delegation.models import RunRecord
 from lingcore.errors import SessionBusyError, SessionError
 from lingcore.events import Final
 from lingcore.message import Attachment, Message
+from lingcore.model_readiness import ModelStart
 from lingcore.sessions import SessionStore, new_session_id
 from lingcore.todos import TodoItem
 from tests.fakes import FakeLLMClient, ScriptedTurn
@@ -44,7 +45,11 @@ async def test_failed_edit_does_not_publish_rewind_or_lose_owner(
 
     def build() -> Agent:
         return Agent.from_profile(
-            profile, llm=FakeLLMClient([]), session_store=store, session_id=sid
+            profile,
+            llm=FakeLLMClient([]),
+            session_store=store,
+            session_id=sid,
+            model_start=ModelStart(confirm_history=True),
         )
 
     async with build() as original:

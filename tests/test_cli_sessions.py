@@ -10,6 +10,7 @@ from lingcore.__main__ import main
 from lingcore.io.cli import CLIFrontend
 from lingcore.message import Message
 from lingcore.sessions import SessionStore
+from tests.support.cli import scripted_approvals
 
 PROFILE_YAML = """
 name: clitest
@@ -123,13 +124,15 @@ def test_resume_unknown_prefix(tmp_path, capsys):
     assert "no session matching" in capsys.readouterr().err
 
 
-def test_resume_shows_banner_and_replay(tmp_path, capsys, no_input):
+def test_resume_shows_banner_and_replay(tmp_path, capsys, no_input, monkeypatch):
+    prompts = scripted_approvals(monkeypatch, "yes")
     d = _write_profile(tmp_path)
     with SessionStore(d / "sessions.db") as store:
         store.append(SID_A, Message.user("the question"))
         store.append(SID_A, Message.assistant(content="the answer"))
 
     assert main(["-p", str(d), "--resume", "aa"]) == 0
+    assert len(prompts) == 1
     out = capsys.readouterr().out
     assert "resumed" in out and SID_A[:8] in out
     assert "the question" in out and "the answer" in out
@@ -194,6 +197,7 @@ def test_interactive_resume_keeps_current_session_on_conflict_or_noop(
             assert "session_marker" not in agent.tool_ctx.options
 
     monkeypatch.setattr(module, "run_session", run)
+    scripted_approvals(monkeypatch, "yes")
     with SessionStore(d / "sessions.db") as store:
         store.append(SID_A, Message.user("current"))
         store.append(SID_B, Message.user("other"))

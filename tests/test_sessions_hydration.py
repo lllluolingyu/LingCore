@@ -14,6 +14,7 @@ from lingcore.context import WindowContext
 from lingcore.events import Error, Final
 from lingcore.llm import LLMChunk
 from lingcore.message import Message, ToolCall, ToolResult
+from lingcore.model_readiness import ModelStart
 from lingcore.sessions import (
     SessionContext,
     SessionStore,
@@ -468,7 +469,12 @@ async def test_agent_resume_excludes_dangling_block(tmp_path: Path):
 
         fake = FakeLLMClient([ScriptedTurn(text="recovered")])
         agent = Agent.from_profile(
-            profile, llm=fake, base_dir=tmp_path, session_store=store, session_id=sid
+            profile,
+            llm=fake,
+            base_dir=tmp_path,
+            session_store=store,
+            session_id=sid,
+            model_start=ModelStart(confirm_history=True),
         )
         async for _ in agent.run("again"):
             pass

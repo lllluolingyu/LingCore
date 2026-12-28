@@ -176,11 +176,19 @@ An explicit startup ID can reopen its original workspace if you did not set
 one. If you supplied a different workspace, restart with the matching `-w`.
 
 Within a profile you resume the stored session under its normal lease.
-Across profiles the **currently selected profile** gets a new branch.
-The copy includes the transcript, tool results and attachments, which
-may be sent to the selected profile's provider. Its own model, tools,
-permissions and memory apply. Source approvals, dynamic skills, opaque
-provider state, usage events and file checkpoints stay behind.
+An older chat without a recorded model destination or a changed
+single-model destination needs [confirmation](model-selection.md#session-behavior-and-embedding).
+
+Across profiles, `-c`, `--resume` and `/resume` always ask before copying
+the transcript, tool results and attachments. Check the selected profile
+and model before agreeing. The next request can send that history to
+the selected provider. Piped input cannot approve a transfer. Declining
+or failing startup leaves no branch in the target profile.
+
+After approval and successful startup, the **currently selected profile**
+gets a new branch. Its own model, tools, permissions and memory apply.
+Source approvals, dynamic skills, opaque provider state, usage events and
+file checkpoints stay behind.
 
 By default each profile keeps `sessions.db`. The private `cli-stores/`
 index under the LingCore state directory contains database locations

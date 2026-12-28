@@ -453,7 +453,8 @@ class Agent:
         ``extra_tools`` adds host-supplied tools to a private registry;
         ``terminal_tools`` may name only these additions. Neither is config.
         Interactive hosts can pass ``ModelStart()`` to check local credentials.
-        A replacement alias for saved history requires explicit user consent.
+        An unknown or new destination for saved history requires explicit
+        user consent, even without a picker. See ModelReadiness.confirmed_start.
         """
         return profile_builder.from_profile(
             cls,

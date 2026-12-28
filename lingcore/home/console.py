@@ -22,6 +22,7 @@ from lingcore.events import (
 )
 from lingcore.home.activity import HomeActivity
 from lingcore.message import UserInput
+from lingcore.model_readiness import ModelUnavailable
 
 if TYPE_CHECKING:
     from lingcore.agent import Agent
@@ -135,6 +136,13 @@ async def conversation(
                         agent = new
                     await emit(
                         writer, "message", f"Session {agent.tool_ctx.session_id}"
+                    )
+                except ModelUnavailable:
+                    await emit(
+                        writer,
+                        "message",
+                        "Saved history needs model confirmation. Resume in the interactive "
+                        "CLI or LingChat to review the destination, or use /new.",
                     )
                 except SessionError as exc:
                     await emit(writer, "message", str(exc))

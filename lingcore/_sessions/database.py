@@ -92,10 +92,10 @@ class SessionDatabase:
         self.db_path = db_path
         self._profile_name = profile_name
         self.cli_identity: dict[str, str] | None = None
-        # A synchronous edit re-enters the store to hydrate the replacement
-        # from the uncommitted prefix. Other threads must never see that view.
+        # Synchronous edits and imports hydrate from uncommitted messages.
+        # Other threads must never see that view.
         self._lock = threading.RLock()
-        self._editing: str | None = None
+        self._staging: str | None = None
         self._closed = False
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self._leases = SessionLeases(self._conn, self._lock)
@@ -121,10 +121,10 @@ class SessionDatabase:
 
     @contextmanager
     def _transaction_locked(self, session_id: str) -> Iterator[None]:
-        """Rewind, acquire and heartbeat share one commit during an edit."""
-        if self._editing is not None:
-            if self._editing != session_id:
-                raise SessionError("cannot modify another session during an edit")
+        """Staged history, acquisition and heartbeat share one commit."""
+        if self._staging is not None:
+            if self._staging != session_id:
+                raise SessionError("cannot modify another session during handoff")
             yield
             return
         with self._conn:
@@ -132,27 +132,38 @@ class SessionDatabase:
             yield
 
     @contextmanager
-    def _edit(self, lease: SessionLease, seq: int) -> Iterator[Message]:
-        """Stage the rewind and ownership handoff. Never await inside this block."""
-        sid = lease.session_id
+    def _stage_attachment(
+        self, sid: str, lease: SessionLease | None = None
+    ) -> Iterator[None]:
+        """Commit history only with its new owner. Never await inside this block."""
         with self._lock:
-            if self._editing is not None or self._leases.owned.get(sid) != lease:
+            if self._staging is not None or self._leases.owned.get(sid) != lease:
                 raise SessionError("edit requires the current session owner")
             try:
                 with self._transaction_locked(sid):
-                    self._editing = sid
-                    yield self.rewind_to_user_message(sid, seq, lease=lease)
+                    self._staging = sid
+                    yield
                     replacement = self._leases.owned.get(sid)
                     if replacement is None or replacement == lease:
-                        raise SessionError("edit did not attach a replacement")
+                        raise SessionError(
+                            "session handoff did not attach a replacement"
+                        )
                     self._leases.check_locked(sid, replacement)
             except BaseException:
                 # SQLite rolled back even the lease epoch. Restore the heartbeat
                 # owner's matching in-memory token before releasing the lock.
-                self._leases.owned[sid] = lease
+                if lease is None:
+                    self._leases.owned.pop(sid, None)
+                else:
+                    self._leases.owned[sid] = lease
                 raise
             finally:
-                self._editing = None
+                self._staging = None
+
+    @contextmanager
+    def _edit(self, lease: SessionLease, seq: int) -> Iterator[Message]:
+        with self._stage_attachment(lease.session_id, lease):
+            yield self.rewind_to_user_message(lease.session_id, seq, lease=lease)
 
     @contextmanager
     def _write(
@@ -292,8 +303,7 @@ class SessionDatabase:
                 ),
             )
             if model_selection is not None:
-                # Existing sessions and cross-profile branches can predate the
-                # picker. Pin the destination on the first append there too.
+                # Pin new sessions in their first message transaction.
                 self._conn.execute(
                     "UPDATE sessions SET meta=json_insert(meta,'$.model_selection',json(?))"
                     " WHERE id=?",
