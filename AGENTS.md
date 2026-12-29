@@ -48,3 +48,10 @@ uv run mypy
 
 LingCore supports `uv run pytest -q -n auto` for parallel runs. Check
 each changed profile with `doctor`, e.g. `uv run lingcore doctor -p profiles/coding`.
+
+## GitHub releases
+
+Mark every release before `v1.0.0` as a pre-release, including when publishing
+a draft. Pass `--prerelease` to `gh release create` or `gh release edit`.
+Verify that `gh release view <tag> --json isPrerelease --jq .isPrerelease`
+returns `true`.
