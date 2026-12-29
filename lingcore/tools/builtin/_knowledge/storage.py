@@ -59,7 +59,7 @@ def _open_index(
         parent = (
             nullcontext(directory)
             if directory is not None
-            else confined_directory(base, rel.parent, create=create)
+            else confined_directory(base, rel.parent, create=create, permissions=0o700)
         )
         with parent as directory:
             if not directory.entry_exists(rel.name):
@@ -126,7 +126,7 @@ def _save_index(
         rel = path.relative_to(base)
         part = f".{rel.name}.{secrets.token_hex(8)}.part"
         try:
-            with directory.open_exclusive(part) as handle:
+            with directory.open_exclusive(part, mode=0o600) as handle:
                 handle.write(payload)
             directory.replace(part, rel.name)
         finally:

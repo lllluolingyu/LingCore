@@ -58,6 +58,7 @@ def offload_text(
       and return its head plus a one-line pointer; a write failure degrades to
       truncation.
     """
+    text = ctx.redact(text)
     if threshold <= 0:
         return _truncate(text, fallback_max_chars)
     if len(text) <= threshold:
@@ -72,11 +73,13 @@ def offload_text(
         # rename. A concurrent parent swap therefore fails closed instead of
         # redirecting this internal artifact outside the workspace, while the
         # unique temporary entry keeps the published content-hash file atomic.
-        with confined_directory(ctx.workspace, directory_rel, create=True) as directory:
+        with confined_directory(
+            ctx.workspace, directory_rel, create=True, permissions=0o700
+        ) as directory:
             if not directory.same_bytes(filename, payload):
                 part = f".{filename}.{secrets.token_hex(8)}.part"
                 try:
-                    with directory.open_exclusive(part) as fh:
+                    with directory.open_exclusive(part, mode=0o600) as fh:
                         fh.write(payload)
                     directory.replace(part, filename)
                 finally:

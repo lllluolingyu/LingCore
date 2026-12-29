@@ -268,7 +268,7 @@ async def test_agent_contains_session_append_failure_and_remains_usable(
 
         events = [event async for event in agent.run("first question")]
         assert isinstance(events[-1], Error)
-        assert "OperationalError: database is locked" in events[-1].message
+        assert "OperationalError (ref " in events[-1].message
         assert "rollback failed: OperationalError" in events[-1].message
         assert not any(isinstance(event, Final) for event in events)
         assert agent._turn_checkpoint is None
@@ -338,8 +338,7 @@ async def test_agent_retries_failed_durable_rollback_before_next_turn(
             "first question"
         ]
         assert [message.content for message in store.messages(sid)] == [
-            "first question",
-            "ghost",
+            "first question",  # Failed output policy never writes the draft.
         ]
 
         # The next run repairs the durable branch before it appends anything.

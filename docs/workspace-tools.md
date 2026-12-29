@@ -35,6 +35,15 @@ earlier results. Check coverage before concluding that a string is absent.
 The [coding profile](../profiles/coding/config.yaml) lists the available
 `tool_options.search` budgets for files, bytes, depth, time and hits.
 
+Broad search and knowledge indexing skip private configuration such as
+`.env`, credential files, private key formats, databases and app state.
+Public templates such as `.env.example` remain searchable. Use `read_file`
+or an exact `.env` basename glob for key names with masked values.
+Recognized credentials are masked before previews and output staging.
+These filters reduce accidental disclosure. They cannot identify every
+secret. Shell commands, external CLIs and explicitly attached files have
+their own access paths.
+
 For repeated queries over a selected corpus, see [knowledge retrieval](knowledge.md).
 For public search results, see [web search](daily-plugins.md#bundled-search-plugin).
 

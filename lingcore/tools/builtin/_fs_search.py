@@ -22,6 +22,12 @@ from lingcore.paths import (
     confined_directory,
     resolve_confined,
 )
+from lingcore.privacy import (
+    environment_file,
+    environment_keys,
+    private_source,
+    redact_tool_text,
+)
 from lingcore.tool_options import SearchOptions, parse_search_options
 from lingcore.tools import ToolContext
 from lingcore.tools.builtin._offload import RUNTIME_DIRNAME, offload_text
@@ -87,6 +93,8 @@ class _SearchState:
     matched_files: int = 0
     scanned_files: int = 0
     scanned_dirs: int = 0
+    skipped_private: int = 0
+    redact: Callable[[str], str] = field(default=redact_tool_text, repr=False)
     skipped_too_large: int = 0
     skipped_binary: int = 0
     skipped_non_utf8: int = 0
@@ -348,6 +356,12 @@ def _scan_file(
     options: SearchOptions,
     state: _SearchState,
 ) -> bool:
+    source = Path(path)
+    private = private_source(source)
+    # Only an explicit dotenv basename can opt into a key-only view.
+    if private and not (environment_file(source) and Path(args.glob).name == name):
+        state.skipped_private += 1
+        return False
     if state.scanned_files >= options.max_files_scanned:
         state.hit_file_cap = True
         return True
@@ -375,7 +389,7 @@ def _scan_file(
     except UnicodeDecodeError:
         state.skipped_non_utf8 += 1
         return False
-    lines = text.splitlines()
+    lines = state.redact(environment_keys(text) if private else text).splitlines()
     if matcher is None:  # only files mode without a query reaches this branch
         return False
     if args.mode == "files":
@@ -426,7 +440,7 @@ def _walk_search(
                 state.skipped_symlink += 1
             continue
         if is_dir:
-            if name == RUNTIME_DIRNAME or name in options.exclude_dirs:
+            if private_source(Path(name)) or name in options.exclude_dirs:
                 # Offloading may create this internal directory after the walk.
                 # Keep that side effect out of coverage so repeats stay stable.
                 if name != RUNTIME_DIRNAME:
@@ -485,6 +499,7 @@ def _coverage_footer(state: _SearchState, options: SearchOptions, hit_cap: int) 
         f"{state.scanned_dirs} {_plural(state.scanned_dirs, 'dir')}",
     ]
     skipped = [
+        (state.skipped_private, "private file", "private files"),
         (state.skipped_too_large, "too large", "too large"),
         (state.skipped_binary, "binary", "binaries"),
         (state.skipped_non_utf8, "non-UTF-8", "non-UTF-8"),
@@ -515,7 +530,9 @@ def _coverage_footer(state: _SearchState, options: SearchOptions, hit_cap: int) 
 
 
 def _search_sync(args: SearchArgs, ctx: ToolContext, options: SearchOptions) -> str:
-    state = _SearchState(deadline=time.monotonic() + options.time_budget_ms / 1_000)
+    state = _SearchState(
+        redact=ctx.redact, deadline=time.monotonic() + options.time_budget_ms / 1_000
+    )
     matcher = _search_matcher(args, state)
     base = ctx.workspace.resolve()
     try:

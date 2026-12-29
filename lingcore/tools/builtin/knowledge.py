@@ -95,6 +95,7 @@ async def knowledge(args: KnowledgeArgs, ctx: ToolContext) -> str:
                     base,
                     sources,
                     query,
+                    redact=ctx.redact,
                     max_hits=_int_option(
                         options, "max_hits", _MAX_HITS, minimum=1, maximum=100
                     ),

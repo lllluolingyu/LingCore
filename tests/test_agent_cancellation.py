@@ -44,7 +44,7 @@ async def test_guardrail_exception_releases_turn_lease(workspace):
     failed = await _drain(agent, "hello")
     assert len(failed) == 1
     assert isinstance(failed[0], Error)
-    assert "RuntimeError: guardrail broke" in failed[0].message
+    assert "RuntimeError (ref " in failed[0].message
     assert agent.context.messages == []
     assert agent._turn_checkpoint is None
     assert agent.cancel_turn() is False

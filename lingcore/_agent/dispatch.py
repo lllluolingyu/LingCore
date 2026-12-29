@@ -8,8 +8,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from pydantic import ValidationError
+
 from lingcore.errors import (
     ToolError,
+    diagnostic,
 )
 from lingcore.message import ToolCall, ToolResult
 from lingcore.permissions import INSPECTION_TOOLS, AccessMode
@@ -163,7 +166,12 @@ async def _dispatch(
         source = dispatch_source_seq.set(self._turn_message_seq)
         progress_call = invocation.set((self.tool_ctx, call.id))
         try:
-            return await execute(call)
+            result = await execute(call)
+            # Includes plugin replacements, validation failures and subcalls.
+            safe_text = self.tool_ctx.redact(result.content)
+            if safe_text != result.content:
+                result = result.model_copy(update={"content": safe_text})
+            return result
         finally:
             dispatch_execution.reset(phase)
             dispatch_tool_name.reset(call_name)
@@ -200,7 +208,34 @@ async def _dispatch(
                     raise ToolError(
                         "tool superseded by new user input before execution"
                     )
-                args = tool.validate_args(call.arguments)
+                try:
+                    args = tool.validate_args(call.arguments)
+                except ValidationError as exc:
+                    # The default rendering includes input values and validation
+                    # context, which may contain private file or message data.
+                    issues = exc.errors(
+                        include_input=False, include_context=False, include_url=False
+                    )
+                    internal = tool.args_model.__module__.startswith("lingcore.")
+                    details = []
+                    for issue in issues[:5]:
+                        field = next(
+                            (
+                                str(key)
+                                for key in issue["loc"]
+                                if key in tool.args_model.model_fields
+                            ),
+                            "",
+                        )
+                        reason = (
+                            issue["msg"]
+                            if internal and issue["type"] != "extra_forbidden"
+                            else issue["type"]
+                        )
+                        details.append(f"{field}: {reason}" if field else reason)
+                    raise ToolError(
+                        "invalid arguments: " + "; ".join(details)
+                    ) from None
                 companion = (
                     tool.policy.companion(call.arguments)
                     if tool.policy.companion
@@ -226,7 +261,11 @@ async def _dispatch(
                     if call.name not in authorized
                     else "invalid_arguments",
                 )
-                msg = str(e) if isinstance(e, ToolError) else f"internal error: {e!r}"
+                msg = (
+                    str(e)
+                    if isinstance(e, ToolError)
+                    else f"internal error: {diagnostic(e)}"
+                )
                 return ToolResult(
                     call_id=call.id,
                     name=call.name,
@@ -322,7 +361,11 @@ async def _dispatch(
                     )
             except Exception as e:
                 execution.attributes["error.type"] = type(e).__name__
-                msg = str(e) if isinstance(e, ToolError) else f"internal error: {e!r}"
+                msg = (
+                    str(e)
+                    if isinstance(e, ToolError)
+                    else f"internal error: {diagnostic(e)}"
+                )
                 result = ToolResult(
                     call_id=call.id,
                     name=call.name,

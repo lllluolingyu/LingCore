@@ -149,6 +149,9 @@ async def test_cards_require_matching_source_conversation_actor_and_nonce(tmp_pa
             "recipient": "approver",
         }
         card = runtime.store.read().effects[effect.id].payload["card"]
+        assert (
+            len(card["token"]) == 43 and len(f"lc:{card['token']}:yes".encode()) <= 64
+        )
         for actor, token, source, conversation in [
             ("person", card["token"], "lark", "chat"),
             ("approver", "fake", "lark", "chat"),

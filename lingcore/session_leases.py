@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+import secrets
 import sqlite3
 import threading
 import time
-import uuid
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from lingcore.errors import SessionBusyError, SessionError
+from lingcore.errors import SessionBusyError, SessionLeaseLost
 
 LEASE_SECONDS = 60.0
 HEARTBEAT_SECONDS = 15.0
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS session_leases (
 @dataclass(frozen=True)
 class SessionLease:
     session_id: str
-    owner_token: str
+    owner_token: str = field(repr=False)
     epoch: int
 
 
@@ -49,7 +49,9 @@ class SessionLeases:
                 f"session {session_id[:8]} is already attached to another agent; "
                 "close its frontend or use fork_session to continue in a new session"
             )
-        lease = SessionLease(session_id, uuid.uuid4().hex, row[1] + 1 if row else 1)
+        lease = SessionLease(
+            session_id, secrets.token_urlsafe(32), row[1] + 1 if row else 1
+        )
         self.connection.execute(
             "INSERT INTO session_leases VALUES (?, ?, ?, ?) "
             "ON CONFLICT(session_id) DO UPDATE SET owner_token=excluded.owner_token, "
@@ -62,7 +64,7 @@ class SessionLeases:
         lease = lease if lease is not None else self.owned.get(session_id)
         if lease is not None:
             if lease.session_id != session_id or not self.renew_locked(lease):
-                raise SessionError(
+                raise SessionLeaseLost(
                     f"session {session_id[:8]} lease was lost; close this agent and "
                     "reopen the session, or use fork_session"
                 )

@@ -23,7 +23,7 @@ class Confirmations:
     async def request(
         self, message: LarkMessage, command: str, sender: LarkSender
     ) -> bool:
-        token = secrets.token_hex(8)
+        token = secrets.token_urlsafe(32)
         future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         self.pending[token] = Pending(message.scope, future)
         try:
@@ -37,6 +37,13 @@ class Confirmations:
                 except Exception:
                     pass
             if not shown:
+                # Keep the human reply code short and bound to the authenticated
+                # sender and chat. Discard any partially delivered card token.
+                manual = secrets.token_hex(8)
+                while manual in self.pending:
+                    manual = secrets.token_hex(8)
+                self.pending[manual] = self.pending.pop(token)
+                token = manual
                 await sender.send_text(
                     message,
                     f"Approval requested by {message.user_id}:\n\n{command}\n\n"

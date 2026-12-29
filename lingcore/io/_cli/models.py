@@ -29,7 +29,9 @@ def label(choice: ModelChoice) -> str:
 
 def _destination(item: ModelReadiness) -> str:
     return " · ".join(
-        dict.fromkeys(filter(None, (item.name, item.model, item.backend)))
+        dict.fromkeys(
+            filter(None, (item.name, item.model, item.provider or item.backend))
+        )
     )
 
 

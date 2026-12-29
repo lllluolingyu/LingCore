@@ -101,7 +101,22 @@ A saved session allows one attached agent across CLI and web processes.
 The owner renews its lease every 15 seconds. After a crash the lease
 expires 60 seconds after the last heartbeat. Close a live frontend before
 attaching another or start an independent branch. Stop older frontends
-before upgrading. The current store migrates existing history to schema v5.
+before upgrading. Back up a closed database if you may need to downgrade.
+Opening it here migrates session history to schema v6. Older versions
+will refuse a v6 database.
+
+New workspace uploads are associated with the messages that reference
+them. Forks in the same store share references. Deleting a session can
+remove an unchanged app-created copy after its last reference disappears.
+Cleanup checks the store, directory, file identity and content. It skips
+ambiguous, changed, linked and legacy files. A transient I/O failure
+leaves a local retry record for the next time the workspace is opened.
+A caller deleting via a freshly opened `SessionStore` can supply the
+trusted `workspace=` path or call `cleanup_uploads(workspace)`.
+
+With history disabled, accepted files can still be saved to the workspace.
+Chat deletion does not remove independent copies, memory, user files, backups,
+external service data or provider records.
 
 | Action | What survives |
 | --- | --- |

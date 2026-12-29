@@ -258,6 +258,7 @@ async def _query_index(
                 limit=candidate_limit,
             )
 
+        hits = [replace(hit, text=ctx.redact(hit.text)) for hit in hits]
         if reranker_enabled(options) and hits:
             cfg = reranker_options(options)
             candidate_count = _int_option(

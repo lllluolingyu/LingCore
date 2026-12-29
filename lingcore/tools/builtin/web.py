@@ -19,7 +19,8 @@ import httpx
 from pydantic import BaseModel, Field
 
 from lingcore import __version__ as _lingcore_version
-from lingcore.errors import ConfigError, ToolError
+from lingcore.errors import ConfigError, ToolError, diagnostic
+from lingcore.privacy import diagnostic_url
 from lingcore.tool_options import IPNetwork, parse_network_policy
 from lingcore.tools import ToolContext, tool
 from lingcore.tools.builtin._offload import DEFAULT_OFFLOAD_OVER_CHARS, offload_text
@@ -89,7 +90,7 @@ async def _resolve_ips(host: str, port: int) -> list[str]:
     except asyncio.TimeoutError:
         raise ToolError(f"DNS resolution timed out for {host!r}") from None
     except socket.gaierror as e:
-        raise ToolError(f"could not resolve host {host!r}: {e}") from None
+        raise ToolError(f"could not resolve host {host!r}: {diagnostic(e)}") from None
     # Drop any IPv6 zone id (e.g. fe80::1%eth0) before the address is parsed.
     return [str(info[4][0]).split("%", 1)[0] for info in infos]
 
@@ -155,9 +156,9 @@ async def _vet_url(
     """
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"}:
-        raise ToolError(f"only http/https URLs are supported: {url!r}")
+        raise ToolError("only http/https URLs are supported")
     if not parsed.hostname:
-        raise ToolError(f"url must include a hostname: {url!r}")
+        raise ToolError("url must include a hostname")
     if parsed.username or parsed.password:
         raise ToolError("URLs with embedded credentials are not supported")
     # Accessing .port validates the 0-65535 range; surface a clean tool error
@@ -165,7 +166,7 @@ async def _vet_url(
     try:
         parsed.port
     except ValueError:
-        raise ToolError(f"invalid port in url: {url!r}") from None
+        raise ToolError("invalid port in url") from None
     if allow_private_hosts:
         return _Target(pinned=None)
 
@@ -339,9 +340,7 @@ async def fetch_url(args: FetchArgs, ctx: ToolContext) -> str:
                     if _is_redirect(resp.status_code):
                         location = resp.headers.get("location")
                         if not location:
-                            raise ToolError(
-                                f"redirect response missing Location header: {url!r}"
-                            )
+                            raise ToolError("redirect response missing Location header")
                     else:
                         status = resp.status_code
                         content_type = resp.headers.get("content-type", "")
@@ -356,9 +355,9 @@ async def fetch_url(args: FetchArgs, ctx: ToolContext) -> str:
                 url = urljoin(url, location)
                 pinned = await vet(url)
             else:
-                raise ToolError(f"too many redirects fetching {args.url!r}")
+                raise ToolError("too many redirects fetching this URL")
     except httpx.HTTPError as e:
-        raise ToolError(f"request failed: {e}") from None
+        raise ToolError(f"request failed: {diagnostic(e)}") from None
 
     text = body.decode(charset, errors="replace")
     if "html" in content_type:
@@ -373,4 +372,4 @@ async def fetch_url(args: FetchArgs, ctx: ToolContext) -> str:
         threshold=int(opts.get("offload_over_chars", DEFAULT_OFFLOAD_OVER_CHARS)),
         fallback_max_chars=int(opts.get("max_chars", _MAX_CHARS)),
     )
-    return f"[{status} {url}]\n\n{body_text}"
+    return f"[{status} {diagnostic_url(url)}]\n\n{body_text}"

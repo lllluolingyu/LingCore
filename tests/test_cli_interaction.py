@@ -236,11 +236,20 @@ async def test_cli_confirm_shows_session_pattern(monkeypatch):
         return "d"
 
     monkeypatch.setattr(cli.console, "input", fake_input)
-    _announce_shell(cli, "uv run pytest -q", "ls | wc -l")
-    await cli.confirm("uv run pytest -q")
-    await cli.confirm("ls | wc -l")
-    assert "uv run pytest -q" in prompts[0] and "this session" in prompts[0]
-    assert "not available" in prompts[1]
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from lingcore.permissions import confirm_command
+    from lingcore.tools import ToolContext
+
+    ctx = ToolContext(Path.cwd(), confirm=cli.confirm)
+    cli._history = SimpleNamespace(ctx=ctx)
+    await confirm_command(ctx, "run_shell", "uv run pytest -q", "host", True)
+    await confirm_command(ctx, "run_shell", "ls | wc -l", "host", True)
+    assert (
+        "uv run pytest -q" in cli.console.export_text() and "this session" in prompts[0]
+    )
+    assert "one-time approval only" in prompts[1]
 
 
 async def test_cli_confirm_non_shell_request_is_a_plain_approval(monkeypatch):

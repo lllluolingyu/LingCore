@@ -14,7 +14,7 @@ import asyncio
 
 from pydantic import BaseModel, Field
 
-from lingcore.errors import ToolError
+from lingcore.errors import ToolError, diagnostic
 from lingcore.media_types import (
     FALLBACK_TEXT_MAX_CHARS,
     FILE_MAX_BYTES,
@@ -75,4 +75,4 @@ async def pdf2md(args: Pdf2MdArgs, ctx: ToolContext) -> str:
     except Exception as e:
         # A corrupt document is an in-domain failure the model can react to,
         # not an internal error.
-        raise ToolError(f"could not extract PDF text: {e}") from None
+        raise ToolError(f"could not extract PDF text: {diagnostic(e)}") from None

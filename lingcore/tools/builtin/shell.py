@@ -13,7 +13,7 @@ import shlex
 
 from pydantic import BaseModel, Field, ValidationError
 
-from lingcore.errors import ToolError
+from lingcore.errors import ToolError, diagnostic
 from lingcore.permissions import AccessMode, confirm_command
 from lingcore.sandbox import ShellExecution, launch_shell, parse_shell_options
 from lingcore.tools import ToolContext, tool
@@ -112,7 +112,7 @@ async def run_shell(args: ShellArgs, ctx: ToolContext) -> str:
     try:
         options = parse_shell_options(raw_options)
     except (ValidationError, ValueError) as exc:
-        raise ToolError(f"invalid run_shell options: {exc}") from None
+        raise ToolError(f"invalid run_shell options: {diagnostic(exc)}") from None
 
     # Explicit local opt-in applies only to this interactive shell. Keep the
     # profile options intact for workers, process bridges and later modes.

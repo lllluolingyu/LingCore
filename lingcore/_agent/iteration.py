@@ -8,6 +8,7 @@ from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
 
 from lingcore._agent.batch import tool_batch
+from lingcore._sessions.uploads import stage_uploads
 from lingcore.background import BackgroundInput, ScheduledInput
 from lingcore.composer import ComposeContext
 from lingcore.context import compact_for_request
@@ -15,6 +16,7 @@ from lingcore.errors import (
     INCOMPLETE_FINISH_REASONS,
     CompactionError,
     LLMStreamError,
+    diagnostic,
     incomplete_response_message,
 )
 from lingcore.events import (
@@ -29,7 +31,8 @@ from lingcore.events import (
     ToolResultEvent,
 )
 from lingcore.execution import ExecutionOutcome
-from lingcore.ingest import ingest_attachments
+from lingcore.guardrails import NoopGuardrail
+from lingcore.ingest import preview_attachments
 from lingcore.message import Message, ToolCall, UserInput
 from lingcore.output_rewrite import replace_reply_text
 from lingcore.permissions import access_prompt
@@ -38,6 +41,7 @@ from lingcore.plugins import (
     TurnEndEvent,
     UserMessageEvent,
 )
+from lingcore.plugins.hooks import MAX_CONTEXT_CHARS
 from lingcore.session_commands import SessionStatus, session_command
 from lingcore.tracing.requests import closing_stream
 
@@ -78,6 +82,11 @@ async def _run_turn(
         yield terminal
         return
 
+    # A whole-reply policy must run before any visible delta or durable row.
+    # Keep incremental streaming for the built-in pass-through policy.
+    buffered = (
+        self.output_rewriter is not None or type(self.guardrail) is not NoopGuardrail
+    )
     await self._hooks.start()
     if isinstance(user_input, BackgroundInput) and self.execution_budget is not None:
         self.execution_budget.reserve_automatic_turn()
@@ -97,60 +106,70 @@ async def _run_turn(
         else await self.guardrail.pre_input(incoming.display_text)
     )
     attachments = incoming.attachments
-    if attachments:
-        # Copy every attachment into <workspace>/attachments/ and announce
-        # where each landed, so workspace-confined tools can reach them.
-        # Runs before prepare(): ingest sets text/binary fallbacks, the
-        # adapter sets image/PDF ones (it skips text/binary). Blocking I/O
-        # goes to a thread so the event loop stays free.
-        attachments, notes = await asyncio.to_thread(
-            ingest_attachments, attachments, self.tool_ctx.workspace
-        )
-        if notes:
-            note_block = "\n".join(notes)
-            text = f"{text}\n{note_block}" if text else note_block
-        if self.media_adapter is not None:
-            # Compute text fallbacks once, before the message is committed —
-            # stream retries re-render but never re-pay a conversion.
-            attachments = await self.media_adapter.prepare(attachments)
-    # A hook may ask the user here; that wait is not generation time.
-    with self._turn_waiting():
-        decision = await self._hooks.user_message(
-            UserMessageEvent(
-                text=text,
-                input_text=input_text,
-                attachments=tuple(
-                    AttachmentView.from_attachment(a) for a in attachments
-                ),
+    # Admission sees raw input before either conversion or workspace storage.
+    # A separate, opt-in hook can also inspect derived text after conversion.
+    # Normally ingest precedes media preparation. For policies that inspect
+    # conversions, do the local ingest in memory and defer publishing paths.
+    inspect_media = bool(attachments) and self._hooks.needs_prepared_message
+    extra = ""
+    for prepared in (False, True):
+        view = attachments
+        if prepared:
+            if not inspect_media:
+                break
+            view = await asyncio.to_thread(preview_attachments, attachments)
+            if self.media_adapter is not None:
+                attachments = await self.media_adapter.prepare(attachments)
+                view = [
+                    item if item.kind in ("file", "image") else local
+                    for item, local in zip(attachments, view, strict=True)
+                ]
+        hook = self._hooks.prepared_message if prepared else self._hooks.user_message
+        with self._turn_waiting():
+            decision = await hook(
+                UserMessageEvent(
+                    text=text,
+                    input_text=input_text,
+                    attachments=tuple(AttachmentView.from_attachment(a) for a in view),
+                )
             )
-        )
-    for notice in self._hooks.drain_notices():
-        yield notice
-    if decision is not None:
+        for notice in self._hooks.drain_notices():
+            yield notice
+        if decision is None:
+            continue
         if decision.action == "block":
             self.execution_outcome = ExecutionOutcome(status="failed", cause="policy")
             self._trace_status = "denied"
             self._clear_turn_state(lease)
             yield Error(f"input blocked by plugin {decision.plugin}: {decision.reason}")
             return
-        if decision.context:
-            text = f"{text}\n{decision.context}" if text else decision.context
+        extra = (extra + ("\n\n" if extra else "") + decision.context)[
+            :MAX_CONTEXT_CHARS
+        ]
     background = isinstance(incoming, BackgroundInput)
-    user_message = Message.user(
-        text,
-        attachments=attachments,
-        # Monitor output is not user-authored; keep it out of input_text.
-        input_text=None if background else input_text,
-    )
-    if background:
-        user_message.name = (
-            "schedule" if isinstance(incoming, ScheduledInput) else "monitor"
+    async with stage_uploads(
+        self._session_store, self._session_lease, attachments, self.tool_ctx.workspace
+    ) as (attachments, notes):
+        if attachments and not inspect_media and self.media_adapter is not None:
+            attachments = await self.media_adapter.prepare(attachments)
+        if notes or extra:
+            text = "\n".join(part for part in (text, *notes, extra) if part)
+        user_message = Message.user(
+            text,
+            attachments=attachments,
+            # Monitor output is not user-authored. Keep it out of input_text.
+            input_text=None if background else input_text,
         )
-    self.context.add(user_message)
+        if background:
+            user_message.name = (
+                "schedule" if isinstance(incoming, ScheduledInput) else "monitor"
+            )
+        self.context.add(user_message)
     self._capture_committed(
         "message", {"role": "user", "content": user_message.content}
     )
     self._turn_user_message = user_message
+    self.tool_ctx.background_turn = user_message.name is not None
     self._turn_stats_committed = True
     if self._session_store is not None and self._session_id is not None:
         # SessionContext captures the sequence returned by the same SQLite
@@ -273,7 +292,7 @@ async def _run_turn(
                             reasoning_parts.append(chunk.reasoning_delta)
                         if chunk.text_delta:
                             content_parts.append(chunk.text_delta)
-                            if self.output_rewriter is None:
+                            if not buffered:
                                 yield TextDelta(chunk.text_delta)
                         if chunk.tool_calls:
                             tool_calls = chunk.tool_calls
@@ -294,7 +313,7 @@ async def _run_turn(
                     # connection. Preserve partial text and end explicitly;
                     # retrying the same request/budget cannot fix this.
                     finish_reason = e.finish_reason
-                    finish_detail = str(e)
+                    finish_detail = e.limit_detail
                     dropped_tool_calls = e.dropped_tool_calls
                     break
                 attempt += 1
@@ -307,7 +326,7 @@ async def _run_turn(
                     # This request produced no committed assistant message;
                     # keep the runtime counter aligned with durable replay.
                     self._turn_index -= 1
-                    message = f"model request failed{spent}: {e}"
+                    message = f"model request failed{spent}: {e.public_message}"
                     self.execution_outcome = ExecutionOutcome(
                         status="failed",
                         cause="provider",
@@ -326,11 +345,9 @@ async def _run_turn(
                 yield StreamRetry(
                     attempt=attempt,
                     max_attempts=self.stream_retries,
-                    reason=str(e),
+                    reason=e.public_message,
                     discarded_chars=(
-                        sum(len(p) for p in content_parts)
-                        if self.output_rewriter is None
-                        else 0
+                        sum(len(p) for p in content_parts) if not buffered else 0
                     ),
                 )
                 previous_request = self.request_ledger.last_request_id
@@ -352,7 +369,7 @@ async def _run_turn(
                 # A duck-typed backend may raise anything; without a
                 # retryable classification, surface it and end the turn.
                 self._turn_index -= 1
-                message = f"model request failed: {type(e).__name__}: {e}"
+                message = f"model request failed: {diagnostic(e)}. Check the provider configuration."
                 self.execution_outcome = ExecutionOutcome(
                     status="failed",
                     cause="provider",
@@ -376,7 +393,6 @@ async def _run_turn(
             assert finish_reason is not None
             # Guard and persist the authoritative partial reply before the
             # terminal outcome commits, including the Stop/hook path.
-            content = await self.guardrail.post_output(content)
             finish_detail = incomplete_response_message(
                 finish_reason,
                 detail=finish_detail,
@@ -398,11 +414,12 @@ async def _run_turn(
             assistant.reasoning_content or anthropic_content or responses_content
         ):
             assistant.replay_scope = self._models.active_scope
+        candidate = content
         if self.output_rewriter is not None and not incomplete and not tool_calls:
             with self.recorder.span("output.rewrite"):
-                rewritten = await self.output_rewriter.rewrite(assistant.content)
-            final = await self.guardrail.post_output(rewritten)
-            replace_reply_text(assistant, final)
+                candidate = await self.output_rewriter.rewrite(content)
+        if candidate or not assistant.tool_calls:
+            replace_reply_text(assistant, await self.guardrail.post_output(candidate))
         self._steer_index = None
         self.context.add(assistant)
         if window is not None and not incomplete:
@@ -431,7 +448,7 @@ async def _run_turn(
             assert finish_detail is not None
             message = finish_detail
             terminal = Error(
-                message, finish_reason=finish_reason, partial_content=content
+                message, finish_reason=finish_reason, partial_content=assistant.content
             )
             await self._turn_end(
                 TurnEndEvent("", error=message, turn_index=self._turn_index),
@@ -445,12 +462,9 @@ async def _run_turn(
             return
 
         if not assistant.tool_calls:
-            if self.output_rewriter is None:
-                final = await self.guardrail.post_output(assistant.content)
-            else:
-                final = assistant.content
-                if final:
-                    yield TextDelta(final)
+            final = assistant.content
+            if buffered and final:
+                yield TextDelta(final)
             await self._turn_end(
                 TurnEndEvent(final, turn_index=self._turn_index),
                 lease,
@@ -462,7 +476,7 @@ async def _run_turn(
             yield Final(final)
             return
 
-        if self.output_rewriter is not None and assistant.content:
+        if buffered and assistant.content:
             yield TextDelta(assistant.content)
         for call in assistant.tool_calls:
             yield ToolCallStarted(call)
@@ -480,6 +494,12 @@ async def _run_turn(
                 async for progress in batch.progress():
                     yield progress
             results = batch.results
+        # A terminal tool supplies the reply itself. Apply its output policy
+        # before emitting or committing any result in the completed batch.
+        for index, result in enumerate(results):
+            if result._end_turn and result.ok:
+                checked = await self.guardrail.post_output(result.content)
+                results[index] = result.model_copy(update={"content": checked})
         for notice in self._hooks.drain_notices():
             yield notice
         for result in results:
@@ -567,7 +587,7 @@ async def _run_turn(
 
         terminal_result = next((r for r in results if r._end_turn and r.ok), None)
         if terminal_result is not None:
-            final = await self.guardrail.post_output(terminal_result.content)
+            final = terminal_result.content
             await self._turn_end(
                 TurnEndEvent(final, turn_index=self._turn_index), lease, Final(final)
             )

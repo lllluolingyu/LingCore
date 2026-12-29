@@ -311,20 +311,15 @@ async def test_cli_confirm_deny(monkeypatch):
         assert await cli.confirm("echo hi") is False
 
 
-async def test_cli_confirm_allow_always_persists(monkeypatch):
+async def test_cli_announcement_cannot_grant_session_access(monkeypatch):
     opts: dict = {}
     cli = CLIFrontend(tool_options=opts)
     cli.console.quiet = True
     monkeypatch.setattr(cli.console, "input", lambda *a, **k: "A")
     _announce_shell(cli, "pytest -q")
-    assert await cli.confirm("pytest -q") is True
-    # The exact command token prefix is appended to the shared options dict, so
-    # approval does not expand to every command sharing the first executable.
-    assert opts["run_shell"]["allow_patterns"] == ["pytest -q"]
-    # A second matching command would not even reach confirm; but a re-prompt of
-    # the same prefix should not duplicate the entry.
-    await cli.confirm("pytest -q")
-    assert opts["run_shell"]["allow_patterns"] == ["pytest -q"]
+    assert await cli.confirm("pytest -q") is False
+    # A scope that was never offered must not even authorize a single run.
+    assert opts == {}
 
 
 async def test_cli_confirm_allow_always_skips_shell_control(monkeypatch):
@@ -334,5 +329,5 @@ async def test_cli_confirm_allow_always_skips_shell_control(monkeypatch):
     monkeypatch.setattr(cli.console, "input", lambda *a, **k: "A")
     _announce_shell(cli, "ls; echo unsafe", "printf approved & printf chained")
     for command in ("ls; echo unsafe", "printf approved & printf chained"):
-        assert await cli.confirm(command) is True
-    assert opts["run_shell"]["allow_patterns"] == []
+        assert await cli.confirm(command) is False
+    assert opts == {}

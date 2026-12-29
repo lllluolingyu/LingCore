@@ -28,6 +28,7 @@ from lingcore.integrations.lark.state import LarkStateStore
 from lingcore.media import FILE_MAX_BYTES, IMAGE_MAX_BYTES, attachment_from_bytes
 from lingcore.message import UserInput
 from lingcore.model_readiness import ModelUnavailable
+from lingcore.paths import private_directory
 from lingcore.plugins.commands import discover_commands
 from lingcore.sessions import SessionStore, new_session_id
 
@@ -254,7 +255,7 @@ class LarkBridge:
             raise ConfigError(
                 "Lark conversation state escapes the configured state root"
             )
-        user_dir.mkdir(parents=True, exist_ok=True)
+        private_directory(user_dir)
         linked = self._linked(message)
         if linked:
             scope_id += ":" + str(linked.tool_options["_home_principal"])

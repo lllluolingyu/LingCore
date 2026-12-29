@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+from pathlib import Path
 
 import pytest
 
@@ -26,6 +28,16 @@ from tests.support.browser_plugin import site as site
 from tests.support.browser_plugin import websocket_site as websocket_site
 
 
+def test_websocket_guard_has_a_private_per_session_restore_token(
+    tmp_path: Path,
+) -> None:
+    first, _ = _diagnostics_session(tmp_path)
+    second, _ = _diagnostics_session(tmp_path)
+    assert first._ws_token != second._ws_token
+    assert len(base64.urlsafe_b64decode(first._ws_token + "=")) == 32
+    assert first._ws_token not in repr(first)
+
+
 def test_page_problems_are_reported_once_as_quoted_data(tmp_path):
     from types import SimpleNamespace as NS
 
@@ -36,14 +48,20 @@ def test_page_problems_are_reported_once_as_quoted_data(tmp_path):
     emit["console"](NS(type="warning", text="Each child needs a key"))
     emit["pageerror"](NS(name="ReferenceError", message="x is not defined"))
     request = NS(
-        method="GET", url="https://public.test/app.js", failure="net::ERR_FAILED"
+        method="GET",
+        url="https://public.test/app.js?x=sensitive#fragment",
+        failure="net::ERR_FAILED",
     )
     emit["requestfailed"](request)
     emit["requestfailed"](
         NS(method="GET", url="https://a.test/", failure="net::ERR_ABORTED")
     )
     emit["response"](
-        NS(status=500, url="https://public.test/api", request=NS(method="POST"))
+        NS(
+            status=500,
+            url="https://user:private@public.test/api?secret",
+            request=NS(method="POST"),
+        )
     )
     emit["response"](
         NS(status=200, url="https://public.test/", request=NS(method="GET"))
@@ -242,6 +260,10 @@ async def test_live_scroll_and_iframe_typing_preserve_focus_and_values(
             assert "Keep this value!" in await browser.browser_snapshot.run(
                 browser.SnapshotArgs(), ctx
             )
+        # End can scroll the outer page on macOS even while the editor
+        # retains keyboard focus. Establish the edge for this separate check.
+        await page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
+        assert await page.evaluate("window.scrollY") == 0
         stuck = await browser.browser_scroll.run(
             browser.ScrollArgs(direction="up"), ctx
         )

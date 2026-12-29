@@ -136,7 +136,7 @@ async def test_prepare_extraction_failure_becomes_note(monkeypatch):
     monkeypatch.setattr(modality_mod, "extract_pdf_markdown", boom)
     out = await MediaAdapter(native=frozenset()).prepare([_pdf_attachment("x")])
     assert "PDF text unavailable" in out[0].fallback_text
-    assert "engine exploded" in out[0].fallback_text
+    assert "engine exploded" not in out[0].fallback_text
 
 
 async def test_prepare_caps_fallback_text_before_model_copy(monkeypatch):
@@ -197,7 +197,7 @@ async def test_prepare_vision_failure_becomes_note_not_error():
         [_image_attachment()]
     )
     assert "image description unavailable" in out[0].fallback_text
-    assert "vision endpoint down" in out[0].fallback_text
+    assert "vision endpoint down" not in out[0].fallback_text
 
 
 async def test_prepare_skips_native_kinds():

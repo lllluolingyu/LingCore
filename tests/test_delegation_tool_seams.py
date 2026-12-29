@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import aclosing
+from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
@@ -14,6 +15,7 @@ from lingcore.agent import Agent
 from lingcore.config import AgentProfile
 from lingcore.errors import ConfigError
 from lingcore.events import Final, ToolProgress, ToolResultEvent, TurnCancelled
+from lingcore.guardrails import NoopGuardrail
 from lingcore.message import ToolCall
 from lingcore.skills import Skill, SkillState
 from lingcore.tools import REGISTRY, Tool, ToolContext, ToolOutput, ToolRegistry
@@ -249,3 +251,37 @@ async def test_abandoning_stream_at_progress_reaps_batch(tmp_path):
                 if isinstance(event, ToolProgress):
                     break
         assert reaped.is_set() and not agent.turn_pending_finalization
+
+
+async def test_terminal_policy_runs_once_before_result_or_history(
+    tmp_path: Path,
+) -> None:
+    seen: list[str] = []
+
+    class Policy(NoopGuardrail):
+        async def post_output(self, text: str) -> str:
+            seen.append(text)
+            return "checked"
+
+    agent, raw = build_agent(
+        tmp_path,
+        [
+            ScriptedTurn(
+                tool_calls=[
+                    ToolCall(id="submit", name=SUBMIT.name, arguments={"answer": 5})
+                ]
+            )
+        ],
+        extra_tools=(SUBMIT,),
+        terminal_tools=frozenset({SUBMIT.name}),
+    )
+    agent.guardrail = Policy()
+    async with agent:
+        events = [e async for e in agent.run("go")]
+    assert len(raw.calls) == 1 and seen == ['{"answer":5}']
+    assert (
+        next(e.result.content for e in events if isinstance(e, ToolResultEvent))
+        == "checked"
+    )
+    assert agent.context.messages[-1].content == "checked"
+    assert events[-1] == Final("checked")

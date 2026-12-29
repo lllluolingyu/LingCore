@@ -7,7 +7,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from typing import TYPE_CHECKING, Any, Literal
 
-from lingcore.errors import SessionError
+from lingcore.errors import SessionError, diagnostic
 from lingcore.events import (
     Error,
     Final,
@@ -156,9 +156,7 @@ def finalize_cancelled_turn(
         # turn; surface it as an event instead of crashing Stop handling.
         # The retry would delete stats anchored to the turn, so skip them.
         self._finish_turn_stats(persist=False)
-        return Error(
-            f"turn cancelled, but rollback is pending: {type(exc).__name__}: {exc}"
-        )
+        return Error(f"turn cancelled, but rollback is pending: {diagnostic(exc)}")
     self._finish_turn_stats()
     return TurnCancelled(reason=reason)
 
@@ -294,6 +292,9 @@ def _clear_turn_state(self: Agent, lease: object | None = None) -> None:
     self._turn_lease = None
     self._turn_checkpoint = None
     self._turn_user_message = None
+    self.tool_ctx.background_turn = False
+    if self.tool_ctx.reviewer is not None:
+        self.tool_ctx.reviewer.clear_turn()
     self._turn_read_only = False
     self._turn_command_tools = None
     self._turn_used_groups.clear()

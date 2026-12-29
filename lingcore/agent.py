@@ -370,7 +370,11 @@ class Agent:
         """Inspect authorized aliases locally without switching or sending history."""
         if not self.supports_model_selection or self._models is None:
             return ()
-        return model_readiness(self._models.clients.profile)
+        choices = model_readiness(self._models.clients.profile)
+        # A displayed choice cannot authorize a definition changed between
+        # the picker snapshot and confirmation. No scope digest crosses the wire.
+        self._models.offered = {item.name: item._scope for item in choices}
+        return choices
 
     async def switch_model(
         self, name: str, effort: str | None = None, *, confirm_history: bool = False

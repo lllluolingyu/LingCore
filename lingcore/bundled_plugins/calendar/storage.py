@@ -80,7 +80,7 @@ def _publish(directory: ConfinedDirectory, name: str, payload: bytes) -> None:
         )
     part = f".{name}.{secrets.token_hex(8)}.part"
     try:
-        with directory.open_exclusive(part) as handle:
+        with directory.open_exclusive(part, mode=0o600) as handle:
             handle.write(payload)
         directory.replace(part, name)
     finally:
@@ -96,7 +96,9 @@ async def _change(
     """Apply ``edit`` to the calendar under its lock and publish the result."""
     base, rel = _calendar_file(ctx, options)
     try:
-        with confined_directory(base, rel.parent, create=True) as directory:
+        with confined_directory(
+            base, rel.parent, create=True, permissions=0o700
+        ) as directory:
             with directory.open_lock_file(rel.name + ".lock") as lock:
                 while not lock.try_acquire():
                     await asyncio.sleep(0.05)

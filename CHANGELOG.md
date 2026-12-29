@@ -5,6 +5,20 @@ Notable user-facing changes to LingCore are documented here. The project uses
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-29
+
+### Security and privacy
+
+- Keep approval reuse limited to exact foreground actions. Use `/mode clear`
+  to revoke CLI grants. Auto reviews discard prior turns and skip recognized
+  credentials.
+- Apply input admission before upload and conversion. Plugins can check derived
+  text with `prepared_message`. Custom output filters run before release and replay.
+- Limit private files in search and indexing, mask recognized credentials, isolate
+  external CLI environments and show safe provider diagnostics.
+- Track managed uploads through forks and deletion. The first open upgrades
+  sessions to schema v6. Stop older frontends and back up before upgrading.
+
 ### Fixed
 
 - Saved chats now record the model destination even on single-model
@@ -1035,7 +1049,8 @@ Notable user-facing changes to LingCore are documented here. The project uses
 - The `v0.1.0` tag still reports `0.0.1` in both the package metadata and
   `lingcore.__version__`.
 
-[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.8.3...HEAD
+[Unreleased]: https://github.com/lllluolingyu/LingCore/compare/v0.8.4...HEAD
+[0.8.4]: https://github.com/lllluolingyu/LingCore/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/lllluolingyu/LingCore/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/lllluolingyu/LingCore/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/lllluolingyu/LingCore/compare/v0.8.0...v0.8.1

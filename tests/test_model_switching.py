@@ -360,6 +360,7 @@ async def test_legacy_session_requires_approval_before_pinning_default(
                     profile, session_store=store, session_id=sid, model_start=start
                 )
             assert error.value.history and error.value.requires_consent
+            assert error.value.destination_reason == "unknown"
             assert not clients and store.model_selection(sid) is None
         async with Agent.from_profile(
             profile,
@@ -448,3 +449,70 @@ async def test_lost_lease_fences_model_selection(
             assert agent.current_model.name == "local"
             assert store.model_selection(agent._session_id)["name"] == "local"
             assert clients[-1].closed == 1
+
+
+async def test_picker_rechecks_the_displayed_destination(
+    profile: AgentProfile, clients: list[OfflineClient]
+) -> None:
+    async with Agent.from_profile(profile) as agent:
+        choices = agent.model_readiness()
+        assert choices[0].provider == "OpenAI"
+        assert choices[1].provider == "Custom endpoint"
+        assert "elsewhere.example" not in repr(choices)
+        assert profile._model_catalog is not None
+        profile._model_catalog.options["second"]["base_url"] = (
+            "https://changed.example/v1"
+        )
+        with pytest.raises(ConfigError, match="destination changed"):
+            await agent.switch_model("second", confirm_history=True)
+        assert agent.current_model.name == "local" and len(clients) == 1
+        agent.model_readiness()
+        await agent.switch_model("second", confirm_history=True)
+        assert agent.current_model.name == "second"
+
+
+async def test_fixed_model_changed_is_not_an_unrecorded_destination(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "config.yaml").write_text(
+        "name: fixed\nllm: {model: test}\ntools: []\n"
+    )
+    profile = AgentProfile.load(tmp_path)
+    with SessionStore(tmp_path / "history") as store:
+        async with Agent.from_profile(
+            profile, llm=FakeLLMClient([ScriptedTurn(text="ok")]), session_store=store
+        ) as agent:
+            await _turn(agent, "secret question")
+            sid = agent._session_id
+        profile.llm.base_url = "https://different.example"
+        with pytest.raises(ModelUnavailable) as error:
+            Agent.from_profile(
+                profile,
+                llm=FakeLLMClient([]),
+                session_store=store,
+                session_id=sid,
+                model_start=ModelStart(),
+            )
+        assert (
+            error.value.requires_consent and error.value.destination_reason == "changed"
+        )
+        assert "different.example" not in str(
+            error.value
+        ) and "secret question" not in str(error.value)
+
+
+async def test_newly_selected_provider_secrets_are_masked_without_tracing(
+    profile: AgentProfile, clients: list[OfflineClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    private = "runtime-only-credential"
+    async with Agent.from_profile(profile) as agent:
+        assert not agent.recorder.enabled
+        monkeypatch.setenv("MISSING_KEY", private)
+        await agent.switch_model("missing", confirm_history=True)
+        assert clients[-1].model == "missing"
+        for name in ("missing", "local"):
+            await agent.switch_model(name, confirm_history=True)
+            assert (
+                agent.tool_ctx.redact(f"start {private} end") == "start [REDACTED] end"
+            )
+            assert private not in repr(agent.tool_ctx)

@@ -168,12 +168,19 @@ order and applies the manifest timeout separately to each hook call.
 | Method | Boundary and permitted effect |
 | --- | --- |
 | `start()` | Lazy, before the first turn's guardrail. Failure refuses the turn without committing input; unsuccessful starts retry next turn. Successful starts are remembered. |
-| `user_message(event)` | After the guardrail and attachment ingest, before the user message is stored. Return `block(reason)` or `add_context(text)`. Added context is bounded to 16,000 characters across the chain and excluded from `input_text`. |
+| `user_message(event)` | Runs once after the input guardrail, before workspace storage or an optional vision request. Inspect the original validated attachments here. Return `block(reason)` or `add_context(text)`. |
+| `prepared_message(event)` | Optional second check for turns with attachments. Inspect the available text, PDF extraction or vision descriptions before publishing files and committing the message. Uses the same event and decisions. A block here cannot recall a vision request. |
 | `before_tool(event)` | After authorization and argument validation. Return `allow()`, `deny(reason)` or `ask(prompt)`. Denial stops the before-hook chain; ask uses the frontend's confirmation handler and denies without one or on decline. The hook timeout bounds the hook call, not the human's answer, which the frontend's own confirmation timeout governs. Allow continues the chain and preserves the tool's own confirmation. |
 | `after_tool(event, result)` | For valid, authorized calls, on success and error, including plugin denials. Return `ToolResultPatch(content=..., note=...)`, `replace(content)` or `append_note(note)`. Replacement content and each note are capped at 16,000 characters before commit; a note is appended after the tool's full output and never truncates it. Identity, success, name and attachments cannot change. |
 | `turn_end(event)` | Observe only, after the outcome is committed and before Final or a model/iteration error. It does not run when Stop lands earlier. Stop during `turn_end` rolls nothing back: `finalize_cancelled_turn()` returns the committed `Final` or `Error` instead of `TurnCancelled`. |
 | `turn_rolled_back(event)` | **Synchronous**, observe only. Called after a turn's conversation state has been voided: Stop (`reason="cancelled"`), a turn that raised (`"failed"`) or an event stream closed unfinished (`"abandoned"`), even when the durable truncate failed and is pending. Not called for a committed turn, Stop during `turn_end`, or a blocked user message. `event.started_at` is the turn's `time.monotonic()` start, so a plugin can undo side effects it recorded at or after it. Never block: schedule async cleanup as a task the plugin owns and awaits (e.g. in `aclose`). Errors are logged by type and never change finalization; no notice is raised. |
 | `aclose()` | Once per instance, in reverse order, including failed starts. Ordinary errors are reduced to exception types and swallowed; cancellation propagates and another close can finish remaining instances. |
+
+If an existing `user_message` policy depends on derived `fallback_text`,
+move that check to `prepared_message`. Keep any restriction on sending
+media to a provider in `user_message`. Both stages share the 16,000
+character context limit. Added context stays out of `input_text`. Use a
+short public reason for a block because the frontend can display it.
 
 `PluginContext` is frozen: `name`, `root`, `workspace`, `profile_dir`,
 `session_id`, a recursively read-only copy of the plugin's options, and scoped

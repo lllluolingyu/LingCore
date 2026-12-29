@@ -116,7 +116,7 @@ class CLIFrontend:
         # This turn's process_start commands: shell-framed too, but never
         # "always allow", which writes run_shell's allowlist.
         self._process_commands: set[str] = set()
-        # Shared with the agent's ToolContext so "allow always" writes land live.
+        # Profile options remain separate from runtime approval grants.
         self._tool_options: dict = tool_options if tool_options is not None else {}
         # Session store for /sessions and /resume (None = persistence off).
         self._store = store

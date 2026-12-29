@@ -6,6 +6,7 @@ import fnmatch
 import hashlib
 import os
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
 
@@ -14,6 +15,7 @@ from lingcore.paths import (
     PathEscapeError,
     confined_directory,
 )
+from lingcore.privacy import private_source, redact_tool_text
 from lingcore.tools.builtin._knowledge.common import (
     _DEFAULT_CHUNK_CHARS,
     _DEFAULT_CHUNK_OVERLAP_LINES,
@@ -24,7 +26,6 @@ from lingcore.tools.builtin._knowledge.common import (
     _SourceSnapshot,
     _StaleState,
 )
-from lingcore.tools.builtin._offload import RUNTIME_DIRNAME
 
 
 def _iter_source_files(
@@ -48,10 +49,14 @@ def _iter_source_files(
             if full in seen or not _confined(base, full) or not full.is_file():
                 continue
             rel = full.relative_to(base)
-            if RUNTIME_DIRNAME in rel.parts or (
-                index_path is not None
-                and full
-                in (index_path, index_path.with_name(index_path.name + ".lock"))
+            if (
+                private_source(rel)
+                or private_source(candidate.relative_to(base))
+                or (
+                    index_path is not None
+                    and full
+                    in (index_path, index_path.with_name(index_path.name + ".lock"))
+                )
             ):
                 continue
             seen.add(full)
@@ -119,7 +124,7 @@ def _chunk_config(options: Mapping[str, Any]) -> tuple[int, int, str]:
     )
     fingerprint = (
         f"chars={chunk_chars};overlap_lines={overlap};"
-        f"max_source_bytes={max_source_bytes}"
+        f"max_source_bytes={max_source_bytes};privacy=1"
     )
     return chunk_chars, overlap, fingerprint
 
@@ -195,6 +200,7 @@ def _load_snapshot(
     base: Path,
     *,
     max_source_bytes: int,
+    redact: Callable[[str], str] = redact_tool_text,
     chunk_chars: int,
     overlap_lines: int,
 ) -> tuple[_SourceSnapshot | None, str | None]:
@@ -219,7 +225,7 @@ def _load_snapshot(
                 for page_index, pdf_page in enumerate(document, start=1):
                     page_chunks = _chunk_text(
                         rel,
-                        pdf_page.get_text("text"),
+                        redact(pdf_page.get_text("text")),
                         chunk_chars=chunk_chars,
                         overlap_lines=overlap_lines,
                         page=page_index,
@@ -230,7 +236,7 @@ def _load_snapshot(
             return None, f"{rel} (invalid PDF)"
     else:
         try:
-            text = payload.decode("utf-8")
+            text = redact(payload.decode("utf-8"))
         except UnicodeDecodeError:
             return None, f"{rel} (not UTF-8 text)"
         chunks = _chunk_text(

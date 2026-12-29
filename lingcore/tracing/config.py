@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from uuid import uuid4
 
+from pydantic import BaseModel
+
 from lingcore.config import AgentProfile
 from lingcore.errors import ConfigError
 from lingcore.paths import PathEscapeError, resolve_confined
@@ -20,10 +22,14 @@ def known_secrets(profile: AgentProfile) -> tuple[str, ...]:
     Model names, endpoints, paths, and other ordinary exported settings are
     configuration, regardless of their length. They must survive fingerprinting.
     """
-    environment = {**os.environ, **getattr(profile, "_profile_env", {})}
+    environments = (os.environ, getattr(profile, "_profile_env", {}))
     declared: set[str] = set()
 
     def declarations(value: object) -> None:
+        # Walk public fields directly. Serializing a whole profile to find
+        # declarations can print values in serializer warnings.
+        if isinstance(value, BaseModel):
+            value = dict(value)
         if isinstance(value, dict):
             for key, item in value.items():
                 if key in {
@@ -40,16 +46,21 @@ def known_secrets(profile: AgentProfile) -> tuple[str, ...]:
             for item in value:
                 declarations(item)
 
-    declarations(profile.model_dump())
+    declarations(profile)
+    if profile._model_catalog is not None:
+        declarations(profile._model_catalog.options)
     credential_name = re.compile(
-        r"(?:^|_)(?:API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|TOKEN|SECRET|PASSWORD|PASSWD|CLIENT_SECRET|PRIVATE_KEY)$"
+        r"(?:^|_)(?:API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|TOKEN|SECRET|PASSWORD|PASSWD|CLIENT_SECRET|PRIVATE_KEY|SECRET_ACCESS_KEY)$"
     )
     return tuple(
         sorted(
             {
                 value
+                for environment in environments
                 for name, value in environment.items()
-                if value and (name in declared or credential_name.search(name.upper()))
+                if isinstance(value, str)
+                and value
+                and (name in declared or credential_name.search(name.upper()))
             },
             key=lambda value: (-len(value), value),
         )

@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from lingcore.integrations.lark.confirmations import Confirmations
-from lingcore.integrations.lark.protocol import LarkResource
+from lingcore.integrations.lark.protocol import LarkMessage, LarkResource
 from lingcore.llm import LLMChunk
 from tests.support.lark_bridge import FakeSender, finish, message, setup_bridge
 
@@ -213,3 +213,31 @@ async def test_shutdown_denies_pending_confirmation(tmp_path, monkeypatch):
     await sender.sent_event.wait()
     await bridge.shutdown()
     assert await task is False
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+async def test_card_nonce_and_manual_fallback_never_compete(fallback: bool) -> None:
+    issued: list[str] = []
+
+    class Sender(FakeSender):
+        async def approval_card(
+            self, msg: LarkMessage, command: str, token: str
+        ) -> None:
+            issued.append(token)
+            if fallback:
+                raise OSError
+            self.sent_event.set()
+
+    sender = Sender()
+    approvals = Confirmations(30)
+    task = asyncio.create_task(approvals.request(message(), "run", sender))
+    await asyncio.wait_for(sender.sent_event.wait(), 2)
+    assert len(issued[0]) == 43
+    (valid,) = approvals.pending
+    if fallback:
+        assert len(valid) == 16 and f"/approve {valid}" in sender.sent[-1][1]
+        assert not approvals.resolve(message(), issued[0], approve=True)
+    else:
+        assert valid == issued[0]
+    assert approvals.resolve(message(), valid, approve=True)
+    assert await task

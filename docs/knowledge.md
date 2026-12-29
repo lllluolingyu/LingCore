@@ -6,6 +6,12 @@ documents with source references. For one-off file or pattern lookup see
 happens through an explicit tool call. The runtime does not inject results
 into the prompt automatically.
 
+Both retrieval paths apply [workspace privacy filters](workspace-tools.md#read-and-search-files).
+Recognized credentials are masked before chunking and sending document
+text for embedding or reranking. Existing indexes use a different
+configuration fingerprint. Rebuild them with the usual explicit index
+action. An upgrade cannot recall data sent to a previous provider.
+
 ## Search files offline
 
 Add `knowledge` to the profile’s `tools` list and define workspace-relative

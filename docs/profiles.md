@@ -161,9 +161,13 @@ guardrail:
 
 The object must implement async `pre_input(text)` and `post_output(text)`.
 The built-in policy passes text through. Attachment bytes use separate
-[validation](workspace-tools.md#attachments). Streaming frontends may show
-text before `post_output` checks the final reply. A CLI can flag text
-already in scrollback as superseded but cannot retract it.
+[validation](workspace-tools.md#attachments). The default policy streams
+directly. With a custom policy the agent buffers each reply and checks its
+prose before sending, recording or replaying it. This also covers tool
+preambles, authoritative partial replies and the answer from a terminal
+tool. A retry discards the unfinished draft. Buffering delays the first
+text delta and adds no model request. Tool arguments, ordinary tool output,
+attachment bytes and provider reasoning use separate policies.
 
 ## Optional output rewriting
 

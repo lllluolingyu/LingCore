@@ -53,6 +53,7 @@ class ModelSession:
         # Approving visible history does not prove which provider produced
         # unscoped reasoning on an older transcript.
         self.legacy_scope = "" if history else destination_scope(cfg)
+        self.offered: dict[str, str | None] = {}
         self.efforts: dict[str, str] = {}
         self.choice = ModelChoice("default", cfg.model, cfg.backend)
         if self.catalog is not None:
@@ -90,6 +91,7 @@ class ModelSession:
             if history and requested != previous and not confirmed:
                 raise ConfigError("Confirm sharing history with the selected model")
         name = previous if requested is None else requested
+        changed_alias = False
         try:
             if self.catalog is not None and (saved_alias or requested is not None):
                 cfg, self.choice = self.catalog.resolve(
@@ -98,6 +100,7 @@ class ModelSession:
             self.active_scope = destination_scope(cfg)
             matches = saved is not None and saved.get("scope") == self.active_scope
             if saved_alias and name == previous and not matches:
+                changed_alias = True
                 raise ConfigError(
                     "Saved model destination changed. Restore its definition or start a new session."
                 )
@@ -106,8 +109,11 @@ class ModelSession:
                 raise
             raise ModelUnavailable(
                 name,
-                "Model definition changed or unavailable. Check the profile.",
+                "The saved model destination changed. Restore its definition or choose a different model."
+                if changed_alias
+                else "Model definition changed or unavailable. Check the profile.",
                 history=history,
+                destination_reason="changed" if changed_alias else None,
             ) from None
         if start is not None and clients.injected is None:
             status = check_model(profile, name, cfg)
@@ -118,12 +124,15 @@ class ModelSession:
             self.active_scope,
         )
         if stale or (history and not matches and not confirmed):
+            changed = stale or bool(saved and saved.get("scope"))
             raise ModelUnavailable(
                 name,
                 "The model destination changed during setup. Review it again."
                 if stale
-                else "The previous model destination is unknown or has changed. "
-                "Confirm before sharing this saved conversation.",
+                else "The saved model destination changed. Confirm before sharing this conversation."
+                if changed
+                else "This older chat has no recorded model destination. Confirm before sharing it.",
+                destination_reason="changed" if changed else "unknown",
                 history=history,
                 requires_consent=True,
                 fixed_choice=check_model(profile, name, cfg, injected=True)
@@ -208,6 +217,10 @@ class ModelSession:
         if same and cfg.model_copy(update={"sampling": self.cfg.sampling}) != self.cfg:
             raise ConfigError("Model definition changed. Reload the profile first.")
         if not same:
+            if name in self.offered and self.offered[name] != destination_scope(cfg):
+                raise ConfigError(
+                    "Model destination changed. Review the updated choices first."
+                )
             status = await asyncio.to_thread(
                 check_model, self.clients.profile, name, cfg
             )

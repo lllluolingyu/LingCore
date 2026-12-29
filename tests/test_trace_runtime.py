@@ -229,14 +229,14 @@ async def test_redacted_capture_matches_commit_and_guarded_final(tmp_path):
             return "guarded"
 
     agent.guardrail = Guard()
-    [e async for e in agent.run("hello")]
+    [e async for e in agent.run("hello super-secret-credential")]
     await agent.aclose()
     artifacts = "".join(
         p.read_text() for p in (trace_directory(agent) / "artifacts").iterdir()
     )
-    assert (
-        "committed" in artifacts and "guarded" in artifacts and "REDACTED" in artifacts
-    )
+    # The committed text and guarded_final must both be the screened value.
+    assert "committed" not in artifacts
+    assert artifacts.count("guarded") >= 2 and "REDACTED" in artifacts
     assert (
         "super-secret-credential" not in artifacts and "hidden-thought" not in artifacts
     )

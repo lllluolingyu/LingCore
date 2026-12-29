@@ -112,11 +112,12 @@ async def test_missing_base_url_is_toolerror(tmp_path):
 
 async def test_network_error_is_toolerror(tmp_path):
     def handler(request):
-        raise httpx.ConnectError("down", request=request)
+        raise httpx.ConnectError("down private-transport-detail", request=request)
 
     with _patch_canvas(handler):
-        with pytest.raises(ToolError, match="request failed|failed"):
+        with pytest.raises(ToolError, match="request failed|failed") as failure:
             await canvas.canvas_courses(canvas.CoursesArgs(), _ctx(tmp_path))
+        assert "private-transport-detail" not in str(failure.value)
 
 
 async def test_bearer_token_is_sent(tmp_path):

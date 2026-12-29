@@ -40,7 +40,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from lingcore.errors import ConfigError, ToolError
+from lingcore.cli_environment import cli_environment
+from lingcore.errors import ConfigError, ToolError, diagnostic
 from lingcore.paths import PathEscapeError, confined_directory
 from lingcore.sandbox import (
     _kill_and_reap,
@@ -371,7 +372,7 @@ async def _feed_prompt(process: asyncio.subprocess.Process, prompt: str) -> None
         process.stdin.write(prompt.encode("utf-8"))
         await process.stdin.drain()
     except (BrokenPipeError, ConnectionResetError):
-        # Preserve the CLI's own diagnostic when it exits before reading stdin.
+        # The process can exit before reading stdin.
         pass
     finally:
         process.stdin.close()
@@ -404,7 +405,7 @@ async def confirm_outer_agent_write(ctx: ToolContext, spec: OuterAgentSpec) -> N
 class OuterAgentOutput:
     """Decoded output of one external-agent turn that exited successfully.
 
-    ``text`` is the raw combined stdout/stderr (a skill may parse it and hand a
+    ``text`` is captured stdout (a skill may parse it and hand a
     ``dataclasses.replace``d copy to ``render_outer_agent_reply``); ``limits``
     are the options the turn ran under, reused for rendering.
     """
@@ -435,8 +436,7 @@ async def run_outer_agent(
 ) -> OuterAgentOutput:
     """Run one external-agent turn with bounded output and hard cleanup.
 
-    A non-zero exit becomes a ``ToolError`` carrying the (offloaded) output;
-    the caller never sees a partially failed turn as a reply.
+    Diagnostics and output from failed turns never enter model history.
     """
     options = _options(ctx, spec)
     executable = resolve_outer_agent_executable(spec, options.executable, ctx.workspace)
@@ -446,13 +446,14 @@ async def run_outer_agent(
             str(executable),
             *arguments,
             cwd=str(ctx.workspace),
+            env=cli_environment(spec.program),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
+            stderr=asyncio.subprocess.DEVNULL,
             **_process_group_kwargs(),
         )
     except OSError as exc:
-        raise ToolError(f"failed to launch {spec.label}: {exc}") from None
+        raise ToolError(f"failed to launch {spec.label}: {diagnostic(exc)}") from None
 
     try:
         output, truncated = await asyncio.wait_for(
@@ -472,8 +473,9 @@ async def run_outer_agent(
     text = output.decode("utf-8", errors="replace").strip() or "(no output)"
     code = process.returncode
     if code not in (0, None):
-        body = _offload(ctx, spec, text, options)
-        raise ToolError(f"{spec.label} exited with code {code}:\n{body}")
+        raise ToolError(
+            f"{spec.label} exited with code {code}. Check CLI login and configuration locally."
+        )
     return OuterAgentOutput(text=text, truncated=truncated, limits=options)
 
 

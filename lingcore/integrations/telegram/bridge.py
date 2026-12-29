@@ -37,6 +37,7 @@ from lingcore.integrations.telegram.state import TelegramStateStore
 from lingcore.media import FILE_MAX_BYTES, IMAGE_MAX_BYTES, attachment_from_bytes
 from lingcore.message import UserInput
 from lingcore.model_readiness import ModelUnavailable
+from lingcore.paths import private_directory
 from lingcore.plugins.commands import discover_commands
 from lingcore.sessions import SessionStore, new_session_id
 
@@ -204,7 +205,7 @@ class TelegramBridge:
                     text="This confirmation was already handled.",
                 )
             except Exception:
-                _LOG.debug("failed to answer duplicate callback", exc_info=True)
+                _LOG.debug("failed to answer duplicate callback")
             return
         try:
             answer, alert = await self.confirmations.resolve_callback(
@@ -212,15 +213,15 @@ class TelegramBridge:
                 user_id=callback.user_id,
                 chat_id=callback.chat_id,
             )
-        except Exception:
-            _LOG.exception("Telegram confirmation callback failed")
+        except Exception as exc:
+            _LOG.error("Telegram confirmation callback failed (%s)", type(exc).__name__)
             answer, alert = "Could not resolve this confirmation.", True
         try:
             await sender.answer_callback(
                 callback.callback_query_id, text=answer, show_alert=alert
             )
         except Exception:
-            _LOG.debug("failed to answer Telegram callback query", exc_info=True)
+            _LOG.debug("failed to answer Telegram callback query")
 
     async def runtime_for(
         self,
@@ -307,8 +308,8 @@ class TelegramBridge:
                     terminal = runtime.agent.finalize_cancelled_turn(
                         reason="Telegram bridge shutting down"
                     )
-                except Exception:
-                    _LOG.exception("failed to finalize a Telegram turn at shutdown")
+                except Exception as exc:
+                    _LOG.error("Telegram shutdown failed (%s)", type(exc).__name__)
             await self._deliver_cancelled_events(runtime, terminal, notices)
         await self.confirmations.deny_all()
         for runtime in self._runtimes.values():
@@ -586,7 +587,7 @@ class TelegramBridge:
             try:
                 event = runtime.agent.finalize_cancelled_turn()
             except Exception as exc:
-                event = Error(f"failed to finalize stopped turn: {exc}")
+                event = Error(f"failed to finalize stopped turn: {type(exc).__name__}")
         else:
             # Cancellation landed while the attachment was downloading or
             # before the Agent acquired its first checkpoint.
@@ -633,9 +634,9 @@ class TelegramBridge:
 
     def _user_directory(self, user_id: int) -> Path:
         users = self.config.state_path / "users"
-        users.mkdir(parents=True, exist_ok=True)
+        private_directory(users)
         candidate = users / str(user_id)
-        candidate.mkdir(parents=True, exist_ok=True)
+        private_directory(candidate)
         resolved = candidate.resolve()
         if not resolved.is_relative_to(users.resolve()):
             raise ConfigError(
@@ -685,15 +686,12 @@ class TelegramBridge:
         except asyncio.CancelledError:
             return
         if exc is not None:
-            _LOG.error(
-                "Telegram background turn failed",
-                exc_info=(type(exc), exc, exc.__traceback__),
-            )
+            _LOG.error("Telegram background turn failed (%s)", type(exc).__name__)
 
     @staticmethod
     def _safe_runtime_error(exc: Exception) -> str:
         if isinstance(exc, ModelUnavailable) and exc.requires_consent:
             return "Saved history needs model confirmation. Use /new to start a fresh chat."
-        if isinstance(exc, (ConfigError, LingCoreError, OSError)):
+        if isinstance(exc, (ConfigError, LingCoreError)):
             return str(exc)
         return type(exc).__name__

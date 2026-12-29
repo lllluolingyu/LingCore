@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import json
 import re
+import secrets
 from collections.abc import Awaitable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -23,7 +24,8 @@ from lingcore.bundled_plugins.browser.proxy import (
     _normal_host,
     _VettingProxy,
 )
-from lingcore.errors import ToolError
+from lingcore.errors import ToolError, diagnostic
+from lingcore.privacy import diagnostic_url
 from lingcore.tool_options import (
     NetworkPolicy,
 )
@@ -69,8 +71,8 @@ def _playwright_errors() -> tuple[type[Exception], type[Exception]]:
 
 
 def _error_text(exc: BaseException) -> str:
-    """First line of a Playwright error; its call log can be very long."""
-    return (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+    """Playwright errors can include credentials, selectors or full form values."""
+    return diagnostic(exc)
 
 
 class BrowserSession:
@@ -108,7 +110,7 @@ class BrowserSession:
         self._action_target: str | None = None
         self._popup_targets: set[str] = set()
         self._ws_key = f"__lingcore_ws_{uuid4().hex}"
-        self._ws_token = uuid4().hex
+        self._ws_token = secrets.token_urlsafe(32)
         self._ws_script: _Closable | None = None
         self._ws_binding: _Closable | None = None
 
@@ -166,7 +168,7 @@ class BrowserSession:
             await self._guard_attached_web_sockets()
         except playwright_error as exc:
             await self.close()
-            detail = _error_text(exc).replace(options.cdp_url, "<cdp_url>")
+            detail = _error_text(exc)
             raise ToolError(
                 f"cannot attach to the browser at {OPTION_PATH}.cdp_url: {detail}"
             ) from None
@@ -322,12 +324,16 @@ class BrowserSession:
             self._blocked
         ):
             return
-        self._report("request failed", f"{request.method} {request.url} ({failure})")
+        self._report(
+            "request failed",
+            f"{request.method} {diagnostic_url(request.url)} ({failure})",
+        )
 
     def _response(self, response: Response) -> None:
         if response.status >= 400:
             self._report(
-                f"HTTP {response.status}", f"{response.request.method} {response.url}"
+                f"HTTP {response.status}",
+                f"{response.request.method} {diagnostic_url(response.url)}",
             )
 
     async def close(self) -> None:
@@ -508,7 +514,7 @@ class BrowserSession:
         if reason is None:
             return
         if isinstance(reason, str):
-            raise ToolError(f"cannot open {url!r}: {reason}")
+            raise ToolError(f"cannot open {diagnostic_url(url)!r}: {reason}")
         if not self.policy.confirm_private_hosts or ctx.confirm is None:
             raise ToolError(reason.error())
         if not await ctx.confirm(reason.prompt(url, tool="browser_navigate")):

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from lingcore.errors import ConfigError, ToolError
+from lingcore.errors import ConfigError, ToolError, diagnostic
 from lingcore.sandbox import (
     SandboxConfig,
     parse_shell_options,
@@ -62,7 +62,9 @@ def parse_process_options(
         try:
             sandbox = parse_shell_options(tool_options.get("run_shell", {})).sandbox
         except (ValidationError, ValueError) as exc:
-            raise ToolError(f"invalid tool_options.run_shell: {exc}") from None
+            raise ToolError(
+                f"invalid tool_options.run_shell: {diagnostic(exc)}"
+            ) from None
     if sandbox is None:
         raise ToolError(
             "background processes require a sandbox: configure "

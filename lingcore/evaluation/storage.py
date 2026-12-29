@@ -2,45 +2,16 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, ParamSpec, TypeVar
+from typing import Any
 from uuid import uuid4
 
+from lingcore._async_io import finish_io as finish_io
 from lingcore.paths import ConfinedDirectory, confined_directory
-
-_P = ParamSpec("_P")
-_T = TypeVar("_T")
-
-
-async def finish_io(
-    operation: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs
-) -> _T:
-    """Join a bounded filesystem operation before propagating cancellation.
-
-    Cancelling to_thread alone leaves its worker running. In particular, evidence
-    collection must finish before the trial removes the workspace it is reading.
-    """
-    task = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            cancelled = True
-        except Exception:
-            if not cancelled:
-                raise
-    if cancelled:
-        # Retrieve any worker exception, but preserve the caller's cancellation.
-        if not task.cancelled():
-            task.exception()
-        raise asyncio.CancelledError
-    return task.result()
 
 
 @contextmanager

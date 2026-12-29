@@ -209,6 +209,13 @@ class PluginHooks:
         pass
 
     async def user_message(self, event: UserMessageEvent) -> UserMessageDecision | None:
+        """Admit input before uploads are saved or sent for media conversion."""
+        return None
+
+    async def prepared_message(
+        self, event: UserMessageEvent
+    ) -> UserMessageDecision | None:
+        """Optional second check on converted attachments, before workspace or chat storage."""
         return None
 
     async def before_tool(self, event: ToolCallEvent) -> ToolDecision | None:
@@ -342,11 +349,28 @@ class HookRunner:
                     raise RuntimeError(message) from None
                 self._started.add(factory.name)
 
+    @property
+    def needs_prepared_message(self) -> bool:
+        return any(
+            type(instance).prepared_message is not PluginHooks.prepared_message
+            for _, instance in self._entries
+        )
+
     async def user_message(self, event: UserMessageEvent) -> UserMessageDecision | None:
+        return await self._message("user_message", event)
+
+    async def prepared_message(
+        self, event: UserMessageEvent
+    ) -> UserMessageDecision | None:
+        return await self._message("prepared_message", event)
+
+    async def _message(
+        self, hook: Literal["user_message", "prepared_message"], event: UserMessageEvent
+    ) -> UserMessageDecision | None:
         context = ""
         for factory, instance in self._entries:
             try:
-                decision = await self._invoke(factory, instance, "user_message", event)
+                decision = await self._invoke(factory, instance, hook, event)
                 if decision is None:
                     continue
                 if (
@@ -360,17 +384,15 @@ class HookRunner:
                 ):
                     raise TypeError("invalid user message decision fields")
                 if decision.action == "block":
-                    self._notice(factory, "user_message", "blocked", decision.reason)
+                    self._notice(factory, hook, "blocked", decision.reason)
                     return replace(decision, plugin=factory.name)
                 context = (context + ("\n\n" if context else "") + decision.context)[
                     :MAX_CONTEXT_CHARS
                 ]
                 if factory.name not in self._silent_context:
-                    self._notice(
-                        factory, "user_message", "modified", "Added user context"
-                    )
+                    self._notice(factory, hook, "modified", "Added user context")
             except Exception as error:
-                message = self._failure(factory, "user_message", error)
+                message = self._failure(factory, hook, error)
                 if factory.on_hook_error == "block":
                     return UserMessageDecision(
                         "block", reason=message, plugin=factory.name

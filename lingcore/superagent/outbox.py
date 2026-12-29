@@ -38,5 +38,5 @@ def approval_card(
         "ticket_id": ticket_id,
         "tools": tools,
         "envelope_digest": envelope_digest,
-        "token": secrets.token_urlsafe(24),
+        "token": secrets.token_urlsafe(32),
     }

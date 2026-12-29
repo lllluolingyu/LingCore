@@ -46,7 +46,7 @@ async def _index_sources(
     path = _index_path(base, options)
     try:
         with confined_directory(
-            base, path.relative_to(base).parent, create=True
+            base, path.relative_to(base).parent, create=True, permissions=0o700
         ) as directory:
             with directory.open_lock_file(path.name + ".lock") as lock:
                 while not lock.try_acquire():
@@ -93,6 +93,7 @@ async def _update_index_sources(
                 full,
                 base,
                 max_source_bytes=max_source_bytes,
+                redact=ctx.redact,
                 chunk_chars=chunk_chars,
                 overlap_lines=overlap_lines,
             )

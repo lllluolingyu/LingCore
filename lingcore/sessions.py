@@ -41,7 +41,6 @@ Design notes:
 from __future__ import annotations
 
 import json as json
-import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -398,16 +397,6 @@ def open_store(
         pass
 
     try:
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        # SQLite's default create mode may be world-readable. New profile
-        # stores can hold private transcripts, attachments and original files.
-        # Leave permissions on pre-existing operator-managed stores intact.
-        try:
-            fd = os.open(db_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            os.close(fd)
         return SessionStore(db_path, profile_name=profile.name), None
     except (OSError, sqlite3.DatabaseError) as e:
         raise ConfigError(f"cannot open session store at {db_path}: {e}") from None

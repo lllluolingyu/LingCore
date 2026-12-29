@@ -100,12 +100,10 @@ _MAX_CONNECT_SECONDS = 10.0
 
 
 def _describe(exc: BaseException) -> str:
-    """Compact one-line cause description for error messages."""
-    name = type(exc).__name__
-    msg = " ".join(str(exc).split())
-    if len(msg) > 200:
-        msg = msg[:200] + "…"
-    return f"{name}: {msg}" if msg else name
+    """Keep SDK exception bodies out of diagnostics and retries."""
+    from lingcore.errors import diagnostic
+
+    return diagnostic(exc)
 
 
 async def _close_quietly(stream: Any) -> None:

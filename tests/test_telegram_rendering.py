@@ -150,6 +150,10 @@ async def test_parallel_confirmations_wrong_user_and_independent_resolution():
     await asyncio.sleep(0)
     first_data = sender.sent[0][2][0][0].callback_data
     second_data = sender.sent[1][2][0][1].callback_data
+    assert all(
+        len(data.split(":")[-1]) == 43 and len(data.encode()) <= 64
+        for data in (first_data, second_data)
+    )
 
     answer, alert = await manager.resolve_callback(
         callback_data=first_data, user_id=2, chat_id=1

@@ -126,7 +126,7 @@ class ConfirmationManager:
 
     def _new_id(self) -> str:
         while True:
-            candidate = secrets.token_urlsafe(6)
+            candidate = secrets.token_urlsafe(32)
             if candidate not in self._pending:
                 return candidate
 
@@ -168,7 +168,7 @@ class ConfirmationManager:
                 reply_markup=None,
             )
         except Exception:
-            _LOG.debug("failed to remove Telegram confirmation buttons", exc_info=True)
+            _LOG.debug("failed to remove Telegram confirmation buttons")
         else:
             pending.buttons_removed = True
 
@@ -180,6 +180,6 @@ class ConfirmationManager:
             return
         if exc is not None:
             _LOG.error(
-                "Telegram confirmation timeout task failed",
-                exc_info=(type(exc), exc, exc.__traceback__),
+                "Telegram confirmation timeout task failed (%s)",
+                type(exc).__name__,
             )

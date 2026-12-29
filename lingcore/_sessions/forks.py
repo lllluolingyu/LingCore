@@ -17,6 +17,7 @@ from lingcore._sessions.models import (
     new_session_id,
     trim_dangling,
 )
+from lingcore._sessions.uploads import copy_references
 from lingcore.errors import SessionError
 from lingcore.message import Message
 from lingcore.todos import todos_from_payload, todos_payload
@@ -161,6 +162,7 @@ def fork_session(
                 ],
             )
 
+            copy_references(self._conn, session_id, destination_id, boundary)
             self._conn.execute(
                 "INSERT INTO file_checkpoints SELECT ?,message_seq,payload "
                 "FROM file_checkpoints WHERE session_id=? AND message_seq<=?",

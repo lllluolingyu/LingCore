@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 
 from lingcore.errors import ConfigError
+from lingcore.paths import prepare_private_database
 from lingcore.sessions import is_session_id
 
 _LOG = logging.getLogger(__name__)
@@ -21,7 +22,7 @@ class TelegramStateStore:
         self._lock = threading.Lock()
         self._closed = False
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            prepare_private_database(path)
             self._conn = sqlite3.connect(str(path), check_same_thread=False)
             with self._conn:
                 self._conn.execute("PRAGMA journal_mode=WAL")

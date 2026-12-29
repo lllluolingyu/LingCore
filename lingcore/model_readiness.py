@@ -7,6 +7,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
+from urllib.parse import urlsplit
 
 from lingcore.errors import ConfigError
 
@@ -14,6 +15,34 @@ if TYPE_CHECKING:
     from lingcore.config import AgentProfile, LLMCfg
 
 Status = Literal["ready", "missing_key", "sign_in", "invalid"]
+
+
+def provider_label(cfg: LLMCfg) -> str:
+    """Never display a configured URL, tenant, userinfo or account identifier."""
+    if cfg.backend == "openai-siwc":
+        return "ChatGPT"
+    try:
+        url = urlsplit(cfg.base_url)
+        if url.scheme == "https" and url.port in (None, 443) and url.username is None:
+            return {
+                "api.openai.com": "OpenAI",
+                "api.anthropic.com": "Anthropic",
+                "api.deepseek.com": "DeepSeek",
+                "openrouter.ai": "OpenRouter",
+                "generativelanguage.googleapis.com": "Google",
+            }.get(url.hostname or "", "Custom endpoint")
+    except ValueError:
+        pass
+    return "Custom endpoint"
+
+
+def display_model(model: str) -> str | None:
+    """An endpoint, credential or local path is not a display model ID."""
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}", model):
+        return None
+    if model.startswith(("sk-", "ghp_", "github_pat_", "AKIA")):
+        return None
+    return model
 
 
 def destination_scope(cfg: LLMCfg) -> str:
@@ -43,6 +72,7 @@ class ModelReadiness:
     model: str | None = None
     key_env: str | None = None
     _scope: str | None = field(default=None, repr=False)
+    provider: str | None = None
 
     @property
     def ready(self) -> bool:
@@ -75,12 +105,14 @@ class ModelUnavailable(ConfigError):
         history: bool,
         requires_consent: bool = False,
         fixed_choice: ModelReadiness | None = None,
+        destination_reason: Literal["unknown", "changed"] | None = None,
     ) -> None:
         super().__init__(message)
         self.name = name
         self.history = history
         self.requires_consent = requires_consent
         self.fixed_choice = fixed_choice
+        self.destination_reason = destination_reason
 
     def choices(self, profile: AgentProfile) -> tuple[ModelReadiness, ...]:
         """An injected client cannot be replaced by any profile alias."""
@@ -95,11 +127,8 @@ def check_model(
     """Check only the primary model and the auxiliary clients it needs."""
     # Arbitrary model strings can be paths, URLs or other provider data.
     # Only publish plain model IDs in the list of inactive destinations.
-    model = (
-        cfg.model
-        if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}", cfg.model)
-        else None
-    )
+    model = display_model(cfg.model)
+    provider = provider_label(cfg)
     if injected:
         return ModelReadiness(
             name,
@@ -108,6 +137,7 @@ def check_model(
             "Host-supplied client",
             model,
             _scope=destination_scope(cfg),
+            provider="Host client",
         )
     checks = [cfg]
     if "image" not in cfg.modalities and profile.media_fallback.image is not None:
@@ -121,7 +151,9 @@ def check_model(
 
             problem = account_problem(SIWCCredentialStore(), item.siwc_account)
             if problem:
-                return ModelReadiness(name, cfg.backend, "sign_in", problem, model)
+                return ModelReadiness(
+                    name, cfg.backend, "sign_in", problem, model, provider=provider
+                )
         elif key := item.api_key_env:
             environment = getattr(profile, "_profile_env", {})
             try:
@@ -141,6 +173,7 @@ def check_model(
                     hint,
                     model,
                     label,
+                    provider=provider,
                 )
     hint = (
         "SIWC session saved with ChatGPT plan permission"
@@ -148,7 +181,13 @@ def check_model(
         else "Ready locally"
     )
     return ModelReadiness(
-        name, cfg.backend, "ready", hint, model, _scope=destination_scope(cfg)
+        name,
+        cfg.backend,
+        "ready",
+        hint,
+        model,
+        _scope=destination_scope(cfg),
+        provider=provider,
     )
 
 

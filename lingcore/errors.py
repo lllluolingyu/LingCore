@@ -2,13 +2,26 @@
 
 The agent loop branches on these: a ``ToolError`` is an expected, in-domain
 failure that gets fed back to the model as a tool result, whereas an
-unexpected ``Exception`` is contained but surfaced verbatim. ``ConfigError``
+unexpected ``Exception`` receives a safe diagnostic reference. ``ConfigError``
 and ``MaxIterationsError`` propagate to the caller/frontend.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Literal
+from uuid import uuid4
+
+
+def diagnostic(exc: BaseException) -> str:
+    """Correlate a failure without exporting its message, arguments or stack."""
+    reference = uuid4().hex[:12]
+    name = type(exc).__name__
+    logging.getLogger(__name__).debug("Failure %s (%s)", reference, name)
+    if isinstance(exc, SessionLeaseLost):
+        return f"Session lease was lost. Reopen the chat or create a fork (ref {reference})."
+    return f"{name} (ref {reference})"
+
 
 ProviderErrorCategory = Literal[
     "transient", "request", "auth", "configuration", "interrupted", "unclassified"
@@ -74,14 +87,30 @@ class LLMStreamError(LingCoreError):
         finish_reason: str | None = None,
         dropped_tool_calls: int = 0,
         category: ProviderErrorCategory | None = None,
+        limit_hint: Literal["thinking", "tools"] | None = None,
     ) -> None:
         super().__init__(message)
         self.retryable = retryable
         self.finish_reason = finish_reason
         self.dropped_tool_calls = dropped_tool_calls
+        self.limit_detail = {
+            "thinking": "Increase sampling.max_tokens or reduce the thinking budget",
+            "tools": "The tool call response was truncated. Check the context and max_tokens limits",
+        }.get(limit_hint or "")
         self.category: ProviderErrorCategory = category or (
             "interrupted" if retryable else "unclassified"
         )
+
+    @property
+    def public_message(self) -> str:
+        """Safe for events even when a custom client supplies raw errors."""
+        return {
+            "auth": "Authorization failed. Check the provider sign-in or API key.",
+            "configuration": "Check the selected model and provider settings.",
+            "request": "The provider rejected the request. Check the input and model limits.",
+            "interrupted": "The model stream was interrupted. Check the connection.",
+            "transient": "The provider is temporarily unavailable or rate limited. Retry later.",
+        }.get(self.category, "Check the connection and provider settings.")
 
 
 INCOMPLETE_FINISH_REASONS = frozenset({"length", "model_context_window_exceeded"})
@@ -101,6 +130,10 @@ def incomplete_response_message(
             "Model response incomplete: the output token limit was reached. "
             "Ask the model to continue, or increase the output token limit."
         )
+        # Older clients signal length without a structured limit hint.
+        # Keep recovery advice useful without quoting any provider text.
+        if not detail:
+            message += " If the model supports it, reduce the thinking budget."
     if detail:
         message += f" Provider detail: {detail}."
     if dropped_tool_calls:
@@ -114,6 +147,10 @@ class MaxIterationsError(LingCoreError):
 
 class SessionError(LingCoreError):
     """A session-store operation failed (unknown/ambiguous id, schema mismatch)."""
+
+
+class SessionLeaseLost(SessionError):
+    """The agent no longer owns its original lease."""
 
 
 class SessionBusyError(SessionError):

@@ -39,7 +39,7 @@ Commands with arguments leave the editor open for you to finish.
 | `/rewind` | choose a prompt, then restore chat, file edits or both |
 | `/model [name [effort]]` | choose a [profile model](model-selection.md) between turns |
 | `/effort [level]` | change reasoning effort for the current model |
-| `/mode [name]` | choose Ask, Edit, Auto or Full_access |
+| `/mode [name]` | choose Ask, Edit, Auto or Full_access. Use `/mode clear` to forget command approvals |
 | `/plan` | enter Ask mode when the profile has no `/plan` command |
 | `/usage` | token usage for the current session |
 | `/status` | show the model, context headroom, recent and session cache hit rates, and compaction history |
@@ -57,7 +57,7 @@ and [workflows guide](workflows-and-superagents.md).
 | Mode | Tools and approvals |
 | --- | --- |
 | **Ask** | Inspect and plan. Direct file writers, skill activation and delegation are hidden and blocked at dispatch. Every `run_shell` call needs a fresh yes, even if previously allowed. A shell command you approve can still write files. |
-| **Edit** | The default. Use the profile's tools, skill gates, sandbox and command approval rules. The coding profile allows direct edits and prompts for shell commands. `A` can allow the displayed command prefix for this session. |
+| **Edit** | The default. Use the profile's tools, skill gates, sandbox and command approval rules. The coding profile allows direct edits and prompts for shell commands. `A` approves the exact command for this session when offered. |
 | **Auto** | Use Edit permissions and review foreground shell and process commands that would prompt. Routine commands may run once. Clear denials stay blocked. Uncertainty, invalid decisions and review failures go to you. |
 | **Full_access** | Run `run_shell` directly on the host without routine confirmation. The process plugin keeps its required sandbox and skips routine command prompts. |
 
@@ -75,17 +75,29 @@ approvals for actions such as saving a world snapshot, granting a skill
 or visiting a private network target still apply. Workers keep their own
 execution policies.
 
+A session approval matches the exact shell command, workspace, runner
+and network setting. A change to any of them requires the usual policy
+check. Commands with shell control syntax, expansions or recognized
+credentials only get a one-time choice. The CLI keeps up to 64 approvals
+in memory. Switching modes clears them, as does `/mode clear`. These
+approvals cannot grant a background process, a skill, a monitor action or
+a delegated command. A repeated command can still act on changed files.
+
 ### Auto review costs and caching
 
 Review uses the main model and provider by default. Use
 `--mode auto --review-model MODEL` to choose another model on that provider.
 A review is a separate, tool-free model request. It includes the accepted
 user text, command, workspace, tool name and runner/network policy. A
-monitor event alone cannot authorize a command through Auto.
+monitor event alone cannot authorize a command through Auto. If the
+review input contains a recognized credential, the CLI skips the reviewer
+and asks once locally. The prompt includes the runner, network setting
+and reason for the fallback. The default in Ask and Auto is denial.
 
 The reviewer has a separate client, fixed policy and an append-only
-history of proposals and decisions. It starts a fresh history after 32
-decisions or about 32,000 characters. When configured, the session header
+history of proposals and decisions within one user turn. It clears that
+history at the turn boundary, after 32 decisions or at about 32,000
+characters. When configured, the session header
 and prompt cache key use a separate stable review identifier. Actual cache
 hits depend on the provider. Review decisions stay out of the main prompt.
 `/usage` includes reported review tokens in the total and breaks them out
@@ -199,7 +211,7 @@ message after explicitly resuming one to associate it with this workspace.
 They cannot silently become the target of `-c`.
 
 Close older frontends before upgrading. Opening a database migrates it to
-schema v5. Older versions that only understand earlier schemas will refuse it.
+schema v6. Older versions that only understand earlier schemas will refuse it.
 
 ## Inspect and compact context
 

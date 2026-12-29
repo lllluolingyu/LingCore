@@ -32,6 +32,11 @@ def describe(cli: CLIFrontend) -> None:
 
 async def select(cli: CLIFrontend, args: list[str]) -> None:
     try:
+        if args == ["clear"]:
+            if cli._history is not None:
+                cli._history.ctx.command_grants.clear()
+            cli.console.print("Cleared session command approvals.")
+            return
         raw = (
             args[0]
             if args
@@ -59,9 +64,11 @@ async def select(cli: CLIFrontend, args: list[str]) -> None:
             ):
                 cli.console.print("Mode unchanged.")
                 return
+        if cli._history is not None and mode != cli.mode:
+            cli._history.ctx.command_grants.clear()
         cli.mode = mode
         describe(cli)
     except (KeyboardInterrupt, EOFError):
         return
     except ValueError:
-        cli.console.print("Usage: /mode ask | edit | auto | full_access")
+        cli.console.print("Usage: /mode ask | edit | auto | full_access | clear")

@@ -11,7 +11,7 @@ Set the selector in the `.env` next to the profile's `config.yaml`.
 Choose one of the aliases in that row. **Bold** marks the default.
 Each profile links to its environment template.
 
-This table describes **v0.8.2 and v0.8.3**. The **v0.8.1** templates
+This table describes **v0.8.2 through v0.8.4**. The **v0.8.1** templates
 for Frontend, Teaching and Team still use a single model. To add the
 picker to a copy of those templates, see [updating a profile](profiles.md#update-a-profile-copy).
 
@@ -98,7 +98,10 @@ computer and select **Try again**. Restart the server for file changes.
 retained messages, tool results, attachments and profile memory on the next
 request. The UI asks before changing aliases. Declining leaves everything in
 place. A separate chat still uses the same profile memory. Use a separate
-profile if you need separate memory.
+profile if you need separate memory. The prompt distinguishes an unknown
+previous destination from a changed one. The model and provider labels
+omit credentials and private URLs. For a custom endpoint, check the profile
+on the computer before confirming.
 
 ## Define one model for multiple profiles
 

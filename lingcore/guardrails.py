@@ -29,7 +29,7 @@ class Guardrail(Protocol):
         ...
 
     async def post_output(self, text: str) -> str:
-        """Inspect/transform the model's final reply before it is shown."""
+        """Inspect assistant prose before release, including partials and tool preambles."""
         ...
 
 

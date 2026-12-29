@@ -163,7 +163,8 @@ def from_profile(
     )
     workspace.mkdir(parents=True, exist_ok=True)
 
-    from lingcore.tracing.config import build_recorder
+    from lingcore.privacy import ToolRedactor
+    from lingcore.tracing.config import build_recorder, known_secrets
 
     recorder = (
         recorder
@@ -198,6 +199,7 @@ def from_profile(
 
             sid = sid or new_session_id()
             session_lease = session_store.acquire_session(sid)
+            session_store.cleanup_uploads(workspace)
             saved = session_store.model_selection(sid)
         clients = Clients(
             profile,
@@ -206,6 +208,7 @@ def from_profile(
             ledger,
             execution_budget,
             sid or uuid4().hex,
+            ToolRedactor(known_secrets(profile)),
             llm,
             vision_llm,
         )
@@ -260,6 +263,7 @@ def from_profile(
             options=effective_tool_options,
             profile_dir=effective_state,
             environment=dict(getattr(profile, "_profile_env", {})),
+            redact=clients.redact,
             session_id=sid,
             recall_sessions=getattr(context, "recall_sessions", None)
             if not hasattr(profile, "_worker_context")

@@ -322,8 +322,10 @@ exclusive create under `attachments/`. Keep all parents open through the
 operation. Inline capped text and describe binary locations at ingest.
 
 Run blocking ingest off the event loop, then prepare PDF and vision
-fallbacks once before commit. Failures become notes and cancellation
-still propagates. Retain original payloads. At render time select native
+fallbacks once before commit. If a prepared-message policy needs to inspect
+the conversion, ingest locally in memory and publish files only on approval.
+Join in-flight writes on cancellation and release uncommitted reservations.
+Failures become notes and cancellation still propagates. Retain original payloads. At render time select native
 parts by `llm.modalities`. Render plain text for Chat Completions when
 no native part remains. A fallback vision model must accept images. See
 [attachment limits and examples](workspace-tools.md#attachments).
@@ -366,7 +368,9 @@ delivery and log only safe diagnostics. Exception text can contain tokens.
 Create one instance per enabled plugin per agent. Freeze hook context,
 options and event views. Apply bounded calls in profile order, fail closed
 by default and propagate cancellation. A `user_message` block precedes
-any transcript commit. `before_tool` follows authorization and validation.
+workspace ingest, media requests and transcript commit. The optional
+`prepared_message` hook runs after conversion and before publication.
+`before_tool` follows authorization and validation.
 Hook approval never bypasses tool approval. The frontend bounds human
 response time. `after_tool` can patch content before commit while
 preserving tool identity, success and attachments.

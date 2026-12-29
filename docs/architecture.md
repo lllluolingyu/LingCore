@@ -67,8 +67,10 @@ For interactive frontends, `run_session` handles event delivery and the
 3. **Accept input.** [`_agent/run.py`](../lingcore/_agent/run.py) opens a
    checkpoint, usage tally and trace. [`_agent/iteration.py`](../lingcore/_agent/iteration.py)
    handles local [session controls](../lingcore/_agent/controls.py) or
-   screens input through [guardrails](../lingcore/guardrails.py), prepares
-   attachments and runs plugin hooks before committing the user message.
+   screens input through [guardrails](../lingcore/guardrails.py), runs
+   admission hooks and prepares attachments. An optional post-conversion
+   hook checks derived text before publication. [Upload tracking](../lingcore/_sessions/uploads.py)
+   binds workspace copies to committed message sequences.
 4. **Build a request.** [`composer.py`](../lingcore/composer.py) assembles
    prompt layers for each iteration. [`context.py`](../lingcore/context.py)
    and [`compaction.py`](../lingcore/compaction.py) budget history and tool
@@ -81,7 +83,8 @@ For interactive frontends, `run_session` handles event delivery and the
    together before the next iteration.
 6. **Finish or stop.** A complete tool-free draft can pass through
    [`output_rewrite.py`](../lingcore/output_rewrite.py) before the output
-   guardrail. [`_agent/lifecycle.py`](../lingcore/_agent/lifecycle.py)
+   guardrail. Custom policies also check tool preambles and partial replies
+   before releasing text or storing it for replay. [`_agent/lifecycle.py`](../lingcore/_agent/lifecycle.py)
    handles commit, rollback, steering, statistics and cleanup.
    [`events.py`](../lingcore/events.py) defines what frontends receive.
 

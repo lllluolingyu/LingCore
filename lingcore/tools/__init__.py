@@ -32,6 +32,7 @@ from pydantic import BaseModel, ValidationError
 from lingcore.background import BackgroundInbox
 from lingcore.errors import ConfigError, ToolError
 from lingcore.message import Attachment
+from lingcore.privacy import redact_tool_text
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -101,6 +102,16 @@ class ToolContext:
     changes: FileChanges | None = field(default=None, repr=False)
     access_mode: AccessMode | None = None
     reviewer: CommandReviewer | None = field(default=None, repr=False)
+
+    redact: Callable[[str], str] = field(default=redact_tool_text, repr=False)
+
+    allow_command_grants: bool = True
+    background_turn: bool = False
+
+    # Runtime-only grants. No config, trace, delegation or session serialization.
+    command_grants: dict[tuple[str, str, bool, str], None] = field(
+        default_factory=dict, repr=False
+    )
 
     async def before_command(self) -> None:
         """Record the baseline and yield to steering before launching a process."""

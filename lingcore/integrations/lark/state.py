@@ -5,12 +5,13 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from lingcore.paths import prepare_private_database
 from lingcore.sessions import is_session_id
 
 
 class LarkStateStore:
     def __init__(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        prepare_private_database(path)
         self._conn = sqlite3.connect(path)
         try:
             with self._conn:

@@ -474,3 +474,108 @@ async def test_switch_modes_with_real_bubblewrap(tmp_path: Path) -> None:
             assert "runner: bubblewrap" in result and "/workspace" in result
         host = model.calls[6][-1].content
         assert "runner: host" in host and str(tmp_path) in host
+
+
+async def test_session_grants_are_exact_and_revocable(tmp_path: Path) -> None:
+    cli = _cli(["start", "A", "/mode clear", "after reset", "n", "/exit"])
+    model = FakeLLMClient(
+        [
+            _shell("echo safe"),
+            _shell("echo safe"),
+            ScriptedTurn(text="done"),
+            _shell("echo safe"),
+            ScriptedTurn(text="done"),
+        ]
+    )
+    async with Agent.from_profile(
+        _profile(tmp_path), base_dir=tmp_path, confirm=cli.confirm, llm=model
+    ) as agent:
+        await run_session(agent, cli)
+        assert "exit code: 0" in model.calls[1][-1].content
+        assert "exit code: 0" in model.calls[2][-1].content
+        assert "declined" in model.calls[4][-1].content
+        assert not agent.tool_ctx.command_grants
+        assert "Cleared session command approvals" in cli.console.export_text()
+
+
+async def test_review_keeps_known_credentials_local(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = "review-private-credential"
+    monkeypatch.setenv("EXAMPLE_TOKEN", marker)
+    cli = _cli(["run tests", "n", "/exit"], AccessMode.AUTO)
+    model = FakeLLMClient([_shell("echo " + marker), ScriptedTurn(text="done")])
+    async with Agent.from_profile(
+        _profile(tmp_path), base_dir=tmp_path, confirm=cli.confirm, llm=model
+    ) as agent:
+        await run_session(agent, cli)
+        assert len(model.calls) == 2 and not cli._review_usage.requests
+        assert "kept out of model review" in cli.console.export_text()
+        assert "declined" in model.calls[1][-1].content
+        assert marker not in model.calls[1][-1].content
+
+
+async def test_grant_key_checks_arguments_runner_network_workspace_and_tool(
+    tmp_path: Path,
+) -> None:
+    from lingcore.permissions import CommandRequest, confirm_command
+    from lingcore.tools import ToolContext
+
+    asked = []
+
+    async def deny(command: str) -> bool:
+        asked.append(command)
+        return False
+
+    ctx = ToolContext(tmp_path, confirm=deny)
+    command = "echo hello"
+    assert CommandRequest("run_shell", command, "bubblewrap", False, ctx).remember()
+    assert await confirm_command(ctx, "run_shell", command, "bubblewrap", False)
+    assert not asked
+    for tool, cmd, runner, network in [
+        ("process_start", command, "bubblewrap", False),
+        ("run_shell", command + " world", "bubblewrap", False),
+        ("run_shell", command, "host", False),
+        ("run_shell", command, "bubblewrap", True),
+    ]:
+        assert not await confirm_command(ctx, tool, cmd, runner, network)
+    ctx.background_turn = True
+    assert not await confirm_command(ctx, "run_shell", command, "bubblewrap", False)
+    ctx.background_turn = False
+    ctx.allow_command_grants = False
+    assert not await confirm_command(ctx, "run_shell", command, "bubblewrap", False)
+    ctx.allow_command_grants = True
+    ctx.workspace = tmp_path / "elsewhere"
+    assert not await confirm_command(ctx, "run_shell", command, "bubblewrap", False)
+    assert len(asked) == 7
+
+
+async def test_automatic_review_retains_no_previous_turn(tmp_path: Path) -> None:
+    cli = _cli(["first instruction", "second instruction", "/exit"], AccessMode.AUTO)
+    model = FakeLLMClient(
+        [
+            _shell("echo first"),
+            ScriptedTurn(
+                text="ALLOW",
+                usage=TokenUsage(model="m", input_tokens=40, output_tokens=1),
+            ),
+            ScriptedTurn(text="done"),
+            _shell("echo second"),
+            ScriptedTurn(
+                text="ALLOW",
+                usage=TokenUsage(model="m", input_tokens=40, output_tokens=1),
+            ),
+            ScriptedTurn(text="done"),
+        ]
+    )
+    async with Agent.from_profile(
+        _profile(tmp_path), base_dir=tmp_path, confirm=cli.confirm, llm=model
+    ) as agent:
+        await run_session(agent, cli)
+        assert len(model.calls) == 6 and cli._review_usage.requests == 2
+        assert "first instruction" in model.calls[1][-1].content
+        assert "second instruction" in model.calls[4][-1].content
+        assert all(
+            "first instruction" not in m.content and "echo first" not in m.content
+            for m in model.calls[4]
+        )

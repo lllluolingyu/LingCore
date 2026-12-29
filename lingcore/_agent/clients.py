@@ -12,6 +12,7 @@ from lingcore.execution import ExecutionBudget
 from lingcore.modality import MediaAdapter
 from lingcore.output_rewrite import OutputRewriter
 from lingcore.permissions import CommandReviewer
+from lingcore.privacy import ToolRedactor
 from lingcore.tracing import TraceRecorder
 from lingcore.tracing.requests import InstrumentedClient, RequestLedger
 from lingcore.usage import UsageMeter, UsageSink
@@ -46,6 +47,7 @@ class Clients:
     ledger: RequestLedger
     budget: ExecutionBudget | None
     route: str
+    redact: ToolRedactor = field(repr=False)
     injected: _LLMLike | None = None
     vision: _LLMLike | None = None
 
@@ -69,12 +71,10 @@ class Clients:
             api_key = cfg.resolve_api_key(getattr(self.profile, "_profile_env", {}))
             # A lazily selected definition can name a credential that had
             # no declaration in the original profile's trace configuration.
-            if (
-                self.recorder.enabled
-                and cfg.api_key_env
-                and api_key not in self.recorder.secrets
-            ):
-                self.recorder.secrets = (*self.recorder.secrets, api_key)
+            if cfg.api_key_env:
+                self.redact.include(api_key)
+                if self.recorder.enabled and api_key not in self.recorder.secrets:
+                    self.recorder.secrets = (*self.recorder.secrets, api_key)
             base_url = cfg.base_url
         sink: UsageSink = self.meter.record
         if purpose == "approval_review":

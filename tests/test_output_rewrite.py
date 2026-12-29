@@ -40,7 +40,7 @@ def _profile(tmp_path, **rewrite_options):
     )
 
 
-async def test_only_final_reply_is_rewritten_guarded_and_saved(tmp_path):
+async def test_only_final_reply_is_rewritten_and_all_prose_is_guarded(tmp_path):
     class Guardrail:
         async def pre_input(self, text):
             return text
@@ -69,7 +69,7 @@ async def test_only_final_reply_is_rewritten_guarded_and_saved(tmp_path):
             shown = "".join(
                 event.text for event in events if isinstance(event, TextDelta)
             )
-            assert shown == "Checking files.Natural reply [checked]"
+            assert shown == "Checking files. [checked]Natural reply [checked]"
             assert len(editor.calls) == 1
             assert [(m.role, m.content) for m in editor.calls[0]][1:] == [
                 ("user", "Stilted draft")

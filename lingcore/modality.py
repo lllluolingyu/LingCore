@@ -53,14 +53,6 @@ def _import_pymupdf() -> Any:
     return pymupdf
 
 
-def _summarize(exc: BaseException) -> str:
-    """Compact one-line cause description for fallback notes."""
-    msg = " ".join(str(exc).split())
-    if len(msg) > 200:
-        msg = msg[:200] + "…"
-    return f"{type(exc).__name__}: {msg}" if msg else type(exc).__name__
-
-
 def _cap_fallback_text(text: str) -> str:
     if len(text) <= FALLBACK_TEXT_MAX_CHARS:
         return text
@@ -169,16 +161,17 @@ class MediaAdapter:
         return out
 
     async def _fallback_for(self, attachment: Attachment) -> str:
-        label = attachment.name or attachment.media_type
         try:
             if attachment.kind == "file":
                 return await self._pdf_text(attachment)
             return await self._describe_image(attachment)
         except asyncio.CancelledError:
             raise
-        except Exception as e:
+        except Exception as exc:
+            if isinstance(exc, ToolError) and str(exc) == PDF_INSTALL_HINT:
+                return f"[PDF text unavailable. {PDF_INSTALL_HINT}]"
             what = "PDF text" if attachment.kind == "file" else "image description"
-            return f"[{what} unavailable for {label!r}: {_summarize(e)}]"
+            return f"[{what} unavailable. Ask for a text version if needed.]"
 
     async def _pdf_text(self, attachment: Attachment) -> str:
         if self.pdf_mode != "markdown":

@@ -32,7 +32,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from lingcore import __version__ as _lingcore_version
-from lingcore.errors import ToolError
+from lingcore.errors import ToolError, diagnostic
 from lingcore.paths import (
     ConfinedDirectory,
     PathEscapeError,
@@ -138,7 +138,9 @@ async def _canvas_get(
                     f"Canvas API error {e.response.status_code} for {path!r}"
                 ) from None
             except httpx.HTTPError as e:
-                raise ToolError(f"Canvas request failed for {path!r}: {e}") from None
+                raise ToolError(
+                    f"Canvas request failed for {path!r}: {diagnostic(e)}"
+                ) from None
             data = resp.json()
             if not isinstance(data, list):
                 return data
@@ -150,7 +152,7 @@ async def _canvas_get(
             # unexpected and would leak credentials to another host, so refuse.
             if next_url is not None and not _same_origin(next_url, base_url):
                 raise ToolError(
-                    f"Canvas pagination link points off-origin ({next_url!r}); "
+                    "Canvas pagination link points off-origin. "
                     "refusing to send credentials off the configured Canvas host"
                 )
             next_params = None  # the next-link URL already carries the query
@@ -487,4 +489,4 @@ async def _download(
         raise
     except (httpx.HTTPError, OSError, PathEscapeError) as e:
         directory.unlink(tmp_name, missing_ok=True)
-        raise ToolError(f"download failed: {e}") from None
+        raise ToolError(f"download failed: {diagnostic(e)}") from None

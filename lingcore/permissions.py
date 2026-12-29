@@ -77,6 +77,35 @@ class CommandRequest:
     network: bool
     context: ToolContext
 
+    @property
+    def session_key(self) -> tuple[str, str, bool, str] | None:
+        """A user's one-command grant cannot become a prefix or a plugin grant."""
+        from lingcore.tools.builtin.shell import allowlist_pattern_for
+
+        if (
+            self.tool != "run_shell"
+            or not self.context.allow_command_grants
+            or self.context.background_turn
+            or not self.command.isprintable()
+            or self.context.access_mode not in (None, AccessMode.EDIT)
+            or len(self.command) > 4096
+            or any(c in self.command for c in "$*?[]~")
+            or self.context.redact(self.command) != self.command
+            or not allowlist_pattern_for(self.command)
+        ):
+            return None
+        return str(self.context.workspace), self.runner, self.network, self.command
+
+    def remember(self) -> bool:
+        key = self.session_key
+        grants = self.context.command_grants
+        if key is None or self.context.steering.is_set() or key in grants:
+            return False
+        if len(grants) >= 64:
+            grants.pop(next(iter(grants)))
+        grants[key] = None
+        return True
+
 
 # Only a real tool's execution gate issues this token, after any plugin asks.
 # Approval text alone must never select automatic review or grant execution.
@@ -90,7 +119,12 @@ async def confirm_command(
 ) -> bool:
     if ctx.confirm is None:
         return False
-    token = command_request.set(CommandRequest(tool, command, runner, network, ctx))
+    request = CommandRequest(tool, command, runner, network, ctx)
+    if ctx.steering.is_set():
+        raise ToolError("command superseded by new user input")
+    if ctx.command_grants and request.session_key in ctx.command_grants:
+        return True
+    token = command_request.set(request)
     try:
         return await ctx.confirm(command)
     finally:
@@ -133,6 +167,13 @@ class CommandReviewer:
         self._prefix = [Message.system(_POLICY)]
         self._size = 0
         self._lock = asyncio.Lock()
+        self.reason = ""
+
+    def clear_turn(self) -> None:
+        """Keep the fixed prefix and connection, discard previous user requests."""
+        self._prefix = self._prefix[:1]
+        self._size = 0
+        self.reason = ""
 
     async def review(self, request: CommandRequest, model: str | None = None) -> str:
         """An interrupted review must never let the pending command start."""
@@ -154,14 +195,24 @@ class CommandReviewer:
         from lingcore.tracing.requests import closing_stream
 
         user = self._input()
+        self.reason = "No current, bounded user request"
         if (
             user is None
             or user.name is not None
+            or request.context.background_turn
             or not user.input_text
             or len(user.input_text) > 12_000
             or not request.command.strip()
             or len(request.command) > 12_000
         ):
+            return "ASK"
+        # Never export recognized credentials to the review model, or use
+        # a redacted command to authorize the original one.
+        if any(
+            request.context.redact(v) != v
+            for v in (user.input_text, request.command, str(request.context.workspace))
+        ):
+            self.reason = "Potential credential kept out of model review"
             return "ASK"
         payload = json.dumps(
             {
@@ -176,8 +227,7 @@ class CommandReviewer:
         )
         async with self._lock:
             if self._size + len(payload) > 32_000 or len(self._prefix) >= 65:
-                self._prefix = self._prefix[:1]
-                self._size = 0
+                self.clear_turn()
             proposal = Message.user(payload)
             try:
                 if self._client is None:
@@ -211,13 +261,19 @@ class CommandReviewer:
                                 if len(result) > 64:
                                     invalid = True
                                 finished |= chunk.finish_reason == "stop"
+            except TimeoutError:
+                self.reason = "Review timed out"
+                return "ASK"
             except Exception:
-                # Includes provider refusal, timeout and malformed streams.
+                self.reason = "Reviewer unavailable"
+                # Includes provider refusal and malformed streams.
                 # Cancellation and budget signals propagate.
                 return "ASK"
             verdict = result.strip()
             if invalid or not finished or verdict not in {"ALLOW", "ASK", "DENY"}:
+                self.reason = "Incomplete or unrecognized review"
                 return "ASK"
+            self.reason = "Reviewer requested a human check" if verdict == "ASK" else ""
             self._prefix.extend((proposal, Message.assistant(verdict)))
             self._size += len(payload) + len(verdict)
             return verdict

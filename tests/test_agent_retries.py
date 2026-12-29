@@ -32,7 +32,8 @@ async def test_midstream_failure_recovers(workspace, no_backoff):
     assert retries[0].attempt == 1
     assert retries[0].max_attempts == agent.stream_retries
     assert retries[0].discarded_chars == 3
-    assert "connection lost" in retries[0].reason
+    assert "interrupted" in retries[0].reason
+    assert "connection lost" not in retries[0].reason
     assert isinstance(events[-1], Final)
     assert events[-1].content == "Hi there!"
 
@@ -99,7 +100,8 @@ async def test_nonretryable_stream_error_fails_fast(workspace, no_backoff):
     events = await _drain(agent, "hello")
     assert not any(isinstance(e, StreamRetry) for e in events)
     assert isinstance(events[-1], Error)
-    assert "BadRequestError" in events[-1].message
+    assert "provider settings" in events[-1].message
+    assert "BadRequestError" not in events[-1].message
     assert len(llm.calls) == 1  # no re-request for a non-retryable failure
 
 

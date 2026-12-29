@@ -4,13 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
 from lingcore.errors import ToolError
 from lingcore.permissions import AccessMode, command_request
-from lingcore.tools.builtin.shell import allowlist_pattern_for
 
 if TYPE_CHECKING:
     from lingcore.io.cli import CLIFrontend
@@ -34,7 +32,10 @@ async def confirm(self: CLIFrontend, command: str) -> bool:
             and self.mode == AccessMode.AUTO
             and request.context.reviewer
         ):
-            self._show_working("reviewing command")
+            boundary = (
+                f"{request.runner} · network {'on' if request.network else 'off'}"
+            )
+            self._show_working(f"reviewing command · {boundary}")
             verdict = await request.context.reviewer.review(request, self.review_model)
             if verdict in {"ALLOW", "DENY"}:
                 allowed = verdict == "ALLOW"
@@ -47,7 +48,12 @@ async def confirm(self: CLIFrontend, command: str) -> bool:
                 if not allowed:
                     raise ToolError("automatic review declined this command")
                 return True
-            self.console.print("[yellow]Auto · needs your decision[/]")
+            self.console.print(
+                Text(
+                    f"Auto · needs your decision · {request.context.reviewer.reason}",
+                    style="yellow",
+                )
+            )
         editor = self._steering
         if editor is not None:
             await editor.pause()
@@ -147,11 +153,24 @@ async def _confirm_once(self: CLIFrontend) -> bool:
 
 
 async def _confirm_shell(self: CLIFrontend, command: str) -> bool:
-    pattern = allowlist_pattern_for(command)
+    request = command_request.get()
+    repeatable = bool(
+        request
+        and self._history
+        and request.context is self._history.ctx
+        and request.command == command
+        and request.session_key is not None
+    )
     self.console.print(
         Panel(
             Text(f"$ {command}", style="bold"),
             title="[yellow]run shell command?[/]",
+            subtitle=Text(
+                f"{request.runner} · network {'on' if request.network else 'off'}"
+            )
+            if request
+            else None,
+            subtitle_align="left",
             title_align="left",
             border_style="yellow",
             expand=False,
@@ -160,9 +179,9 @@ async def _confirm_shell(self: CLIFrontend, command: str) -> bool:
     if self.mode in {AccessMode.ASK, AccessMode.AUTO}:
         return await _confirm_once(self)
     session_choice = (
-        f"[yellow]A[/] always allow [bold]{escape(pattern)}[/] this session"
-        if pattern
-        else "[dim]A always-allow not available (shell control syntax)[/]"
+        "[yellow]A[/] allow this exact command this session"
+        if repeatable
+        else "[dim]one-time approval only[/]"
     )
     answer = await self._ask(
         f"  [yellow]y[/] allow once [dim](Enter)[/] · {session_choice} · "
@@ -170,24 +189,12 @@ async def _confirm_shell(self: CLIFrontend, command: str) -> bool:
     )
     if answer is None:
         return False
-    if answer == "A":
-        # Persist approval for this exact token prefix for the rest of the session.
-        run_shell_opts = self._tool_options.setdefault("run_shell", {})
-        patterns: list[str] = run_shell_opts.setdefault("allow_patterns", [])
-        if not pattern:
-            self.console.print(
-                "[dim]  allowed once — command was not added to the "
-                "session allowlist[/]"
-            )
-        else:
-            if pattern not in patterns:
-                patterns.append(pattern)
-            self.console.print(
-                f"[dim]  allowed · {escape(repr(pattern))} added to "
-                "session allowlist[/]"
-            )
+    if answer == "A" and repeatable and request is not None:
+        if not request.remember():
+            return False
+        self.console.print("[dim]  allowed for this session · /mode clear to revoke[/]")
         return True
-    # Empty / Enter, "a", "y", "yes" all mean allow once.
-    allowed = answer.lower() in {"", "a", "y", "yes"}
+    # A session choice that was never offered cannot authorize a run.
+    allowed = answer != "A" and answer.lower() in {"", "a", "y", "yes"}
     self.console.print("[dim]  allowed once[/]" if allowed else "[red]  denied[/]")
     return allowed

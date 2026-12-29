@@ -5,12 +5,14 @@ from __future__ import annotations
 import re
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Sequence
 
 import regex
 
 from lingcore.paths import PathEscapeError
+from lingcore.privacy import redact_tool_text
 from lingcore.tools.builtin._knowledge.common import (
     _DEFAULT_GREP_TIME_BUDGET_MS,
     _GREP_LINE_CHARS,
@@ -112,6 +114,7 @@ def _grep(
     sources: Sequence[str],
     query: str,
     *,
+    redact: Callable[[str], str] = redact_tool_text,
     max_hits: int = _MAX_HITS,
     max_line_chars: int = _GREP_LINE_CHARS,
     time_budget_ms: int = _DEFAULT_GREP_TIME_BUDGET_MS,
@@ -135,7 +138,7 @@ def _grep(
             break
         try:
             payload, _ = _read_source_bytes(base, full, max_bytes=_MAX_READ_BYTES)
-            text = payload.decode("utf-8")
+            text = redact(payload.decode("utf-8"))
         except (UnicodeDecodeError, OSError, PathEscapeError):
             continue
         rel = full.relative_to(base)

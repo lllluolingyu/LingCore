@@ -58,7 +58,21 @@ def _quota_exhausted(code: str | None, *, siwc: bool) -> bool:
 def _failure(
     code: str | None, *, siwc: bool = False, status: int | None = None
 ) -> LLMStreamError:
-    # Do not echo arbitrary provider messages containing submitted prompts.
+    # Only platform-defined codes can appear in diagnostics.
+    if code not in {
+        "context_length_exceeded",
+        "model_context_window_exceeded",
+        "usage_limit_reached",
+        "usage_limit_exceeded",
+        "insufficient_quota",
+        "model_not_found",
+        "server_error",
+        "websocket_connection_limit_reached",
+        "rate_limit_exceeded",
+        "invalid_request_error",
+        "invalid_api_key",
+    }:
+        code = None
     category = _status_error_category(status) if isinstance(status, int) else "request"
     if category == "auth":
         return LLMStreamError(
@@ -201,6 +215,12 @@ class ResponsesLLMClient(LLMClient):
         except Exception as exc:
             from lingcore.siwc import SIWCError
 
+            if isinstance(exc, ValueError) and str(exc) == "Responses client is closed":
+                raise LLMStreamError(
+                    "Responses client is closed",
+                    retryable=False,
+                    category="configuration",
+                ) from None
             raise LLMStreamError(
                 f"request failed: {_describe(exc)}",
                 retryable=False,

@@ -391,6 +391,7 @@ class AnthropicLLMClient:
                 raise LLMStreamError(
                     "thinking exhausted max_tokens before completing a response; "
                     "increase sampling.max_tokens or reduce the thinking budget",
+                    limit_hint="thinking",
                     retryable=False,
                     finish_reason=finish_reason,
                     dropped_tool_calls=len(accumulators),
@@ -421,6 +422,7 @@ class AnthropicLLMClient:
             )
             raise LLMStreamError(
                 f"tool call response was truncated: {hint}",
+                limit_hint="tools",
                 retryable=False,
                 finish_reason=finish_reason,
                 dropped_tool_calls=len(accumulators),

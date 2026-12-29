@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from lingcore.errors import ToolError
 from lingcore.media import attachment_from_path, detect_media, is_probably_binary
 from lingcore.paths import PathEscapeError, confined_directory, resolve_confined
+from lingcore.privacy import environment_file, environment_keys, private_source
 from lingcore.tools import ToolContext, ToolOutput, tool
 from lingcore.tools.builtin._fs_search import (
     SearchArgs,
@@ -272,11 +273,16 @@ async def read_file(args: ReadArgs, ctx: ToolContext) -> str | ToolOutput:
     base = ctx.workspace.resolve()
     if not full.is_file():
         raise ToolError(f"not a file: {args.path!r}")
+    rel = full.relative_to(base)
+    env = environment_file(rel)
+    staged = rel.parent == Path(".lingcore/tool-output") and rel.suffix == ".txt"
+    if private_source(rel) and not (env or staged):
+        return "[Private credential or state file. Contents withheld.]"
     # An image/PDF (extension + magic bytes agree) is attached, not decoded —
     # attachment_from_path applies the larger media size caps (5/10 MB).
     with full.open("rb") as fh:
         head = fh.read(16)
-    if detect_media(head, full):
+    if not env and detect_media(head, full):
         attachment = attachment_from_path(full)
         size = full.stat().st_size
         return ToolOutput(
@@ -301,21 +307,24 @@ async def read_file(args: ReadArgs, ctx: ToolContext) -> str | ToolOutput:
                 "binary file; not readable as text — inspect it with shell "
                 "tools if available"
             )
+        text = data.decode("utf-8", errors="replace")
         return _format_lines(
-            data.decode("utf-8", errors="replace"),
+            ctx.redact(environment_keys(text) if env else text),
             offset=args.offset,
             limit=args.limit,
             max_lines=max_lines,
             max_line_chars=max_line_chars,
         )
 
+    if env:
+        return "[Private environment file exceeds the safe preview limit.]"
     # Large file: stream only the requested line window through a descriptor -
     # anchored no-follow open, so offloaded tool output can still be paged with
     # `offset`/`limit` instead of being rejected by the whole-file size guard.
     # Skipping to a deep offset is still a synchronous scan, so it runs in a
     # worker thread rather than blocking the event loop.
     try:
-        return await asyncio.to_thread(
+        preview = await asyncio.to_thread(
             _read_large_window,
             base,
             full.relative_to(base),
@@ -324,6 +333,7 @@ async def read_file(args: ReadArgs, ctx: ToolContext) -> str | ToolOutput:
             max_lines=max_lines,
             max_line_chars=max_line_chars,
         )
+        return ctx.redact(preview)
     except _BinaryFileError:
         raise ToolError(
             "binary file; not readable as text — inspect it with shell tools "

@@ -22,12 +22,14 @@ from lingcore._sessions.models import (
     is_session_id,
 )
 from lingcore._sessions.runs import RUN_DDL, detach_locked
+from lingcore._sessions.uploads import UPLOAD_DDL, collect_uploads
 from lingcore.core_memory import MemorySnapshot
 from lingcore.errors import SessionError
 from lingcore.message import Message
+from lingcore.paths import prepare_private_database
 from lingcore.session_leases import LEASE_DDL, SessionLease, SessionLeases
 
-_SCHEMA_VERSION = 5
+_SCHEMA_VERSION = 6
 
 _DDL = [
     LEASE_DDL,
@@ -90,6 +92,7 @@ class SessionDatabase:
 
     def __init__(self, db_path: Path, *, profile_name: str = "") -> None:
         self.db_path = db_path
+        self._upload_roots: set[Path] = set()
         self._profile_name = profile_name
         self.cli_identity: dict[str, str] | None = None
         # Synchronous edits and imports hydrate from uncommitted messages.
@@ -97,6 +100,7 @@ class SessionDatabase:
         self._lock = threading.RLock()
         self._staging: str | None = None
         self._closed = False
+        prepare_private_database(db_path)
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self._leases = SessionLeases(self._conn, self._lock)
         try:
@@ -112,7 +116,7 @@ class SessionDatabase:
             if version < _SCHEMA_VERSION:
                 with self._conn:
                     self._conn.execute("BEGIN IMMEDIATE")
-                    for stmt in _DDL + RUN_DDL:
+                    for stmt in _DDL + RUN_DDL + UPLOAD_DDL:
                         self._conn.execute(stmt)
                     self._conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
         except BaseException:
@@ -328,6 +332,11 @@ class SessionDatabase:
                     (json.dumps(self.cli_identity), session_id),
                 )
             if message.role == "user":
+                if message.attachments:
+                    self._conn.execute(
+                        "UPDATE upload_refs SET seq=? WHERE session_id=? AND seq=-1",
+                        (seq, session_id),
+                    )
                 title = _message_title(message)
                 if title:
                     self._conn.execute(
@@ -350,11 +359,24 @@ class SessionDatabase:
         assert meta is not None
         return meta
 
-    def delete(self, session_id: str, *, lease: SessionLease | None = None) -> bool:
+    def delete(
+        self,
+        session_id: str,
+        *,
+        lease: SessionLease | None = None,
+        workspace: Path | None = None,
+    ) -> bool:
         """Delete a session and (via cascade) its messages."""
         with self._write(session_id, lease, detach=True):
             cur = self._conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
-            return cur.rowcount > 0
+            roots = [workspace] if workspace is not None else list(self._upload_roots)
+        if cur.rowcount:
+            for root in roots:
+                collect_uploads(self, root)
+        return cur.rowcount > 0
+
+    def cleanup_uploads(self, workspace: Path) -> None:
+        collect_uploads(self, workspace)
 
     def check_readable(self) -> bool:
         """Check the live connection without interpreting any stored messages."""

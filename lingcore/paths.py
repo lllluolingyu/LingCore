@@ -253,14 +253,34 @@ class ConfinedDirectory:
         finally:
             os.close(fd)
 
-    def entry_exists(self, name: str) -> bool:
-        """Whether an entry exists, including a dangling symlink."""
+    def identity(self) -> os.stat_result:
+        self.ensure_anchored()
+        return os.fstat(self._fd)
+
+    def entry_stat(self, name: str) -> os.stat_result | None:
         self.ensure_anchored()
         try:
-            os.stat(_leaf_name(name), dir_fd=self._fd, follow_symlinks=False)
-            return True
+            return os.stat(_leaf_name(name), dir_fd=self._fd, follow_symlinks=False)
         except FileNotFoundError:
-            return False
+            return None
+
+    def unlink_if_unchanged(self, name: str, opened: os.stat_result) -> None:
+        """Recheck the anchored entry against the fd whose bytes were verified."""
+        current = self.entry_stat(name)
+        if (
+            current is not None
+            and stat.S_ISREG(current.st_mode)
+            and current.st_nlink == 1
+            and os.path.samestat(current, opened)
+            and current.st_ctime_ns == opened.st_ctime_ns
+            and current.st_mtime_ns == opened.st_mtime_ns
+            and current.st_size == opened.st_size
+        ):
+            self.unlink(name)
+
+    def entry_exists(self, name: str) -> bool:
+        """Whether an entry exists, including a dangling symlink."""
+        return self.entry_stat(name) is not None
 
     def same_bytes(self, name: str, data: bytes) -> bool:
         """Compare an existing regular file without following a final link."""
@@ -503,3 +523,32 @@ def confined_directory(
         if fd >= 0:
             os.close(fd)
         os.close(base_fd)
+
+
+def private_directory(path: Path) -> None:
+    """Create missing ancestors privately. Preserve operator-managed modes."""
+    if path.is_dir():
+        return
+    if path.parent != path:
+        private_directory(path.parent)
+    path.mkdir(mode=0o700, exist_ok=True)
+
+
+def prepare_private_database(path: Path) -> None:
+    """Pre-create SQLite files before SQLite chooses sidecar permissions."""
+    if str(path) == ":memory:":
+        return
+    private_directory(path.parent)
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        os.close(descriptor)
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        try:
+            mode = path.with_name(path.name + suffix).lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(mode):
+            raise OSError("Database and sidecars must be regular files")

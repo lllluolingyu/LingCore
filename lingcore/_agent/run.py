@@ -12,6 +12,7 @@ from uuid import uuid4
 from lingcore.background import BackgroundInput, ScheduledInput
 from lingcore.errors import (
     BudgetExceeded,
+    diagnostic,
 )
 from lingcore.events import (
     AgentEvent,
@@ -53,8 +54,7 @@ async def run(
         self._retry_pending_turn_cleanup()
     except Exception as exc:
         yield Error(
-            "cannot start turn until durable rollback succeeds: "
-            f"{type(exc).__name__}: {exc}"
+            f"cannot start turn until durable rollback succeeds: {diagnostic(exc)}"
         )
         return
     # Snapshot into locals first. No await separates the lease check from
@@ -262,15 +262,13 @@ async def run(
     except Exception as exc:
         self.execution_outcome = ExecutionOutcome(status="failed", cause="runner")
         notices = self._hooks.drain_notices()
-        message = f"agent turn failed: {type(exc).__name__}: {exc}"
+        message = f"agent turn failed: {diagnostic(exc)}"
         rolled_back = True
         try:
             self._rollback_turn(lease, "failed")
         except Exception as rollback_exc:
             rolled_back = False
-            message += (
-                f"; rollback failed: {type(rollback_exc).__name__}: {rollback_exc}"
-            )
+            message += f"; rollback failed: {diagnostic(rollback_exc)}"
         stats = self._finish_turn_stats(lease, persist=rolled_back)
         for usage_event in self.drain_usage():
             yield usage_event

@@ -212,7 +212,7 @@ async def test_recovery_prompt_lists_only_ready_options_and_requires_explicit_ye
     )
     assert len(prompts) == 4
     output = " ".join(cli.console.export_text().split())
-    assert "local · third · openai" in output and "another provider" in output
+    assert "local · third · OpenAI" in output and "another provider" in output
     assert (
         "primary" not in output and "other ·" not in output and "DEMO_KEY" not in output
     )
