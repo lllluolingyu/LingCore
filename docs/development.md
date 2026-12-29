@@ -68,6 +68,12 @@ uv run mypy
   LINGCORE_SANDBOX_E2E=bubblewrap uv run pytest -q tests/test_shell_sandbox_e2e.py
   ```
 
+- The trusted sandbox workflow runs Bubblewrap, Docker and rootless Podman
+  on hosted Linux for relevant pushes to `main`. All eight self-hosted jobs
+  also run when the repository sets `LINGCORE_SANDBOX_SELF_HOSTED=true`
+  or configures `LINGCORE_WINDOWS_IMAGE`. Manual dispatch requests both
+  matrices. The native jobs require the labeled runners in the workflow
+  and a compatible Windows container image.
 - The [Harbor bridge](../adapters/harbor-bridge/README.md) has its own
   Python 3.12+ environment, lock, tests and checks. Never install Harbor
   into LingCore’s environment or pass model credentials to the bridge.

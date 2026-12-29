@@ -11,6 +11,10 @@ on:
       - "lingcore/_sandbox_oci.py"
       - "lingcore/_sandbox_watchdog.py"
       - "lingcore/tools/builtin/shell.py"
+      - "lingcore/permissions.py"
+      - "lingcore/io/_cli/confirm.py"
+      - "tests/test_cli_permissions.py"
+      - "tests/test_process_plugin_integration.py"
       - "tests/test_shell_sandbox_e2e.py"
       - ".github/workflows/sandbox-e2e.yml"
 
@@ -22,10 +26,50 @@ permissions:
 # containers with Hyper-V enabled. LINGCORE_WINDOWS_IMAGE is a repository
 # variable naming an image compatible with that runner fleet's host build.
 jobs:
+  # These three real backends run even without a dedicated runner fleet.
+  hosted-linux:
+    if: github.repository_owner == 'lllluolingyu'
+    name: Hosted Linux · ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [bubblewrap, docker-linux, podman-linux]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          enable-cache: true
+      - name: Install Bubblewrap
+        if: matrix.mode == 'bubblewrap'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes bubblewrap
+      - name: Map the runner's UID and GID inside rootless Podman
+        if: matrix.mode == 'podman-linux'
+        run: echo "PODMAN_USERNS=keep-id" >> "$GITHUB_ENV"
+      - run: uv python install 3.13
+      - run: uv sync --locked --python 3.13
+      - name: Verify isolation, process cleanup and approval boundaries
+        env:
+          LINGCORE_SANDBOX_E2E: ${{ matrix.mode }}
+          LINGCORE_SANDBOX_IMAGE: docker.io/library/python:3.13-slim
+        run: |
+          uv run --locked --python 3.13 pytest -q -rs \
+            tests/test_shell_sandbox_e2e.py tests/test_process_plugin_integration.py \
+            tests/test_cli_permissions.py
+
+  # A configured fleet still runs the full native matrix on push. Dispatch
+  # explicitly requests the whole matrix, including Docker Desktop and Hyper-V.
   sandbox:
     if: >-
       github.repository_owner == 'lllluolingyu' &&
-      (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main')
+      (github.event_name == 'workflow_dispatch' ||
+       (github.ref == 'refs/heads/main' &&
+        (vars.LINGCORE_SANDBOX_SELF_HOSTED == 'true' || vars.LINGCORE_WINDOWS_IMAGE != '')))
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
