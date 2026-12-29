@@ -48,6 +48,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes bubblewrap
+          # Ubuntu 24.04 requires an application-specific userns grant for
+          # bwrap to configure loopback in the isolated network namespace.
+          # Keep the runner's system-wide restrictions and all guest flags.
+          cat > "$RUNNER_TEMP/lingcore-bwrap" <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          sudo apparmor_parser --replace "$RUNNER_TEMP/lingcore-bwrap"
       - name: Map the runner's UID and GID inside rootless Podman
         if: matrix.mode == 'podman-linux'
         run: echo "PODMAN_USERNS=keep-id" >> "$GITHUB_ENV"
