@@ -175,7 +175,10 @@ async def test_bubblewrap_hides_host_and_ambient_environment(tmp_path, monkeypat
             'test -z "${LINGCORE_AMBIENT_SECRET_E2E+x}"',
             'test "$(cat /opt/lingcore-toolchain/version)" = trusted-toolchain',
             "! touch /opt/lingcore-toolchain/mutation",
-            "test \"$(df -k /tmp | awk 'NR == 2 { print $2 }')\" -le 65536",
+            # Ubuntu's awk points into /etc/alternatives, outside the guest.
+            # Inspect the mounted filesystem without adding host paths to it.
+            'python3 -c \'import os, sys; fs = os.statvfs("/tmp"); '
+            "sys.exit(not 0 < fs.f_blocks * fs.f_frsize <= 64 * 1024 * 1024)'",
             "printf boundary-ok > /workspace/boundary-marker.txt",
         ]
     )
@@ -197,11 +200,12 @@ async def test_bubblewrap_hides_host_and_ambient_environment(tmp_path, monkeypat
 async def test_bubblewrap_blocks_network_caps_and_nested_namespaces(tmp_path):
     command = " && ".join(
         [
+            "command -v python3 >/dev/null",
             "if python3 -c 'import socket; "
             'socket.create_connection(("1.1.1.1", 53), .2)'
             "'; then exit 90; fi",
-            'awk \'/CapEff:/ { found=1; if ($2 != "0000000000000000") '
-            "exit 91 } END { if (!found) exit 92 }' /proc/self/status",
+            "grep -Eq '^CapEff:[[:space:]]+0000000000000000$' /proc/self/status",
+            "command -v unshare >/dev/null",
             "if unshare --user --map-root-user true 2>/dev/null; then exit 93; fi",
             'test "$(ps -e --no-headers | wc -l)" -le 6',
         ]
